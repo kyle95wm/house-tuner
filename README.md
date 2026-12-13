@@ -325,6 +325,16 @@ house-tuner/
   permissions they need.
 - Secrets (`.env`, `vpn.env`, the server's `data/`) are never committed.
 
+## 🤝 Contributing
+
+Bug reports, ideas and pull requests are welcome: open an issue or a pull request here.
+
+House Tuner is published from another repository, so pull requests aren't merged on
+GitHub. A change that's accepted is applied by hand, tested, and goes out in a later commit
+that credits you and links your pull request, which is then closed. Bug fixes and docs
+changes are usually taken as they are. For a new feature, it's worth opening an issue first
+to check it fits: House Tuner is live TV, the guide and catch-up, on your home network only.
+
 ## 📄 Licence
 
 [MIT](LICENSE). House Tuner is not affiliated with any TV provider; use it with services you're
