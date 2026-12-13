@@ -129,7 +129,7 @@
   {% for src in sources %}
   <tr>
     <td>{% if 'lineup' in perms %}<a href="/admin/sources/{{ src.id }}/categories">{{ src.name }}</a>{% else %}{{ src.name }}{% endif %}{% if not src.enabled %} <span class="tag">disabled</span>{% endif %}</td>
-    <td>{{ {'xtream': 'Xtream', 'pluto': 'Pluto TV'}.get(src.type, 'M3U') }}</td>
+    <td>{{ {'xtream': 'Xtream', 'pluto': 'Pluto TV', 'plex': 'Plex'}.get(src.type, 'M3U') }}</td>
     <td>{{ src.mode }}</td>
     <td>{{ counts.get(src.id, 0) }}</td>
     <td>{% include "_refresh_status.html" %}</td>

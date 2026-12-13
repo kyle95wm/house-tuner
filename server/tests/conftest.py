@@ -20,6 +20,15 @@ from .fake_provider import create_provider  # noqa: E402
 CSRF_RE = re.compile(r'name="csrf" value="([^"]+)"')
 
 
+@pytest.fixture(autouse=True)
+def _no_guide_after_add(monkeypatch):
+    """Adding a source fetches its guide in the background on the test server's event loop,
+    holding the guide lock that tests calling refresh_guide() themselves (on another loop)
+    would wait on forever. Tests fetch guides when they mean to."""
+    from app.admin import routes
+    monkeypatch.setattr(routes, "_guide_after_add", lambda source_id: None)
+
+
 @pytest.fixture
 def provider():
     app, state = create_provider()

@@ -45,7 +45,7 @@ class Source(Base):
     new_categories_excluded: Mapped[bool] = mapped_column(Boolean, default=False)
     # Night Mode (nightmode.py) for its channels, unless a category or channel says otherwise.
     night_mode: Mapped[bool] = mapped_column(Boolean, default=False)
-    type: Mapped[str] = mapped_column(String(10))  # "m3u" | "xtream" | "pluto"
+    type: Mapped[str] = mapped_column(String(10))  # "m3u" | "xtream" | "pluto" | "plex"
     url: Mapped[str] = mapped_column(Text)  # playlist URL, or Xtream base URL
     username: Mapped[str] = mapped_column(String(200), default="")
     password: Mapped[str] = mapped_column(String(200), default="")

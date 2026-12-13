@@ -74,7 +74,7 @@ from ..models import (
     SourceChannel,
     utcnow,
 )
-from ..sources import pluto
+from ..sources import plex, pluto
 from ..sources.refresh import refresh_source
 from ..streams import timeshift
 from ..streams.slots import slots
@@ -490,6 +490,11 @@ def source_edit(request: Request, source_id: int):
     return render(request, "source_form.html", source=src, is_new=False)
 
 
+# Free services that need no address or login: the address stored for each.
+FREE_SERVICES = {"pluto": pluto.BOOT_URL, "plex": plex.CHANNELS_URL}
+SERVICE_NAMES = {"pluto": "Pluto TV", "plex": "Plex"}
+
+
 def _apply_source_form(src: Source, form, keep_login: bool = False) -> str | None:
     """Copy form fields onto src. Returns an error message, or None. With [keep_login]
     (non-owners editing), the type, address, login and guide address stay as stored."""
@@ -498,10 +503,10 @@ def _apply_source_form(src: Source, form, keep_login: bool = False) -> str | Non
     url = src.url if keep_login else str(form.get("url", "")).strip()
     if not name:
         return "Give the source a name."
-    if stype not in ("m3u", "xtream", "pluto"):
-        return "Choose Xtream Codes, M3U or Pluto TV."
-    if stype == "pluto" and not keep_login:
-        url = pluto.BOOT_URL  # nothing to enter: Pluto needs no address or login
+    if stype not in ("m3u", "xtream", "pluto", "plex"):
+        return "Choose Xtream Codes, M3U, Pluto TV or Plex."
+    if stype in FREE_SERVICES and not keep_login:
+        url = FREE_SERVICES[stype]  # nothing to enter: no address or login
     if not url:
         return "Enter the playlist URL or Xtream server address."
     src.name = name
@@ -520,8 +525,8 @@ def _apply_login(src: Source, form, stype: str, url: str) -> str | None:
         src.password = password  # blank on edit keeps the stored password
     if stype == "xtream" and not (src.username and src.password):
         return "Xtream Codes sources need a username and password."
-    if stype in ("m3u", "pluto"):
-        # An M3U URL carries its own credentials, and Pluto needs none; don't keep stale
+    if stype in ("m3u", "pluto", "plex"):
+        # An M3U URL carries its own credentials, and Pluto and Plex need none; don't keep stale
         # Xtream ones around.
         src.username = ""
         src.password = ""
@@ -539,9 +544,9 @@ def _apply_settings(src: Source, form) -> str | None:
         return "There's no VPN set up on the server yet (see VPN_PROXY in .env), so this source can't use it."
     if src.vpn == 2 and not vpn.configured(2):
         return "The second VPN isn't set up on the server yet (see VPN2_PROXY in .env), so this source can't use it."
-    if src.type == "pluto" and src.via_vpn and src.mode != "proxy":
+    if src.type in FREE_SERVICES and src.via_vpn and src.mode != "proxy":
         # In direct mode the TVs would fetch the streams from the house, not the VPN's country.
-        return "Pluto TV through the VPN needs Proxy mode, so the streams come from the VPN's country too."
+        return f"{SERVICE_NAMES[src.type]} through the VPN needs Proxy mode, so the streams come from the VPN's country too."
     src.max_streams = max(1, as_int(form.get("max_streams"), 2))
     preset = str(form.get("user_agent_preset", "vlc"))
     src.user_agent_preset = preset if preset in PRESETS else "vlc"
@@ -573,6 +578,9 @@ async def source_create(request: Request):
         s.flush()
         source_id = src.id
     ok, message = await refresh_source(source_id)
+    if ok:
+        _guide_after_add(source_id)
+        message += ". Fetching its guide"
     flash(request, f"Source added. First refresh: {message}", "ok" if ok else "error")
     return back(f"/admin/sources/{source_id}/categories" if ok else "/admin/sources")
 
@@ -609,9 +617,7 @@ _guide_tasks: set[asyncio.Task] = set()
 async def source_guide(request: Request, source_id: int):
     """Fetch the programme guide now. A big guide takes a minute, so it runs in the background."""
     await form_data(request)
-    task = asyncio.create_task(epg_ingest.refresh_guide(source_id))
-    _guide_tasks.add(task)
-    task.add_done_callback(_guide_tasks.discard)
+    _start_guide_fetch(source_id)
     flash(request, "Fetching the guide. A large one takes a minute or two: this page shows the result when it's done.")
     return back("/admin/sources")
 
@@ -817,6 +823,12 @@ def _start_guide_fetch(source_id: int) -> None:
     task = asyncio.create_task(epg_ingest.refresh_guide(source_id))
     _guide_tasks.add(task)
     task.add_done_callback(_guide_tasks.discard)
+
+
+def _guide_after_add(source_id: int) -> None:
+    """A new source's guide, fetched straight away rather than at the guide scheduler's
+    next round. (Turned off in tests: see conftest.)"""
+    _start_guide_fetch(source_id)
 
 
 @router.get("/channels/{channel_id}/guide", dependencies=needs("lineup"))

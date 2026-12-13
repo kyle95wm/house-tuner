@@ -18,7 +18,7 @@ from ..links import link_key
 from ..models import Source, SourceCategory, SourceChannel, utcnow
 from ..tls import tls_paths
 from ..useragents import user_agent_for
-from . import pluto
+from . import plex, pluto
 from .m3u import parse_m3u
 from .xtream import XtreamClient, XtreamError
 
@@ -128,6 +128,15 @@ async def _fetch_pluto(src: dict, ua: str) -> Fetched:
             categories, channels, info = await pluto.fetch(
                 client, (src.get("account_info") or {}).get("pluto_client_id", ""))
         except pluto.PlutoError as e:
+            raise RefreshError(str(e)) from e
+    return Fetched(categories, channels, info)
+
+
+async def _fetch_plex(src: dict, ua: str) -> Fetched:
+    async with _client(ua, src.get("via_vpn", False)) as client:
+        try:
+            categories, channels, info = await plex.fetch(client, src.get("account_info"))
+        except plex.PlexError as e:
             raise RefreshError(str(e)) from e
     return Fetched(categories, channels, info)
 
@@ -297,7 +306,8 @@ def _store(source_id: int, fetched: Fetched) -> int:
         src.last_refresh_at = now
         src.last_refresh_ok = True
         src.last_refresh_message = f"{len(seen)} channels in {len(fetched.categories)} categories"
-        if region := fetched.account_info.get("pluto_region"):
+        info = fetched.account_info
+        if region := info.get("pluto_region") or info.get("plex_region"):
             src.last_refresh_message += f" ({pluto.region_name(region)} lineup)"
         bump_lineup_version(s)
         return len(seen)
@@ -334,6 +344,8 @@ async def refresh_source(source_id: int) -> tuple[bool, str]:
                 fetched = await _fetch_xtream(snapshot, ua)
             elif snapshot["type"] == "pluto":
                 fetched = await _fetch_pluto(snapshot, ua)
+            elif snapshot["type"] == "plex":
+                fetched = await _fetch_plex(snapshot, ua)
             else:
                 fetched = await _fetch_m3u(snapshot, ua)
             count = await anyio.to_thread.run_sync(_store, source_id, fetched)

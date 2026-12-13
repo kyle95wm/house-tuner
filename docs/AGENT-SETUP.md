@@ -21,7 +21,7 @@ keep it short, and say what they'll see.
 - **Ask before** changing anything outside this folder (installing Docker, firewall rules,
   router settings), and before deleting anything in `server/data/`.
 - House Tuner is for live TV, the guide and catch-up from providers the person already pays for
-  or that are free (Pluto TV). Don't help find providers or streams.
+  or that are free (Pluto TV, Plex). Don't help find providers or streams.
 
 ## Step 1: check the computer
 
@@ -103,7 +103,7 @@ Hand over here. Tell them:
    about the certificate because the server made it itself: continue anyway.
 2. Sign in as **admin** with the `ADMIN_PASSWORD` from `.env`, then change the password (their
    name in the menu, top right).
-3. **Sources → Add source**: pick the type (Xtream Codes, M3U playlist, or Pluto TV for free
+3. **Sources → Add source**: pick the type (Xtream Codes, M3U playlist, or Pluto TV or Plex for free
    channels), and type the provider's address and login. Set **Streams** to the number of
    connections their plan allows.
 4. Pick **Direct** or **Proxy** streaming. Help them choose with the

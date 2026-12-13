@@ -12,7 +12,7 @@
     <td><strong>{{ src.name }}</strong>{% if not src.enabled %} <span class="tag">disabled</span>{% endif %}{% if src.night_mode %} <span class="tag">Night Mode</span>{% endif %}</td>
     <td>{% if src.id in ranges %}{{ ranges[src.id][0] }}–{{ ranges[src.id][1] }}{% else %}from {{ src.number_start }}{% endif %}
       {% if src.id in overlaps %}<br><span class="error-text">Clashes with {{ overlaps[src.id]|join(', ') }}: change "Channel numbers start at"</span>{% endif %}</td>
-    <td>{{ {'xtream': 'Xtream', 'pluto': 'Pluto TV'}.get(src.type, 'M3U') }}</td>
+    <td>{{ {'xtream': 'Xtream', 'pluto': 'Pluto TV', 'plex': 'Plex'}.get(src.type, 'M3U') }}</td>
     <td>{{ src.mode }}</td>
     <td>{{ src.max_streams }}</td>
     <td>{{ ua_presets.get(src.user_agent_preset, src.user_agent_preset) }}</td>
@@ -23,8 +23,8 @@
       {% set w = account_warning(src) %}
       {% if w %}<br><span class="{{ 'warn-text' if w.level == 'soon' else 'error-text' }}">{{ 'expired' if w.level == 'expired' else ('expires in ' ~ w.days ~ ' days' if w.level == 'soon' else 'not active') }}{% if w.date %} ({{ w.date }}){% endif %}</span>
       {% elif src.account_info.get('exp_date') %}<br><span class="muted">expires {{ src.account_info.get('exp_date')|int|timestamp }}</span>{% endif %}
-    {% elif src.type == 'pluto' and src.account_info.get('pluto_region') %}
-      {{ src.account_info.get('pluto_region') }} lineup
+    {% elif src.type in ('pluto', 'plex') and (src.account_info.get('pluto_region') or src.account_info.get('plex_region')) %}
+      {{ src.account_info.get('pluto_region') or src.account_info.get('plex_region') }} lineup
     {% endif %}</td>
     <td class="small">{% include "_refresh_status.html" %}</td>
     <td class="small">{% if src.epg_refreshed_at is none %}<span class="muted">not fetched yet</span>

@@ -40,10 +40,10 @@ _locks: dict[int, asyncio.Lock] = {}
 
 def guide_url(src: dict) -> str:
     """The source's guide: set on the admin page, else the playlist's own (url-tvg), else
-    Xtream's xmltv.php. Pluto sources get their region's guide from i.mjh.nz."""
+    Xtream's xmltv.php. Pluto and Plex sources get their region's guide from i.mjh.nz."""
     if src["epg_url"].strip():
         return src["epg_url"].strip()
-    if src["type"] in ("m3u", "pluto"):
+    if src["type"] in ("m3u", "pluto", "plex"):
         return (src["account_info"] or {}).get("playlist_epg_url", "") or ""
     return f"{normalise_base_url(src['url'])}/xmltv.php"
 

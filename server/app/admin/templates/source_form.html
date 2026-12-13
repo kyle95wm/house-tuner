@@ -11,20 +11,22 @@
     <label class="inline"><input type="radio" name="type" value="xtream" {{ 'checked' if not source or source.type == 'xtream' }}> Xtream Codes</label>
     <label class="inline"><input type="radio" name="type" value="m3u" {{ 'checked' if source and source.type == 'm3u' }}> M3U playlist</label>
     <label class="inline"><input type="radio" name="type" value="pluto" {{ 'checked' if source and source.type == 'pluto' }}> Pluto TV <span class="muted">(free, no account)</span></label>
+    <label class="inline"><input type="radio" name="type" value="plex" {{ 'checked' if source and source.type == 'plex' }}> Plex <span class="muted">(free, no account)</span></label>
   </fieldset>
   <p class="muted small" data-for="pluto">Nothing to enter: the server starts its own Pluto TV session, renews it before it runs out, and fills the guide. Pluto shows the channels for the country the request comes from: this house's lineup, or with <b>Route through VPN</b> and <b>Proxy</b> on, the lineup of that VPN's country (e.g. the second VPN set to the United States). Pluto plays its own ads inside the streams.</p>
-  <label data-not="pluto"><span data-for="xtream">Server address</span><span data-for="m3u">Playlist URL <span class="muted">(including any username and password in it)</span></span>
+  <p class="muted small" data-for="plex">Nothing to enter: the server gets its own anonymous Plex pass, gets a new one if Plex stops accepting it, and fills the guide. Like Pluto, Plex shows the channels for the country the request comes from: this house's lineup, or with <b>Route through VPN</b> and <b>Proxy</b> on, that VPN's country. Plex plays its own ads inside the streams.</p>
+  <label data-not="pluto plex"><span data-for="xtream">Server address</span><span data-for="m3u">Playlist URL <span class="muted">(including any username and password in it)</span></span>
     <input name="url" value="{{ source.url if source else '' }}" required placeholder="https://host:port">
   </label>
   <div class="row" data-for="xtream">
     <label>Username <input name="username" value="{{ source.username if source else '' }}" autocomplete="off"></label>
     <label>Password {% if not is_new %}<span class="muted">(leave blank to keep)</span>{% endif %}<input name="password" type="password" autocomplete="new-password"></label>
   </div>
-  <label data-not="pluto">EPG / XMLTV URL <span class="muted">(optional; Xtream sources use the provider's own guide if blank)</span>
+  <label data-not="pluto plex">EPG / XMLTV URL <span class="muted">(optional; Xtream sources use the provider's own guide if blank)</span>
     <input name="epg_url" value="{{ source.epg_url if source else '' }}">
   </label>
   {% else %}
-  <p class="muted">{{ {'xtream': 'Xtream Codes', 'pluto': 'Pluto TV'}.get(source.type, 'M3U playlist') }}. The provider's address, login and guide address are only shown to owners.</p>
+  <p class="muted">{{ {'xtream': 'Xtream Codes', 'pluto': 'Pluto TV', 'plex': 'Plex'}.get(source.type, 'M3U playlist') }}. The provider's address, login and guide address are only shown to owners.</p>
   {% endif %}
   <fieldset>
     <legend>Streaming</legend>
@@ -99,8 +101,8 @@
     function update() {
       const type = form.querySelector('input[name=type]:checked').value;
       form.querySelectorAll('[data-for]').forEach(el => { el.hidden = el.dataset.for !== type; });
-      form.querySelectorAll('[data-not]').forEach(el => { el.hidden = el.dataset.not === type; });
-      url.required = type !== 'pluto';
+      form.querySelectorAll('[data-not]').forEach(el => { el.hidden = el.dataset.not.split(' ').includes(type); });
+      url.required = type !== 'pluto' && type !== 'plex';
       url.placeholder = type === 'm3u' ? 'https://provider/get.php?username=…&password=…&type=m3u_plus' : 'https://host:port';
     }
     form.querySelectorAll('input[name=type]').forEach(r => r.addEventListener('change', update));

@@ -34,7 +34,7 @@ each provider allows, so a TV asks before taking a stream from another one.
 
 > [!NOTE]
 > House Tuner doesn't come with any channels. Bring your own Xtream Codes or M3U subscription,
-> or add Pluto TV, which is free.
+> or add Pluto TV or Plex, which are free.
 
 ## ✨ What it does
 
@@ -61,7 +61,7 @@ each provider allows, so a TV asks before taking a stream from another one.
 <td width="50%" valign="top">
 
 ### 🖥️ On the server
-- **Providers:** Xtream Codes accounts, M3U playlists and Pluto TV, with logins that never
+- **Providers:** Xtream Codes accounts, M3U playlists, and free Pluto TV and Plex, with logins that never
   leave the server.
 - **Direct or proxy, per provider.** In proxy mode, streams go through the server, so the TVs
   never see the provider's address or login. HLS-only channels are relayed too.
@@ -139,7 +139,7 @@ flowchart LR
     subgraph Providers["☁️ TV providers"]
         X["Xtream Codes"]
         M["M3U / HLS"]
-        P["Pluto TV"]
+        P["Pluto TV · Plex"]
     end
 
     subgraph Server["🖥️ Your server · Docker"]
@@ -198,7 +198,7 @@ and change a source's mode at any time.
 | **Channel start** | Fastest | A little slower: the server opens the stream first |
 | **Pause live TV** | Only on channels with the provider's catch-up | On every channel (the server records from the pause) |
 | **VPN** | Only the channel list and account checks go through it; the TVs connect from your own connection | The streams go through it too |
-| **HLS-only channels** (like Pluto TV) | The TV plays them itself | Relayed by the server |
+| **HLS-only channels** (like Pluto TV and Plex) | The TV plays them itself | Relayed by the server |
 | **Load on your server** | Almost none | Every stream passes through it: one in from the provider and one out to the TV |
 | **Stream limits, takeovers, fallback** | Yes | Yes |
 | **Web player** (`/watch`) | Through the server either way: browsers can't play most providers' streams as they come | |
@@ -244,7 +244,7 @@ certificate the first time: that's expected, the server made it itself.
 <details>
 <summary><b>2. Add providers</b></summary>
 
-Admin page → **Sources → Add source**: Xtream Codes, M3U or Pluto TV, direct or proxy, and how
+Admin page → **Sources → Add source**: Xtream Codes, M3U, Pluto TV or Plex, direct or proxy, and how
 many streams the account allows. Then tick the categories the TVs should show.
 
 </details>
@@ -291,7 +291,7 @@ house-tuner/
 │   │   ├── api/               /api/v1: what the TV app talks to (lineup, guide, streams, updates)
 │   │   ├── admin/             The admin page: routes, templates, static files
 │   │   ├── epg/               XMLTV guide ingest and queries
-│   │   ├── sources/           Xtream, M3U and Pluto TV ingest, scheduled refresh
+│   │   ├── sources/           Xtream, M3U, Pluto TV and Plex ingest, scheduled refresh
 │   │   ├── streams/           Stream limits, the proxy, HLS relay, catch-up, web player
 │   │   └── web/               /watch (the web player), /guides and the landing page
 │   ├── tests/                 pytest, with a fake provider

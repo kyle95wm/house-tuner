@@ -41,6 +41,10 @@ class ProviderState:
     # Pluto TV: the region the "request comes from", and the client IDs it saw.
     pluto_region: str = "CA"
     pluto_boots: list[str] = field(default_factory=list)
+    # Plex: the region, the tokens it gave out, and any it has since stopped accepting.
+    plex_region: str = "CA"
+    plex_tokens: list[str] = field(default_factory=list)
+    plex_refused: set[str] = field(default_factory=set)
 
     def guide(self) -> bytes:
         import time
@@ -173,5 +177,50 @@ def create_provider(state: ProviderState | None = None) -> tuple[FastAPI, Provid
             {"id": "cat-news", "name": "News", "channelIDs": [f"{r}news"]},
             {"id": "cat-movies", "name": "Movies", "channelIDs": [f"{r}movies"]},
         ]}
+
+    @app.post("/api/v2/users/anonymous")
+    def plex_token(request: Request):
+        if not request.headers.get("x-plex-version") or not request.headers.get("x-plex-client-identifier"):
+            return JSONResponse({"errors": [{"code": 1002}]}, status_code=404)
+        token = f"plex-tok-{len(state.plex_tokens) + 1}"
+        state.plex_tokens.append(token)
+        return JSONResponse({"id": 1, "authToken": token, "anonymous": True}, status_code=201)
+
+    def _plex_auth(request: Request) -> bool:
+        token = request.headers.get("x-plex-token", "")
+        return token in state.plex_tokens and token not in state.plex_refused
+
+    @app.get("/lineups/plex/channels")
+    def plex_channels(request: Request):
+        if not _plex_auth(request):
+            return JSONResponse({"Error": {"statusCode": 401}}, status_code=401)
+        r = state.plex_region.lower()
+
+        def ch(cid, title, genre, drm=False, hidden=False, parts=True):
+            part = [{"key": f"/library/parts/{cid}.m3u8"}] if parts else []
+            return {"id": cid, "title": title, "thumb": f"https://images.plex.test/{cid}.png",
+                    "genreRatingKeys": [genre], "hidden": hidden, "vcn": "000",
+                    "Media": [{"drm": drm, "protocol": "hls", "Part": part}]}
+        return {"MediaContainer": {"title": f"Plex Channels in {state.plex_region}", "Channel": [
+            ch(f"{r}-news", "Plex News", "genre_news"),
+            ch(f"{r}-comedy", "Plex Comedy", "genre_comedy"),
+            ch(f"{r}-odd", "Odd One", "genre_unknown"),
+            ch(f"{r}-locked", "Protected", "genre_news", drm=True),
+            ch(f"{r}-hidden", "Hidden", "genre_news", hidden=True),
+            ch(f"{r}-noparts", "No stream", "genre_news", parts=False),
+        ]}}
+
+    @app.get("/")
+    def plex_provider(request: Request):
+        if not _plex_auth(request):
+            return JSONResponse({"Error": {"statusCode": 401}}, status_code=401)
+        return {"MediaProvider": {"Feature": [
+            {"type": "metadata", "key": "/library/metadata"},
+            {"type": "grid", "GridChannelFilter": [
+                {"genreRatingKey": "genre_movies", "title": "Movies"},
+                {"genreRatingKey": "genre_news", "title": "News"},
+                {"genreRatingKey": "genre_comedy", "title": "Comedy"},
+            ]},
+        ]}}
 
     return app, state

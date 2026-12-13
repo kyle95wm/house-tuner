@@ -127,6 +127,9 @@ with the `ADMIN_PASSWORD` from `.env`.
   - *M3U playlist:* one address, with the login in it if the provider needs one.
   - *Pluto TV:* free, no account. The channels depend on the country the server appears to be
     in (a VPN can change that).
+  - *Plex:* Plex's free live channels, no account. Like Pluto TV, the channels depend on the
+    country the server appears to be in. Plex has no channel numbers, so they're numbered in
+    the order they come.
 - **Streaming:**
   - *Direct:* each TV connects to the provider itself. Fastest zapping.
   - *Proxy:* streams go through the server, so the TVs never see the provider's address or
