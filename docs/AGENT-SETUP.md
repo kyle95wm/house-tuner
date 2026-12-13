@@ -155,6 +155,7 @@ Start with the log: `docker compose logs --tail 200 housetuner`. Then:
 | "All streams in use" | Every connection the provider allows is in use: check **Now playing**, and that the source's *Streams* matches their plan. |
 | A channel won't play | Try proxy mode or another user agent preset on that source; the log has the provider's answer. |
 
-**Updating later:** `git pull`, then `cd server && docker compose up -d --build`. It stops
+**Updating later:** the admin page's Overview says when a newer server is out (owners only).
+Then `git pull`, and `cd server && docker compose up -d --build`. It stops
 anything playing for a few seconds, so suggest a quiet moment. Their `data/` and `.env` are
 never touched by an update.

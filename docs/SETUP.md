@@ -269,7 +269,10 @@ A **second VPN** (for a source that needs another country at the same time) uses
 
 ### Updating
 
-From the `house-tuner` folder:
+The server checks this repository every 6 hours. When a newer server is out, owners see
+**A newer server is available** on the admin page's Overview, with a link to what's changed.
+The server's version is at the bottom of every admin page. To update, from the `house-tuner`
+folder:
 
 ```bash
 git pull

@@ -10,6 +10,13 @@
   <a class="button" href="/admin/devices">Review TVs</a>
 </div>
 {% endif %}
+{% if server_update %}
+<div class="card attention">
+  <h2>A newer server is available</h2>
+  <p>Version {{ server_update.newest }} is on GitHub; this server is {{ server_update.current }}. <a href="{{ server_update.changes_url }}" target="_blank" rel="noopener">What's changed</a></p>
+  <p>To update, in the folder you installed it in: <code>git pull</code>, then <code>cd server &amp;&amp; docker compose up -d --build</code>. Anything playing stops for a few seconds, so pick a moment when nobody's watching. Your settings, channels and TVs are kept.</p>
+</div>
+{% endif %}
 {% if expiry and ('sources' in perms or 'lineup' in perms) %}
 <div class="card attention{{ ' danger' if expiry|selectattr('level', 'ne', 'soon')|list }}">
   <h2>{{ 'Provider account' if expiry|length == 1 else 'Provider accounts' }}</h2>

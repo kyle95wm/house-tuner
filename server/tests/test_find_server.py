@@ -149,3 +149,72 @@ def test_github_without_a_release_or_apk_says_so(client, monkeypatch):
             raise AssertionError("should have failed")
         except RuntimeError as e:
             assert words in str(e)
+
+
+# ---- a newer server on GitHub ------------------------------------------------------
+
+def raw_github(version: str | None, calls: list | None = None):
+    def handle(req: httpx.Request) -> httpx.Response:
+        if calls is not None:
+            calls.append(str(req.url))
+        if version is None:
+            return httpx.Response(404)
+        return httpx.Response(200, text=f'__version__ = "{version}"\n')
+    return httpx.AsyncClient(transport=httpx.MockTransport(handle))
+
+
+def check_server(client):
+    return asyncio.run(github_releases.check_server(client))
+
+
+def test_server_versions_compare_by_their_numbers():
+    assert github_releases.newer("2026.12.20.0900", "2026.12.13.1542")
+    assert github_releases.newer("2026.12.13.1600", "2026.12.13.1542")
+    assert not github_releases.newer("2026.12.13.1542", "2026.12.13.1542")
+    assert not github_releases.newer("2026.12.01.0000", "2026.12.13.1542")
+    assert not github_releases.newer("", "2026.12.13.1542")
+
+
+def test_newer_server_check_is_off_without_a_repository(client, monkeypatch):
+    monkeypatch.delenv("APP_RELEASES_REPO", raising=False)
+    get_settings.cache_clear()
+    monkeypatch.setitem(github_releases.status, "server_newest", "2099.01.01.0000")
+    calls = []
+    assert check_server(raw_github("2099.01.01.0000", calls)) == "off" and calls == []
+    assert github_releases.server_update() is None
+
+
+def test_owners_are_told_about_a_newer_server(admin, monkeypatch):
+    monkeypatch.setenv("APP_RELEASES_REPO", "owner/repo")
+    get_settings.cache_clear()
+    monkeypatch.setattr(github_releases, "__version__", "2026.12.13.1542")
+    monkeypatch.setitem(github_releases.status, "server_newest", "")
+    calls = []
+    assert check_server(raw_github("2026.12.20.0900", calls)) == "newer server 2026.12.20.0900"
+    assert calls == ["https://raw.githubusercontent.com/owner/repo/main/server/app/__init__.py"]
+    page = admin.get("/admin").text
+    assert "A newer server is available" in page
+    assert "Version 2026.12.20.0900 is on GitHub; this server is 2026.12.13.1542" in page
+    assert "https://github.com/owner/repo/commits/main" in page and "git pull" in page
+
+    # Not for family accounts: they can't update anything.
+    from .test_accounts import add_user, login
+    add_user(admin, "dad", "family")
+    dad = login(admin.app, "dad", "family-pass-1")
+    assert "A newer server is available" not in dad.get("/admin").text
+
+    # Up to date: no notice.
+    assert check_server(raw_github("2026.12.13.1542")) == "server up to date (2026.12.13.1542)"
+    assert "A newer server is available" not in admin.get("/admin").text
+
+
+def test_a_failed_server_check_leaves_no_notice(admin, monkeypatch):
+    monkeypatch.setenv("APP_RELEASES_REPO", "owner/repo")
+    get_settings.cache_clear()
+    monkeypatch.setitem(github_releases.status, "server_newest", "")
+    try:
+        check_server(raw_github(None))
+        raise AssertionError("expected a failure")
+    except httpx.HTTPStatusError:
+        pass
+    assert "A newer server is available" not in admin.get("/admin").text

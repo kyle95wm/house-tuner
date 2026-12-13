@@ -22,7 +22,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
-from .. import __version__, releases, restart, standby, tls, vpn
+from .. import __version__, github_releases, releases, restart, standby, tls, vpn
 from ..api.devices import seen_checks
 from ..streams.tv_events import tv_events
 from ..epg import ingest as epg_ingest
@@ -401,6 +401,7 @@ def dashboard(request: Request):
         channels=channels,
         lineup_version=version,
         audit=audit,
+        server_update=github_releases.server_update() if accounts.can(current_user(request), "owner") else None,
     )
 
 

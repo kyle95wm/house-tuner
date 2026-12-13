@@ -42,6 +42,10 @@ the steps in order, the checks to run, and where the person takes over.
 - The TV app finds the server on its network and trusts the certificate it was shown at pairing
   (`android/.../data/Servers.kt`). The admin page and the TV show the same check code.
 - App updates come from this repository's GitHub releases (`server/app/github_releases.py`).
+  The same check reads the server version on main, and tells owners on the Overview when a
+  newer server is out. The server never updates itself. `__version__` in
+  `server/app/__init__.py` is set by the release process (the date and time of the release);
+  don't change it by hand.
 
 ## Rules
 

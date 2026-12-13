@@ -5,6 +5,9 @@ find it (see releases.py). Off when APP_RELEASES_REPO is empty.
 The APK's size, and its SHA-256 when GitHub gives one, are checked before it's used; the TVs
 check the SHA-256 again, and Android only installs it over the app if it's signed with the
 same key.
+
+It also looks at the server's own version on the repository's main branch, so owners can be
+told when a newer server is out (they update it themselves: see server_update below).
 """
 
 from __future__ import annotations
@@ -12,11 +15,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import re
 import time
 
 import httpx
 
-from . import releases
+from . import __version__, releases
 from .config import get_settings
 
 log = logging.getLogger("gtv.github")
@@ -26,7 +30,9 @@ FIRST_AFTER_S = 60
 KEEP = 3  # newest APKs kept in the releases folder
 
 # For the admin page: when it last looked and what happened.
-status: dict = {"checked_at": None, "newest": "", "error": ""}
+status: dict = {"checked_at": None, "newest": "", "error": "", "server_newest": ""}
+
+_VERSION_RE = re.compile(r'^__version__\s*=\s*"([^"]+)"', re.MULTILINE)
 
 
 def _api_url(repo: str) -> str:
@@ -91,6 +97,47 @@ async def check(client: httpx.AsyncClient | None = None) -> str:
             await client.aclose()
 
 
+def version_key(v: str) -> tuple[int, ...]:
+    """"2026.12.13.1542" -> (2026, 12, 13, 1542), for comparing versions."""
+    return tuple(int(n) for n in re.findall(r"\d+", v))
+
+
+def newer(theirs: str, ours: str) -> bool:
+    a, b = version_key(theirs), version_key(ours)
+    return bool(a) and bool(b) and a > b
+
+
+async def check_server(client: httpx.AsyncClient | None = None) -> str:
+    """Read the server version on the repository's main branch. Returns what happened."""
+    repo = get_settings().app_releases_repo.strip()
+    if not repo:
+        return "off"
+    own = client is None
+    client = client or httpx.AsyncClient(timeout=30, follow_redirects=True,
+                                         headers={"User-Agent": "housetuner-server"})
+    try:
+        r = await client.get(f"https://raw.githubusercontent.com/{repo}/main/server/app/__init__.py")
+        r.raise_for_status()
+        m = _VERSION_RE.search(r.text)
+        if m is None:
+            raise RuntimeError("no server version found on GitHub")
+        status["server_newest"] = m[1]
+        return f"newer server {m[1]}" if newer(m[1], __version__) else f"server up to date ({__version__})"
+    finally:
+        if own:
+            await client.aclose()
+
+
+def server_update() -> dict | None:
+    """A newer server on GitHub than this one, for the owners' Overview; else None."""
+    repo = get_settings().app_releases_repo.strip()
+    theirs = status.get("server_newest") or ""
+    if not repo or not newer(theirs, __version__):
+        return None
+    return {"newest": theirs, "current": __version__,
+            "changes_url": f"https://github.com/{repo}/commits/main"}
+
+
 async def run() -> None:
     await asyncio.sleep(FIRST_AFTER_S)
     while True:
@@ -101,4 +148,11 @@ async def run() -> None:
         except Exception as e:  # noqa: BLE001 - keep checking later
             status["error"] = str(e)
             log.warning("Couldn't check GitHub for app updates: %s", e)
+        try:
+            did = await check_server()
+            log.debug("GitHub server version: %s", did)
+            if did.startswith("newer"):
+                log.info("A newer server is on GitHub (%s; this one is %s)", status["server_newest"], __version__)
+        except Exception as e:  # noqa: BLE001 - keep checking later
+            log.warning("Couldn't check GitHub for a newer server: %s", e)
         await asyncio.sleep(EVERY_S)
