@@ -130,7 +130,11 @@ with the `ADMIN_PASSWORD` from `.env`.
 - **Streaming:**
   - *Direct:* each TV connects to the provider itself. Fastest zapping.
   - *Proxy:* streams go through the server, so the TVs never see the provider's address or
-    login. Needed for some HLS channels, and for the VPN.
+    login. Pausing live TV works on every channel, and the VPN carries the streams too. Every
+    stream passes through the server, so it needs the network capacity for them.
+
+  The README's [Direct or proxy?](../README.md#%EF%B8%8F-direct-or-proxy) compares them in
+  full.
 - **Streams:** how many connections the account allows (often 1 or 2). Every TV and browser
   watching uses one. When they're all in use, a TV asks before taking one over; higher-priority
   TVs win (see [TVs](#5-tvs)). If another provider has the same channel and a free stream, the
@@ -217,8 +221,9 @@ the server every 6 hours, and when the app comes to the front.
 | Back | Closes what's open; in catch-up, back to live; otherwise opens the guide |
 
 In the guide, past programmes on catch-up channels (⟲) play from the start, and OK on a future
-one sets a reminder. Pausing works on every channel; rewinding further back than the pause needs
-the provider's catch-up.
+one sets a reminder. Pausing works on every channel of a proxy-mode source, and on channels
+with the provider's catch-up in direct mode; rewinding further back than the pause needs the
+provider's catch-up.
 
 The same help, with pictures, is at `/guides` on the server.
 

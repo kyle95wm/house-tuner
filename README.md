@@ -15,6 +15,7 @@
   <a href="#-what-it-does">What it does</a> ·
   <a href="#-screenshots">Screenshots</a> ·
   <a href="#-how-it-fits-together">How it fits together</a> ·
+  <a href="#%EF%B8%8F-direct-or-proxy">Direct or proxy?</a> ·
   <a href="#-getting-started">Getting started</a> ·
   <a href="#-building-it-yourself">Building</a> ·
   <a href="#-documentation">Docs</a>
@@ -45,8 +46,8 @@ each provider allows, so a TV asks before taking a stream from another one.
 - **Live TV with fast zapping.** Up/Down through any list, and back to the last channel.
 - **A proper guide.** A full grid three days back and three ahead, with the playing channel
   in the corner and the channel groups a Back press away.
-- **Pause live TV on any channel** and carry on from where you paused, up to a few hours
-  behind live.
+- **Pause live TV** and carry on from where you paused, up to a few hours behind live
+  (every channel in proxy mode; see [Direct or proxy?](#%EF%B8%8F-direct-or-proxy)).
 - **Catch-up and rewind** on channels whose provider keeps an archive (marked ⟲).
 - **Reminders** for future programmes: the TV offers to switch when they start.
 - **Search** programmes and channels by typing or by voice.
@@ -184,6 +185,30 @@ flowchart LR
 > [!IMPORTANT]
 > House Tuner is for your home network. Don't forward any of these ports on your router. To
 > watch away from home, use a VPN into your network, such as Tailscale or WireGuard.
+
+## ⚖️ Direct or proxy?
+
+Each provider (source) is set to **direct** or **proxy** on the admin page. You can mix them,
+and change a source's mode at any time.
+
+| | Direct | Proxy |
+|---|---|---|
+| **Where the stream goes** | Straight from the provider to the TV | Provider → your server → the TV |
+| **The provider's address and login** | Sent to each TV, as part of the stream address | Stay on the server; TVs only see the server |
+| **Channel start** | Fastest | A little slower: the server opens the stream first |
+| **Pause live TV** | Only on channels with the provider's catch-up | On every channel (the server records from the pause) |
+| **VPN** | Only the channel list and account checks go through it; the TVs connect from your own connection | The streams go through it too |
+| **HLS-only channels** (like Pluto TV) | The TV plays them itself | Relayed by the server |
+| **Load on your server** | Almost none | Every stream passes through it: one in from the provider and one out to the TV |
+| **Stream limits, takeovers, fallback** | Yes | Yes |
+| **Web player** (`/watch`) | Through the server either way: browsers can't play most providers' streams as they come | |
+
+**Which to pick:** start with **proxy** if your server is a reasonably modern computer on a
+wired connection: it keeps logins off the TVs, lets everyone pause, and is the only way to send
+streams through a VPN. Choose **direct** for a source when the server is low-powered (a
+Raspberry Pi, a small NAS) or on Wi-Fi, or when channels start too slowly through the proxy.
+A typical HD channel is 3–8 Mbit/s, so in proxy mode three TVs watching need roughly 10–25
+Mbit/s in and the same out on the server's network connection.
 
 ## 🚀 Getting started
 
