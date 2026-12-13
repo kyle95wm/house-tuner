@@ -45,6 +45,13 @@ class Api(private val client: OkHttpClient, private val prefs: Prefs) {
      *  trusts (only for apps that find their own server). */
     var onCertificateChanged: (() -> Unit)? = null
 
+    /** Since when (elapsedRealtime) no request has reached a server; 0 while they do. */
+    @Volatile private var unreachableSince = 0L
+
+    /** How long the server has gone without answering anything, in ms (0: it answers). */
+    fun unreachableForMs(): Long =
+        unreachableSince.takeIf { it > 0 }?.let { android.os.SystemClock.elapsedRealtime() - it } ?: 0L
+
     /** Called with true when the app moves to the backup server, false when it's back on the main one. */
     var onServerChanged: ((Boolean) -> Unit)? = null
 
@@ -124,8 +131,10 @@ class Api(private val client: OkHttpClient, private val prefs: Prefs) {
                 http.newCall(builder.build()).await()
             } catch (e: IOException) {
                 if (generateSequence<Throwable>(e) { it.cause }.any { it is CertificateChanged }) onCertificateChanged?.invoke()
+                else if (unreachableSince == 0L) unreachableSince = android.os.SystemClock.elapsedRealtime()
                 throw e
             }
+            unreachableSince = 0L
             response.use { r ->
                 val text = r.body?.string().orEmpty()
                 if (!r.isSuccessful) {

@@ -83,6 +83,9 @@ fun MainScreen(vm: AppViewModel) {
     val playback by vm.player.state.collectAsStateWithLifecycle()
     val captionsOn by vm.captionsOn.collectAsStateWithLifecycle()
     val tuneError by vm.tuneError.collectAsStateWithLifecycle()
+    val serverUnreachable by vm.serverUnreachable.collectAsStateWithLifecycle()
+    // The server can't be reached: Right offers the server list (apps that find their own server).
+    val canFindServer = serverUnreachable && io.github.kyle95wm.housetuner.data.Servers.findsItsOwn
     val takeover by vm.takeover.collectAsStateWithLifecycle()
     val stopped by vm.stopped.collectAsStateWithLifecycle()
     val dueReminder by vm.dueReminder.collectAsStateWithLifecycle()
@@ -151,8 +154,10 @@ fun MainScreen(vm: AppViewModel) {
             .fillMaxSize()
             .background(Color.Black)
             // If focus ever drops out of the app's screens (a focused row disappeared), take
-            // it back, so the remote never ends up talking to the system instead.
-            .onFocusChanged { rootSelfFocused = it.isFocused; if (!it.hasFocus) runCatching { rootFocus.requestFocus() } }
+            // it back, so the remote never ends up talking to the system instead. Not while this
+            // screen is going away (the server list replacing it): focus would stay on a node
+            // that's gone, and the next key would crash the app.
+            .onFocusChanged { rootSelfFocused = it.isFocused; if (!it.hasFocus && vm.screen.value == Screen.Main) runCatching { rootFocus.requestFocus() } }
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { ev ->
@@ -236,7 +241,11 @@ fun MainScreen(vm: AppViewModel) {
                         true
                     }
                     KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> { if (current != null) overlay = Overlay.Hud; true }
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> { if (current != null) overlay = Overlay.Info; true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (canFindServer && stopped == null && tuneError != null) vm.findServerAgain()
+                        else if (current != null) overlay = Overlay.Info
+                        true
+                    }
                     KeyEvent.KEYCODE_GUIDE -> { overlay = Overlay.Grid; true }
                     KeyEvent.KEYCODE_DPAD_LEFT -> { overlay = Overlay.Drawer; true }
                     KeyEvent.KEYCODE_LAST_CHANNEL -> { vm.previousChannel(); true }
@@ -285,6 +294,10 @@ fun MainScreen(vm: AppViewModel) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(err, color = Gtv.Error, fontSize = 22.sp)
                     Text("OK to try again · Up/Down to change channel · Left for channels · Back for the guide", color = Gtv.Muted, fontSize = 15.sp)
+                    if (canFindServer && tuneError != null) Text(
+                        "▶ Find the server, if it moved to another address",
+                        color = Gtv.Gold, fontSize = 17.sp, modifier = Modifier.padding(top = 10.dp),
+                    )
                 }
             }
         } else if (playback.buffering && current != null) {

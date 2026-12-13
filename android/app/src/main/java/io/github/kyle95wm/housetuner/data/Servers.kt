@@ -50,6 +50,10 @@ object Servers {
     /** The check code of the chosen server's certificate, or null. */
     fun checkCode(prefs: Prefs): String? = pinnedCert(prefs)?.let { checkCode(it) }
 
+    /** The ports to look on: the usual one, and the chosen server's if it's another. */
+    fun portsToTry(prefs: Prefs): List<Int> =
+        (listOf(PORT) + listOfNotNull(prefs.serverUrl?.let { runCatching { it.toHttpUrl().port }.getOrNull() })).distinct()
+
     fun pinnedCert(prefs: Prefs): ByteArray? =
         prefs.serverCert?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
 
@@ -120,21 +124,25 @@ class ServerFinder(private val net: Net) {
     }
 
     /** Every server on this TV's part of the network (the same first three numbers of its
-     *  address), main servers first. Takes a few seconds. */
-    suspend fun scan(): List<FoundServer> = coroutineScope {
+     *  address), on any of [ports], main servers first. Takes a few seconds. */
+    suspend fun scan(ports: List<Int> = listOf(Servers.PORT)): List<FoundServer> = coroutineScope {
         val ip = localIp() ?: return@coroutineScope emptyList()
         val prefix = ip.substringBeforeLast('.')
         val gate = Semaphore(48)
-        (1..254).map { n ->
+        (1..254).flatMap { n -> ports.map { port -> "$prefix.$n" to port } }.map { (host, port) ->
             async(Dispatchers.IO) {
                 gate.withPermit {
-                    val host = "$prefix.$n"
                     val open = runCatching {
-                        Socket().use { it.connect(InetSocketAddress(host, Servers.PORT), 400); true }
+                        Socket().use { it.connect(InetSocketAddress(host, port), 400); true }
                     }.getOrDefault(false)
-                    if (open) hello("https://$host:${Servers.PORT}") else null
+                    if (open) hello("https://$host:$port") else null
                 }
             }
-        }.awaitAll().filterNotNull().sortedWith(compareBy({ it.backup }, { it.host }))
+        }.awaitAll().filterNotNull().sortedWith(compareBy({ it.backup }, { it.host }, { it.url }))
     }
+
+    /** The server whose certificate is [cert], if it now answers somewhere other than
+     *  [current] on this network: the same server, moved to another address. */
+    suspend fun findMoved(cert: ByteArray, current: String, ports: List<Int>): FoundServer? =
+        scan(ports).firstOrNull { it.certDer.contentEquals(cert) && it.url != current }
 }

@@ -62,6 +62,8 @@ fun SetupScreen(state: Screen.Setup, vm: AppViewModel) {
         runCatching { if (state.found.isNotEmpty()) first.requestFocus() else if (!state.searching) connect.requestFocus() }
     }
 
+    if (state.fromMain) androidx.activity.compose.BackHandler { vm.leaveSetup() }
+
     Box(Modifier.fillMaxSize().background(Gtv.PanelSolid), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -71,8 +73,12 @@ fun SetupScreen(state: Screen.Setup, vm: AppViewModel) {
             Text(appName, color = Gtv.Gold, fontSize = 40.sp, fontWeight = FontWeight.Bold)
             Text("Find your server", color = Gtv.Text, fontSize = 26.sp)
             Text(
-                "The server is the computer that runs $appName for your home. " +
-                    "Pick it below, or type its address: the same numbers you typed in Downloader.",
+                if (state.fromMain)
+                    "Pick this TV's server below, or type its new address, and it carries on as before. " +
+                        "Picking a different server means approving this TV again there. Back returns to watching."
+                else
+                    "The server is the computer that runs $appName for your home. " +
+                        "Pick it below, or type its address: the same numbers you typed in Downloader.",
                 color = Gtv.Muted, fontSize = 18.sp, textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(4.dp))
@@ -80,7 +86,9 @@ fun SetupScreen(state: Screen.Setup, vm: AppViewModel) {
             if (state.searching) Text("Looking on this network…", color = Gtv.Text, fontSize = 18.sp)
             state.found.forEachIndexed { i, s ->
                 GtvButton(
-                    s.host + (if (s.backup) "  (backup server)" else "") + (if (s.version.isNotEmpty()) "  ·  server ${s.version}" else ""),
+                    s.url.removePrefix("https://").removeSuffix(":${io.github.kyle95wm.housetuner.data.Servers.PORT}") +
+                        (if (state.fromMain && vm.isThisTvsServer(s)) "  ·  this TV's server" else "") +
+                        (if (s.backup) "  (backup server)" else "") + (if (s.version.isNotEmpty()) "  ·  server ${s.version}" else ""),
                     onClick = { vm.chooseServer(s) },
                     modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
                 )

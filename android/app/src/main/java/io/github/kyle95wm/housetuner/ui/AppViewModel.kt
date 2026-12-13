@@ -68,7 +68,8 @@ sealed interface Screen {
     data object Loading : Screen
     data class Pairing(val code: String?, val message: String?) : Screen
     /** Choosing the server (apps built without a server address; see [Servers]). */
-    data class Setup(val searching: Boolean, val found: List<FoundServer>, val message: String?) : Screen
+    /** [fromMain]: opened from the error screen by a TV that's already paired, so Back returns to it. */
+    data class Setup(val searching: Boolean, val found: List<FoundServer>, val message: String?, val fromMain: Boolean = false) : Screen
     data object Main : Screen
 }
 
@@ -164,6 +165,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val launch: SharedFlow<Intent> = _launch
 
     private val _tuneError = MutableStateFlow<String?>(null)
+    /** The error showing is that the server can't be reached (apps that find their own server
+     *  then offer to look for it). */
+    private val _serverUnreachable = MutableStateFlow(false)
+    val serverUnreachable: StateFlow<Boolean> = _serverUnreachable.asStateFlow()
     val tuneError: StateFlow<String?> = _tuneError.asStateFlow()
 
     // ---- programme reminders (set from the guide; this TV only)
@@ -244,6 +249,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var leaseId: String? = null
     private var tuneJob: Job? = null
     private var pollJob: Job? = null
+    private var relocateJob: Job? = null
+    private var lastRelocateAt = 0L
     private var watchingJob: Job? = null
     private var listenJob: Job? = null
     private var retryJob: Job? = null
@@ -300,6 +307,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         EventLog.add("App left the screen")
         foreground = false
         pollJob?.cancel()
+        relocateJob?.cancel()
         watchingJob?.cancel()
         listenJob?.cancel()
         heartbeatJob?.cancel()
@@ -346,7 +354,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val cur = _screen.value as? Screen.Setup ?: return
         _screen.value = cur.copy(searching = true)
         findJob = viewModelScope.launch {
-            val found = finder.scan()
+            val found = finder.scan(Servers.portsToTry(prefs))
             val now = _screen.value as? Screen.Setup ?: return@launch
             _screen.value = now.copy(
                 searching = false, found = found,
@@ -378,12 +386,73 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Use [server] from now on, trusting the certificate it gave, and pair with it. */
     fun chooseServer(server: FoundServer) {
         findJob?.cancel()
+        if (prefs.token != null && isThisTvsServer(server)) {
+            moveTo(server, "chosen on the server list")
+            return
+        }
+        if (prefs.token != null) clearPairedState()
         prefs.forgetServer()
         prefs.serverUrl = server.url
         prefs.serverCert = android.util.Base64.encodeToString(server.certDer, android.util.Base64.NO_WRAP)
         api.useMainServer()
         EventLog.add("Chose the server at ${server.url} (check code ${server.check})")
         startPairing()
+    }
+
+    /** True when [server] gives the certificate this TV trusts: its own server, perhaps at a
+     *  new address. */
+    fun isThisTvsServer(server: FoundServer): Boolean =
+        Servers.pinnedCert(prefs)?.contentEquals(server.certDer) == true
+
+    /** This TV's server answers at [server]'s address now: use it there, still paired. */
+    private fun moveTo(server: FoundServer, why: String) {
+        val old = prefs.serverUrl
+        prefs.serverUrl = server.url
+        api.useMainServer()
+        EventLog.add("The server moved from $old to ${server.url} ($why)")
+        _messages.tryEmit("Found the server at its new address")
+        if (_screen.value != Screen.Main) _screen.value = Screen.Main
+        retries = 0
+        if (foreground) {
+            startPolling()
+            if (_current.value != null) retuneCurrent("the server moved")
+        }
+        viewModelScope.launch { refreshLineup() }
+    }
+
+    /** The server hasn't answered for a while: look for it on the network, by its certificate.
+     *  Quietly; nothing changes if it isn't found. */
+    private suspend fun findMovedServer() {
+        val cert = Servers.pinnedCert(prefs) ?: return
+        val current = prefs.serverUrl ?: return
+        EventLog.add("The server hasn't answered for a minute: looking for it on the network")
+        val found = finder.findMoved(cert, current, Servers.portsToTry(prefs))
+        if (found == null) { EventLog.add("Didn't find the server at another address"); return }
+        if (_screen.value == Screen.Main && api.unreachableForMs() > 0) moveTo(found, "found on the network")
+    }
+
+    /** From the "can't reach the server" message: the server list, to pick it (or another). */
+    fun findServerAgain() {
+        if (!Servers.findsItsOwn || prefs.token == null) return
+        EventLog.add("Looking for the server (from the error screen)")
+        retryJob?.cancel()
+        // After the key that asked for it has been handled, not in the middle of it.
+        viewModelScope.launch {
+            delay(50)
+            if (_screen.value != Screen.Main) return@launch
+            _screen.value = Screen.Setup(searching = false, found = emptyList(), fromMain = true, message = null)
+            findServers()
+        }
+    }
+
+    /** Back from the server list opened by [findServerAgain]: carry on as before. */
+    fun leaveSetup() {
+        val cur = _screen.value as? Screen.Setup ?: return
+        if (!cur.fromMain || prefs.token == null || prefs.serverUrl == null) return
+        findJob?.cancel()
+        _screen.value = Screen.Main
+        retries = 0
+        if (foreground && _current.value != null) retuneCurrent("back from the server list")
     }
 
     /** From the pairing screen: choose another server. */
@@ -531,6 +600,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun startPolling() {
         startListening()
+        relocateJob?.cancel()
+        if (Servers.findsItsOwn) relocateJob = viewModelScope.launch {
+            // The server moved to another address (a new computer, say): find it by its
+            // certificate once it hasn't answered for a minute, then every 5 minutes.
+            while (true) {
+                delay(20_000)
+                val now = SystemClock.elapsedRealtime()
+                if (_screen.value == Screen.Main && api.unreachableForMs() >= 60_000 && now - lastRelocateAt >= 5 * 60_000) {
+                    lastRelocateAt = now
+                    findMovedServer()
+                }
+            }
+        }
         watchingJob?.cancel()
         watchingJob = viewModelScope.launch {
             while (true) { updateWatching(); delay(15_000) }
@@ -864,6 +946,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _shifted.value = false
         if (catchup == null) catchupResumeMs = 0
         _tuneError.value = null
+        _serverUnreachable.value = false
         _stopped.value = null
         _takeover.value = null
         retryJob?.cancel()
@@ -939,6 +1022,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 _tuneError.value = "Can't reach the House Tuner server"
+                _serverUnreachable.value = true
                 EventLog.add("Tune failed: can't reach the server (${e.javaClass.simpleName})")
                 scheduleRetry("couldn't reach the server")
             }

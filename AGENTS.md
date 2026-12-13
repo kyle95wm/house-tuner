@@ -3,6 +3,9 @@
 Guidance for AI coding agents working in this repository. For what House Tuner is and how it
 fits together, read [README.md](README.md) first; [docs/SETUP.md](docs/SETUP.md) covers running it.
 
+**Helping someone set up their own server?** Follow [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md):
+the steps in order, the checks to run, and where the person takes over.
+
 ## What's here
 
 | Path | What | Stack |

@@ -313,6 +313,7 @@ house-tuner/
 | Document | What's in it |
 |---|---|
 | [docs/SETUP.md](docs/SETUP.md) | Setting up and running everything: server, accounts, providers, guide, TVs, updates, VPN, moving the server, troubleshooting |
+| [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md) | For AI coding agents (Claude Code, Codex and others) helping you set up a server: open one in this folder and ask it to help |
 | [Guides](server/app/web/guides/) | The illustrated how-to pages served at `/guides`, for everyone in the house |
 
 ## 🔒 Security notes

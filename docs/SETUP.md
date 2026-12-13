@@ -190,6 +190,11 @@ The TV trusts the certificate of the server it paired with, and nothing else. If
 certificate changes (a new `data/` folder, for example), the TV stops using it, says why, and
 shows the server list again so you can choose it and pair again.
 
+If the server moves to another address, the TV finds it again by itself (see
+[Moving the server](#moving-the-server)). To switch a TV to a **different** server, press
+**Right** on the *Can't reach the server* message and pick it; the TV then needs approving on
+that server.
+
 **Priority (0–100)** decides takeovers when every provider stream is in use: a TV can take a
 stream from a TV with the same or lower priority, never a higher one.
 
@@ -295,10 +300,11 @@ To move to another computer, install House Tuner there, put your backup's `data/
 - Delete `data/tls/web*` (the browser certificate) so the server makes a new one for the new
   address, then start the server. Phones and computers install the new certificate from
   `http://<new address>:8788/watch`.
-- TVs keep trusting the server (its own certificate in `data/tls` stays), but remember its
-  address. The easiest move keeps the address: give the new computer the old one's DHCP
-  reservation. Otherwise, on each TV, clear House Tuner's data (Settings → Apps → House Tuner →
-  Clear data), open it, choose the server and approve the TV again.
+- TVs keep trusting the server (its own certificate in `data/tls` stays), so they don't need
+  approving again. When the server stops answering at its old address, a TV looks for it on the
+  network by itself after a minute, and carries on at the new address. If it doesn't find it
+  (another port, or a different network), press **Right** on the TV's *Can't reach the server*
+  message: it shows the server list, where you can pick the server or type its new address.
 
 ## Building your own app
 
@@ -321,6 +327,7 @@ TVs that have the released app need it uninstalled before they can install yours
 | Problem | Try |
 |---|---|
 | The TV can't find the server | Is the server on the same network as the TV (same first three numbers in the address)? Is port 8787 reachable? Type the address on the TV instead. |
+| The TV says it can't reach the server | Is the server on? If its address changed, the TV looks for it by itself after a minute; or press **Right** on the message and pick it or type its new address. |
 | The browser says the certificate isn't valid on port 8789 | Install the certificate from `http://<server address>:8788/watch`. If the server's address changed, see [Moving the server](#moving-the-server). |
 | "All streams in use" | Every stream the provider allows is in use. Check **Now playing** on the admin page, and that *Streams* on the source matches your plan. |
 | A channel won't play | Try proxy mode for that source, or another user agent preset. The server log has the details: `docker compose logs -f housetuner`. |
