@@ -1,0 +1,949 @@
+// House Tuner in a browser: pick a channel, play it, keep the stream's lease alive.
+"use strict";
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const video = $("video"), overlay = $("overlay"), listSel = $("list"), search = $("search"), providerSel = $("provider");
+  const chanlist = $("chanlist"), ccBtn = $("cc"), audioSel = $("audio"), statusEl = $("status"), sendBtn = $("send");
+  const store = window.localStorage;
+
+  // Safari (iPhone, iPad, Mac) plays HLS itself, Dolby sound included; elsewhere hls.js.
+  const isSafari = /^((?!chrome|chromium|android|crios|fxios|edg).)*safari/i.test(navigator.userAgent);
+  const nativeHls = !!video.canPlayType("application/vnd.apple.mpegurl") && (isSafari || !(window.Hls && Hls.isSupported()));
+  // Not on iPhones and iPads: they play stereo anyway, and switching the phone's sound
+  // into Dolby took 3-6 s whenever the channel before had plain stereo sound.
+  const isIos = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+  const dolby = nativeHls && !isIos && (!!video.canPlayType('audio/mp4; codecs="ac-3"') || !!video.canPlayType('audio/mp4; codecs="ec-3"'));
+
+  let lists = null, channels = [], guide = {}, current = null, lease = null, hls = null;
+  let watching = [], watchingSeen = "[]";  // "On other TVs": live channels others are watching
+  // Phones: the list picker and search stay just under the picture while the list scrolls.
+  const playerEl = document.querySelector(".player");
+  if (window.ResizeObserver && playerEl) {
+    new ResizeObserver(() => document.documentElement.style.setProperty("--player-h", `${playerEl.offsetHeight}px`)).observe(playerEl);
+  }
+
+  let playerTracks = false, prefApplied = null;  // a relayed channel: the menu lists the player's tracks
+  let tunedAt = 0, reported = null;  // when the channel was picked; the lease whose start time was sent
+  let beatTimer = null, guideTimer = null, captionsOn = store.getItem("gtv.cc") === "1";
+
+  async function api(path, opts = {}) {
+    const r = await fetch(path, {
+      credentials: "same-origin",
+      ...opts,
+      headers: { "X-CSRF": GTV.csrf, ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
+    });
+    if (r.status === 401) { location.href = "/admin/login"; throw new Error("signed out"); }
+    let data = null;
+    try { data = await r.json(); } catch (_) { data = {}; }
+    if (data && data.detail && typeof data.detail === "object") data = data.detail;
+    return { status: r.status, data };
+  }
+
+  // ---- overlay and status -------------------------------------------------------
+  function show(html) { overlay.innerHTML = html; overlay.hidden = false; }
+  function hide() { overlay.hidden = true; overlay.innerHTML = ""; }
+  function loading(text) { show(`<div><div class="spinner"></div>${esc(text)}</div>`); }
+  function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
+  function status(text) { statusEl.textContent = text || ""; }
+
+  // ---- lists ----------------------------------------------------------------------
+  async function loadLists() {
+    const { data } = await api("/watch/api/lists");
+    lists = data;
+    // The provider picker narrows the categories to one provider's; it only shows when
+    // there's more than one provider. Favourites stay whichever provider is picked.
+    providerSel.innerHTML = "";
+    providerSel.append(new Option("All providers", ""));
+    for (const p of data.providers) providerSel.append(new Option(p.name, String(p.id)));
+    providerSel.hidden = data.providers.length < 2;
+    const savedProvider = store.getItem("gtv.provider") || "";
+    providerSel.value = [...providerSel.options].some((o) => o.value === savedProvider) ? savedProvider : "";
+    buildLists();
+    await fetchWatching(false);
+    const saved = store.getItem("gtv.list");
+    if (saved && [...listSel.options].some((o) => o.value === saved)) listSel.value = saved;
+    await loadChannels();
+  }
+
+  function buildLists() {
+    listSel.innerHTML = "";
+    if (lists.favourites.length) {
+      const g = document.createElement("optgroup"); g.label = "Favourites";
+      for (const f of lists.favourites) g.append(new Option(`${f.label} (${f.count})`, `fav:${f.id}`));
+      listSel.append(g);
+    }
+    const only = providerSel.value;
+    for (const p of lists.providers) {
+      if (only && String(p.id) !== only) continue;
+      const g = document.createElement("optgroup"); g.label = p.name;
+      for (const c of p.categories) g.append(new Option(`${c.name} (${c.count})`, `cat:${c.id}`));
+      listSel.append(g);
+    }
+    watchingSeen = "";  // put "On other TVs" back at the top on the next look
+  }
+
+  providerSel.addEventListener("change", async () => {
+    store.setItem("gtv.provider", providerSel.value);
+    const was = listSel.value;
+    buildLists();
+    await fetchWatching(false);
+    // Stay on the same category if it's still there; otherwise the picked provider's first.
+    const keep = was.startsWith("cat:") && [...listSel.options].some((o) => o.value === was);
+    if (keep) listSel.value = was;
+    else {
+      const first = [...listSel.options].find((o) => o.value.startsWith("cat:"));
+      if (first) listSel.value = first.value;
+    }
+    search.value = "";
+    await loadChannels();
+  });
+
+  async function loadChannels() {
+    const v = listSel.value;
+    if (!v) { renderList([], "No channels yet."); return; }
+    store.setItem("gtv.list", v);
+    if (v === "watching") {
+      channels = watching;
+      renderList(channels, "Nobody else is watching anything.");
+      if (guideOpen) renderGuide();
+      return;
+    }
+    const [kind, id] = v.split(":");
+    renderList(null);
+    const { data } = await api(`/watch/api/channels?${kind === "fav" ? "favourites" : "category"}=${id}`);
+    channels = data.channels || [];
+    renderList(channels, "No channels in this list.");
+    if (guideOpen) renderGuide();
+  }
+
+  // "On other TVs" sits at the very top of the list picker, only while someone else is
+  // watching something live, so it's easy to watch the same.
+  async function fetchWatching(refresh = true) {
+    let data;
+    try { ({ data } = await api("/watch/api/watching")); } catch (_) { return; }
+    const next = data.channels || [];
+    const seen = JSON.stringify(next);
+    if (refresh && seen === watchingSeen) return;
+    watching = next; watchingSeen = seen;
+    let opt = listSel.querySelector('option[value="watching"]');
+    if (!watching.length) {
+      if (!opt) return;
+      const was = listSel.value === "watching";
+      opt.remove();
+      if (was && refresh) { listSel.selectedIndex = 0; search.value = ""; loadChannels(); }
+      return;
+    }
+    if (!opt) { opt = new Option("", "watching"); listSel.prepend(opt); }
+    opt.textContent = `On other TVs (${watching.length})`;
+    if (refresh && listSel.value === "watching") {
+      channels = watching;
+      if (!search.value.trim()) renderList(channels, "Nobody else is watching anything.");
+    }
+  }
+  setInterval(() => fetchWatching(), 15000);
+
+  let findTimer = null;
+  search.addEventListener("input", () => {
+    clearTimeout(findTimer);
+    const q = search.value.trim();
+    if (!q) { renderList(channels, "No channels in this list."); return; }
+    findTimer = setTimeout(async () => {
+      const only = providerSel.value;  // the provider filter covers searches too
+      const { data } = await api(`/watch/api/find?q=${encodeURIComponent(q)}${only ? `&source=${only}` : ""}`);
+      if (search.value.trim() === q) renderList(data.channels || [], "No channels found.");
+    }, 250);
+  });
+  listSel.addEventListener("change", () => { search.value = ""; loadChannels(); });
+
+  function renderList(chans, emptyText) {
+    chanlist.innerHTML = "";
+    if (chans === null) { chanlist.innerHTML = '<li class="empty">Loading…</li>'; return; }
+    if (!chans.length) { chanlist.innerHTML = `<li class="empty">${esc(emptyText)}</li>`; return; }
+    const frag = document.createDocumentFragment();
+    for (const c of chans) {
+      const li = document.createElement("li");
+      li.tabIndex = 0;
+      li.dataset.id = c.id;
+      li.innerHTML = `<span class="num">${c.number}</span>` +
+        (c.logo ? `<img class="logo" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(c.logo)}">` : `<span></span>`) +
+        `<span><div class="name">${esc(c.name)}</div>` +
+        (c.devices ? `<div class="who">${esc(c.devices.join(", "))}</div>` : "") +
+        `<div class="prog"></div></span>`;
+      const img = li.querySelector("img");
+      if (img) img.onerror = () => { img.style.visibility = "hidden"; };
+      li.addEventListener("click", () => tune(c));
+      li.addEventListener("keydown", (e) => { if (e.key === "Enter") tune(c); });
+      if (current && current.id === c.id) li.classList.add("playing");
+      frag.append(li);
+    }
+    chanlist.append(frag);
+    fetchGuide(chans.map((c) => c.id));
+  }
+
+  // ---- what's on ------------------------------------------------------------------
+  async function fetchGuide(ids) {
+    for (let i = 0; i < ids.length; i += 400) {
+      const part = ids.slice(i, i + 400);
+      const { data } = await api(`/watch/api/now-next?channels=${part.join(",")}`);
+      Object.assign(guide, data.channels || {});
+      for (const id of part) {
+        const li = chanlist.querySelector(`li[data-id="${id}"] .prog`);
+        const on = nowOf(id);
+        if (li) li.textContent = on ? on.title : "";
+      }
+    }
+    showNow();
+  }
+
+  function nowOf(id) {
+    const t = Date.now() / 1000;
+    return (guide[id] || []).find((p) => p.start <= t && p.stop > t) || null;
+  }
+  function nextOf(id) {
+    const t = Date.now() / 1000;
+    return (guide[id] || []).find((p) => p.start > t) || null;
+  }
+  const hm = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+
+  function showNow() {
+    if (!current) return;
+    $("info").hidden = false;
+    const on = nowOf(current.id), next = nextOf(current.id);
+    const el = $("now-prog");
+    if (!on) { el.textContent = next ? `Next ${hm(next.start)} · ${next.title}` : ""; return; }
+    const pct = Math.max(0, Math.min(100, ((Date.now() / 1000 - on.start) / (on.stop - on.start)) * 100));
+    el.innerHTML = `<b>${esc(on.title)}</b>${on.subtitle ? " · " + esc(on.subtitle) : ""} <span>${hm(on.start)} – ${hm(on.stop)}</span>` +
+      `<div class="bar"><span style="width:${pct}%"></span></div>` +
+      (next ? `Next ${hm(next.start)} · ${esc(next.title)}` : "");
+  }
+
+  // ---- the guide --------------------------------------------------------------------
+  // A grid of the picked list's programmes, where the channel list was: three hours at a
+  // time (two on a phone), from three days back to three days ahead. A programme on now
+  // plays at once; anything else shows its details first.
+  const guideEl = $("guide"), gridEl = $("g-grid"), guideBtn = $("guide-btn"), pickersEl = document.querySelector(".pickers");
+  const HALF_H = 1800;
+  let guideOpen = false, gStart = 0, gData = {}, gToken = 0;
+  const gSpan = () => (window.matchMedia("(max-width: 860px)").matches ? 2 : 3) * 3600;
+  const floorHalf = (t) => t - (t % HALF_H);
+
+  function openGuide(open) {
+    guideOpen = open;
+    document.body.classList.toggle("guide-open", open);
+    guideBtn.classList.toggle("on", open);
+    guideEl.hidden = !open;
+    if (open) {
+      $("guide-pickers").append(pickersEl);  // the same list pickers, moved over
+      search.value = "";
+      gStart = floorHalf(Date.now() / 1000);
+      window.scrollTo(0, 0);
+      renderGuide("current");
+    } else {
+      document.querySelector(".channels").prepend(pickersEl);
+      renderList(channels, "No channels in this list.");
+    }
+  }
+  guideBtn.addEventListener("click", () => openGuide(!guideOpen));
+  document.addEventListener("keydown", (e) => {
+    if (e.target.matches("input, select, textarea")) return;
+    if (e.key === "g" || e.key === "G") openGuide(!guideOpen);
+    else if ((e.key === "i" || e.key === "I") && sheetEl.hidden) showInfo();
+    else if (e.key === "Escape" && !sheetEl.hidden) closeSheet();
+    else if (e.key === "Escape" && guideOpen) openGuide(false);
+  });
+  $("g-earlier").addEventListener("click", () => moveGuide(-3600));
+  $("g-later").addEventListener("click", () => moveGuide(3600));
+  $("g-now").addEventListener("click", () => { gStart = floorHalf(Date.now() / 1000); renderGuide("keep"); });
+
+  function moveGuide(by) {
+    const now = floorHalf(Date.now() / 1000);
+    gStart = Math.max(now - 3 * 86400, Math.min(now + 3 * 86400 - gSpan(), gStart + by));
+    renderGuide("keep");
+  }
+
+  // [scroll]: "current" puts the channel being watched in view (else the top); "keep" stays put.
+  function renderGuide(scroll = "current") {
+    const start = gStart, end = start + gSpan(), token = ++gToken;
+    gData = {};
+    const day = new Date(start * 1000);
+    $("g-day").textContent = day.toDateString() === new Date().toDateString() ? "Today"
+      : day.toLocaleDateString([], { weekday: "long", day: "numeric", month: "short" });
+    let html = '<div class="g-times"><div></div><div class="g-line">';
+    for (let t = start; t < end; t += HALF_H) html += `<span style="left:${((t - start) / (end - start)) * 100}%">${hm(t)}</span>`;
+    html += "</div></div>";
+    if (!channels.length) html += '<div class="g-none" style="position:static;padding:16px">No channels in this list.</div>';
+    for (const c of channels) {
+      // Just the logo; the name when there's none (or it doesn't load).
+      html += `<div class="g-row" data-id="${c.id}" style="${colourStyle(c)}"><div class="g-ch${current && current.id === c.id ? " playing" : ""}" tabindex="0" title="${esc(c.number + " " + c.name)}" aria-label="Watch ${esc(c.name)}"><div class="g-tile">` +
+        (c.logo ? `<img loading="lazy" referrerpolicy="no-referrer" alt="${esc(c.name)}" src="${esc(c.logo)}">`
+          : `<span class="name">${esc(c.name)}</span>`) +
+        `</div></div><div class="g-line"></div></div>`;
+    }
+    html += '<div class="g-nowline" hidden></div>';
+    const keepTop = gridEl.scrollTop;
+    gridEl.innerHTML = html;
+    if (scroll === "keep") gridEl.scrollTop = keepTop;
+    else {
+      const row = current && gridEl.querySelector(`.g-row[data-id="${current.id}"]`);
+      const head = gridEl.querySelector(".g-times").offsetHeight;
+      // The watched channel a row below the top, so the one before it shows too.
+      gridEl.scrollTop = row ? Math.max(0, row.offsetTop - head - row.offsetHeight) : 0;
+    }
+    for (const row of gridEl.querySelectorAll(".g-row")) {
+      const ch = channels.find((c) => String(c.id) === row.dataset.id);
+      const cell = row.querySelector(".g-ch");
+      const img = cell.querySelector("img");
+      if (ch.logo && !(ch.logo in logoColours)) learnColour(ch.logo).then(() => row.setAttribute("style", colourStyle(ch)));
+      if (img) img.onerror = () => {
+        const name = document.createElement("span");
+        name.className = "name";
+        name.textContent = ch.name;
+        img.replaceWith(name);
+      };
+      cell.addEventListener("click", () => watchFromGuide(ch));
+      cell.addEventListener("keydown", (e) => { if (e.key === "Enter") watchFromGuide(ch); });
+    }
+    placeNowLine();
+    // Programmes, 150 channels at a time (the server's limit), the first screenful first.
+    (async () => {
+      // The rows in view first (from the watched channel), then the rest.
+      const all = channels.map((c) => c.id);
+      const at = Math.max(0, all.findIndex((id) => current && id === current.id) - 1);
+      const ids = all.slice(at).concat(all.slice(0, at));
+      for (let i = 0; i < ids.length; i += 150) {
+        let data;
+        try { ({ data } = await api(`/watch/api/grid?channels=${ids.slice(i, i + 150).join(",")}&start=${start}&end=${end}`)); } catch (_) { return; }
+        if (token !== gToken) return;  // moved on meanwhile
+        Object.assign(gData, data.channels || {});
+        for (const id of ids.slice(i, i + 150)) fillRow(id, start, end);
+      }
+    })();
+  }
+
+  // ---- channel colours: from the logo where its host allows reading it, else from the name.
+  const logoColours = JSON.parse(store.getItem("gtv.logoColours") || "{}");
+  function hashHue(s) {
+    let h = 0;
+    for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return h % 360;
+  }
+  function colourStyle(c) {
+    const k = c.logo && logoColours[c.logo];
+    if (!k) return `--hue:${hashHue(c.name)};--sat:30%`;
+    return `--hue:${k.h};--sat:${k.s}%` + (k.bg ? `;--tile:${k.bg}` : "");
+  }
+  function learnColour(url) {
+    return new Promise((done) => {
+      const save = (v) => {
+        logoColours[url] = v;
+        try { store.setItem("gtv.logoColours", JSON.stringify(logoColours)); } catch (_) { /* full: keep in memory */ }
+        done();
+      };
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.referrerPolicy = "no-referrer";
+      img.onerror = () => save(null);
+      img.onload = () => {
+        let px;
+        try {
+          const cv = document.createElement("canvas");
+          cv.width = cv.height = 32;
+          const cx = cv.getContext("2d", { willReadFrequently: true });
+          cx.drawImage(img, 0, 0, 32, 32);
+          px = cx.getImageData(0, 0, 32, 32).data;
+        } catch (_) { save(null); return; }  // the host doesn't allow it
+        save(logoColour(px));
+      };
+      img.src = url;
+    });
+  }
+  // The logo's own background (opaque corners alike) becomes the tile; the hue is its most
+  // common clearly coloured one (or the background's).
+  function logoColour(px) {
+    const at = (x, y) => { const i = (y * 32 + x) * 4; return [px[i], px[i + 1], px[i + 2], px[i + 3]]; };
+    const corners = [at(1, 1), at(30, 1), at(1, 30), at(30, 30)];
+    let bg = null;
+    if (corners.every((c) => c[3] > 230)) {
+      const near = corners.every((c) => Math.abs(c[0] - corners[0][0]) + Math.abs(c[1] - corners[0][1]) + Math.abs(c[2] - corners[0][2]) < 60);
+      if (near) bg = corners[0];
+    }
+    const buckets = new Array(24).fill(0), sums = new Array(24).fill(0), sats = new Array(24).fill(0);
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 128) continue;
+      const [h, s, l] = hsl(px[i], px[i + 1], px[i + 2]);
+      if (s < 0.25 || l < 0.12 || l > 0.9) continue;
+      const k = Math.floor(h / 15) % 24;
+      buckets[k] += s; sums[k] += h * s; sats[k] += s * s;
+    }
+    const best = buckets.indexOf(Math.max(...buckets));
+    let h, s;
+    if (buckets[best] > 3) { h = Math.round(sums[best] / buckets[best]); s = sats[best] / buckets[best]; }
+    else if (bg) { [h, s] = hsl(bg[0], bg[1], bg[2]); }
+    else return { h: 220, s: 12 };  // a plain white or grey logo: a quiet slate
+    return { h, s: Math.round(Math.min(45, 15 + s * 40)), bg: bg ? `rgb(${bg[0]},${bg[1]},${bg[2]})` : null };
+  }
+  function hsl(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+    if (!d) return [0, 0, l];
+    const s = d / (1 - Math.abs(2 * l - 1));
+    const h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [(h * 60 + 360) % 360, s, l];
+  }
+
+  function fillRow(id, start, end) {
+    const line = gridEl.querySelector(`.g-row[data-id="${id}"] .g-line`);
+    if (!line) return;
+    const progs = gData[id] || [];
+    const now = Date.now() / 1000, span = end - start;
+    if (!progs.length) { line.innerHTML = '<span class="g-none">No guide for this channel</span>'; return; }
+    line.innerHTML = "";
+    for (const p of progs) {
+      const a = Math.max(start, p.start), b = Math.min(end, p.stop);
+      if (b <= a) continue;
+      const btn = document.createElement("button");
+      btn.className = "g-prog" + (p.start <= now && p.stop > now ? " now" : p.stop <= now ? " past" : "");
+      btn.style.left = `${((a - start) / span) * 100}%`;
+      btn.style.width = `calc(${((b - a) / span) * 100}% - 2px)`;
+      btn.title = `${p.title} · ${hm(p.start)} – ${hm(p.stop)}`;
+      btn.innerHTML = `<small>${hm(p.start)}</small><b>${esc(p.title)}</b>`;  // the full times are in the tooltip and details
+      if (p.start <= now && p.stop > now) btn.style.setProperty("--done", `${((now - a) / (b - a)) * 100}%`);
+      btn.addEventListener("click", () => pickProgramme(id, p));
+      line.append(btn);
+    }
+  }
+
+  // ---- a channel's programmes, from the one picked on (twelve hours of them) -------------
+  const sheetEl = $("g-sheet"), sheetList = $("g-sheet-list");
+  let sheetToken = 0;
+  function closeSheet() { sheetEl.hidden = true; sheetList.innerHTML = ""; }
+  $("g-sheet-close").addEventListener("click", closeSheet);
+  sheetEl.addEventListener("click", (e) => { if (e.target === sheetEl) closeSheet(); });
+
+  function dayWord(t) {
+    const d = new Date(t * 1000), today = new Date();
+    const near = (days) => new Date(today.getFullYear(), today.getMonth(), today.getDate() + days).toDateString();
+    if (d.toDateString() === near(0)) return "Today";
+    if (d.toDateString() === near(1)) return "Tomorrow";
+    if (d.toDateString() === near(-1)) return "Yesterday";
+    return d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "short" });
+  }
+
+  // Info under the picture: the playing channel's sheet, from the programme on now.
+  async function showInfo() {
+    if (!current) return;
+    if (!guide[current.id]) { try { await fetchGuide([current.id]); } catch (_) { /* none, then */ } }
+    const p = nowOf(current.id) || nextOf(current.id);
+    if (p) { pickProgramme(current.id, p, current); return; }
+    sheetToken++;
+    $("g-sheet-title").textContent = current.name;
+    sheetList.innerHTML = '<div class="sheet-empty">No programme information for this channel.</div>';
+    sheetEl.hidden = false;
+  }
+  $("info").addEventListener("click", showInfo);
+
+  async function pickProgramme(id, p, playing = null) {
+    // [playing]: opened from Info, for the channel already playing (no Watch button).
+    const ch = playing || channels.find((c) => c.id === id);
+    if (!ch) return;
+    $("g-sheet-title").textContent = ch.name;
+    sheetList.innerHTML = '<div class="sheet-empty">Loading…</div>';
+    sheetEl.hidden = false;
+    const token = ++sheetToken;
+    let progs = [];
+    try {
+      // From what's on now when a later programme was picked (so it's there to scroll back
+      // to), else from the one picked; on to twelve hours after it (the server allows 26).
+      const t0 = Date.now() / 1000;
+      const from = p.start > t0 ? Math.max(Math.floor(t0), p.start - 14 * 3600) : p.start;
+      const { data } = await api(`/watch/api/grid?channels=${id}&start=${from}&end=${p.start + 12 * 3600}`);
+      progs = (data.channels || {})[id] || [];
+    } catch (_) { /* just the one picked, then */ }
+    if (token !== sheetToken || sheetEl.hidden) return;
+    progs = progs.filter((x) => x.stop > Math.min(p.start, Date.now() / 1000));
+    if (!progs.length) progs = [p];
+    sheetList.innerHTML = "";
+    const now = Date.now() / 1000;
+    for (const x of progs) {
+      const on = x.start <= now && x.stop > now, past = x.stop <= now;
+      const pct = on ? Math.round(((now - x.start) / (x.stop - x.start)) * 100) : 0;
+      const card = document.createElement("div");
+      card.className = "p-card" + (past ? " past" : "");
+      const ep = [x.episode, x.subtitle].filter(Boolean).join(" ");
+      card.innerHTML =
+        (x.icon ? `<div class="p-art"><img loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(x.icon)}">` +
+          (on ? `<div class="p-bar"><span style="width:${pct}%"></span></div>` : "") + "</div>" : "") +
+        `<h3>${esc(x.title)}</h3>` +
+        `<div class="p-when">${dayWord(x.start)}: ${hm(x.start)} – ${hm(x.stop)}${past ? " · already shown" : ""}</div>` +
+        (!x.icon && on ? `<div class="p-bar alone"><span style="width:${pct}%"></span></div>` : "") +
+        (ep ? `<div class="p-ep">${esc(ep)}</div>` : "") +
+        (x.description ? `<div class="p-desc">${esc(x.description)}</div>` : "") +
+        (on && !playing ? `<button class="primary">▶ Watch</button>` : "");
+      const img = card.querySelector(".p-art img");
+      if (img) img.onerror = () => {  // no picture after all: the progress bar on its own
+        img.parentElement.remove();
+        if (on) card.querySelector(".p-when").insertAdjacentHTML("afterend", `<div class="p-bar alone"><span style="width:${pct}%"></span></div>`);
+      };
+      card.querySelector("button")?.addEventListener("click", () => { closeSheet(); watchFromGuide(ch); });
+      if (x.start === p.start) card.dataset.picked = "1";
+      sheetList.append(card);
+    }
+    // The picked programme at the top; what's on before it is a scroll up.
+    const picked = sheetList.querySelector('[data-picked="1"]');
+    sheetList.scrollTop = 0;
+    if (picked) sheetList.scrollTop = picked.getBoundingClientRect().top - sheetList.getBoundingClientRect().top - 12;
+  }
+
+  function watchFromGuide(ch) {
+    if (!ch) return;
+    openGuide(false);
+    tune(ch);
+  }
+
+  function placeNowLine() {
+    const el = gridEl.querySelector(".g-nowline");
+    if (!el) return;
+    const now = Date.now() / 1000, span = gSpan();
+    if (now < gStart || now >= gStart + span) { el.hidden = true; return; }
+    el.hidden = false;
+    el.style.left = `calc(var(--chw) + (100% - var(--chw)) * ${(now - gStart) / span})`;
+    el.style.height = `${gridEl.scrollHeight}px`;  // down every row, not just the first screenful
+  }
+  setInterval(() => { if (guideOpen) placeNowLine(); }, 30000);
+
+  // ---- playing --------------------------------------------------------------------
+  async function tune(ch, takeover = null) {
+    stopPlayer();
+    current = ch;
+    tunedAt = performance.now();
+    store.setItem("gtv.channel", JSON.stringify(ch));
+    $("now-channel").textContent = ch.name;
+    document.title = `${ch.name} · House Tuner`;
+    for (const li of chanlist.querySelectorAll("li.playing")) li.classList.remove("playing");
+    chanlist.querySelector(`li[data-id="${ch.id}"]`)?.classList.add("playing");
+    showNow();
+    if (!guide[ch.id]) fetchGuide([ch.id]);
+    loading("Tuning…");
+    let code, data;
+    try {
+      ({ status: code, data } = await api("/watch/api/tune", {
+        method: "POST",
+        body: JSON.stringify({ channel_id: ch.id, takeover_lease_id: takeover, dolby, native: nativeHls }),
+      }));
+    } catch (_) {
+      show("The server isn't answering.");
+      checkFailover();
+      return;
+    }
+    if (current !== ch) return;
+    if (code === 503 && data.reason === "standby" && GTV.other) { moveTo("back"); return; }
+    if (code === 409) { hide(); busy(ch, data); return; }
+    if (code === 403 && data.reason === "lower_priority") { show(`${esc(data.device)} has a higher priority, so its stream can't be taken over.`); return; }
+    if (code === 403 && data.reason === "revoked") { show("This browser was removed on the Devices page, so it can't play."); return; }
+    if (code === 503 && data.reason === "provider_down") { show(`${esc(data.message)}. Try again later, or pick a channel from another provider.`); return; }
+    if (code === 503) { show("This is the backup server, and the main server is up. Use the main server's address."); return; }
+    if (code !== 200) { show(esc(data.message || "This channel couldn't be played.")); return; }
+    lease = data.lease_id;
+    sendBtn.hidden = false;
+    let note = "";
+    if (data.fallback) note = `${data.fallback.from_source} ${data.fallback.why === "down" ? "isn't working" : "was full"}: playing from ${data.fallback.source}. `;
+    if (data.took_over) note += `Took over ${data.took_over}'s stream.`;
+    status(note);
+    loading("Starting…");
+    play(data.playlist);
+    beatTimer = setInterval(beat, (data.heartbeat_s || GTV.heartbeatS) * 1000);
+    loadInfo(lease);
+  }
+
+  function play(url) {
+    if (nativeHls) {
+      video.src = url;
+    } else if (window.Hls && Hls.isSupported()) {
+      hls = new Hls({ liveSyncDurationCount: 2, manifestLoadingMaxRetry: 2, manifestLoadingTimeOut: 30000,
+                      levelLoadingTimeOut: 30000, fragLoadingMaxRetry: 6, backBufferLength: 30 });
+      hls.on(Hls.Events.ERROR, (_e, d) => {
+        if (!d.fatal) return;
+        if (d.type === Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); return; }
+        if (d.type === Hls.ErrorTypes.NETWORK_ERROR) checkFailover();
+        if (d.type === Hls.ErrorTypes.NETWORK_ERROR && d.details !== "manifestLoadError") { hls.startLoad(); return; }
+        explainFailure();
+      });
+      hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, showPlayerTracks);
+      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, showPlayerTracks);
+      hls.loadSource(url);
+      hls.attachMedia(video);
+    } else {
+      show("This browser can't play live TV. Try Safari, Chrome, Edge or Firefox.");
+      return;
+    }
+    video.play().catch(() => {
+      // Autoplay with sound needs a tap on some phones.
+      show('<div>Ready to play<br><button class="primary" id="tap-play">▶ Play</button></div>');
+      $("tap-play").onclick = () => { hide(); video.play(); };
+    });
+  }
+
+  video.addEventListener("playing", () => {
+    if (!overlay.querySelector("#tap-play")) hide();
+    applyCaptions();
+    // Tell the server how long the start took, so its log shows where slow starts go.
+    if (lease && reported !== lease) {
+      reported = lease;
+      api(`/watch/api/streams/${lease}/started`, { method: "POST", body: JSON.stringify({ ms: Math.round(performance.now() - tunedAt) }) }).catch(() => {});
+    }
+  });
+  // Safari plays the stream itself: say so when it gives up, instead of spinning forever.
+  video.addEventListener("error", () => { if (nativeHls && lease && video.getAttribute("src")) explainFailure(); });
+
+  async function explainFailure() {
+    const mine = lease, ch = current;
+    let message = "";
+    try {
+      const { status: code, data } = await api(`/watch/api/streams/${mine}/index.m3u8`);
+      if (code !== 200) message = data.message || "";
+    } catch (_) { checkFailover(); return; }
+    if (lease !== mine) return;
+    clearInterval(beatTimer); beatTimer = null; // let the provider slot go
+    show(`<div>${esc(message || "The channel stopped.")}<br><button class="primary" id="retry">Try again</button></div>`);
+    $("retry").onclick = () => tune(ch);
+  }
+  let stallTimer = null;
+  video.addEventListener("waiting", () => {
+    if (!lease) return;
+    loading("Loading…");
+    clearTimeout(stallTimer);
+    stallTimer = setTimeout(checkFailover, 6000); // stuck: is the server still there?
+  });
+  video.addEventListener("playing", () => clearTimeout(stallTimer));
+  video.addEventListener("loadedmetadata", applyCaptions);
+  video.textTracks.addEventListener("addtrack", applyCaptions);
+
+  function stopPlayer() {
+    clearInterval(beatTimer);
+    beatTimer = null;
+    if (hls) { hls.destroy(); hls = null; }
+    video.removeAttribute("src");
+    video.load();
+    audioSel.hidden = true;
+    playerTracks = false;
+    sendBtn.hidden = true;
+    endSending();
+    lease = null;
+  }
+
+  async function beat() {
+    if (!lease) return;
+    const mine = lease;
+    let code, data;
+    try {
+      ({ status: code, data } = await api(`/watch/api/streams/${mine}/heartbeat`, { method: "POST" }));
+    } catch (_) {
+      checkFailover(); // this server isn't answering
+      return;
+    }
+    if (mine !== lease) return;
+    if (code === 410) {
+      stopPlayer();
+      status("");
+      if (data.reason === "handed_off") show(`Playing on ${esc(data.by || "the TV")}.<br><button id="again">Watch here again</button>`);
+      else if (data.reason === "taken_over") show(`${esc(data.by || "Another TV")} took over this stream.<br><button id="again">Watch again</button>`);
+      else if (data.reason === "stopped") show(`The stream was stopped${data.message ? ": " + esc(data.message) : "."}<br><button id="again">Watch again</button>`);
+      else show('Stopped.<br><button id="again">Watch again</button>');
+      $("again").onclick = () => tune(current);
+    } else if (code === 404) {
+      tune(current); // the server restarted
+    } else if (data.error) {
+      stopPlayer();
+      show(`${esc(data.error)}<br><button id="again">Try again</button>`);
+      $("again").onclick = () => tune(current);
+    }
+  }
+
+  async function loadInfo(forLease) {
+    const { status: code, data } = await api(`/watch/api/streams/${forLease}/info`);
+    if (code !== 200 || forLease !== lease) return;
+    if (data.error) { show(esc(data.error)); return; }
+    if (data.relayed) { playerTracks = true; showPlayerTracks(); return; }
+    audioSel.innerHTML = "";
+    for (const a of data.audio) {
+      const o = new Option(a.label, a.pid);
+      o.selected = a.selected;
+      audioSel.append(o);
+    }
+    audioSel.hidden = data.audio.length < 2;
+  }
+
+  // ---- a relayed channel's own sound tracks (Pluto TV's audio description, say) --------
+  // The provider's playlist goes to the player as it is, so the menu lists the tracks the
+  // player found (hls.js, or Safari's own), and switching is the player's job.
+  const langName = (code) => { try { return new Intl.DisplayNames([], { type: "language" }).of(code); } catch (_) { return ""; } };
+
+  function playerTrackList() {
+    if (hls) {
+      return hls.audioTracks.map((t, i) => ({
+        i, name: t.name, lang: t.lang, selected: i === hls.audioTrack,
+        channels: parseInt(t.channels || (t.attrs && t.attrs.CHANNELS) || "", 10) || 0,
+        described: /describes-video/.test(t.characteristics || (t.attrs && t.attrs.CHARACTERISTICS) || ""),
+      }));
+    }
+    // Safari marks a track that describes the video with a kind of "description" or "main-desc".
+    return Array.from(video.audioTracks || [], (t, i) => ({
+      i, name: t.label, lang: t.language, selected: t.enabled, described: /desc/.test(t.kind), channels: 0,
+    }));
+  }
+
+  // Named as on the TVs: "Original · stereo", "Audio description (English) · stereo".
+  const AUDIO_DESCRIPTION = "Audio description";
+  function trackLabel(t) {
+    const lang = t.lang && t.lang !== "und" ? langName(t.lang) : "";
+    const base = t.described ? AUDIO_DESCRIPTION + (lang ? ` (${lang})` : "") : t.name || lang || `Track ${t.i + 1}`;
+    const ch = { 1: " · mono", 2: " · stereo", 6: " · 5.1", 8: " · 7.1" }[t.channels] || "";
+    return base + ch;
+  }
+
+  function pickPlayerTrack(i) {
+    if (hls) { hls.audioTrack = i; return; }
+    const list = Array.from(video.audioTracks || []);
+    list.forEach((t, n) => { if (n !== i) t.enabled = false; });
+    if (list[i]) list[i].enabled = true;
+  }
+
+  function showPlayerTracks() {
+    if (!playerTracks) return;
+    const tracks = playerTrackList();
+    // The sound picked last time (by its name), once per channel, when this one has it.
+    const wanted = store.getItem("gtv.audio");
+    if (prefApplied !== lease && tracks.length > 1) {
+      prefApplied = lease;
+      // As on the TVs: audio description only when that's what was picked, and then any.
+      const wantsDescription = (wanted || "").startsWith(AUDIO_DESCRIPTION);
+      const t = tracks.find((x) => x.described === wantsDescription && (wantsDescription || trackLabel(x) === wanted));
+      if (t && !t.selected) { pickPlayerTrack(t.i); return; }  // the switch event redraws the menu
+    }
+    audioSel.innerHTML = "";
+    for (const t of tracks) {
+      const o = new Option(trackLabel(t), `p${t.i}`);
+      o.selected = t.selected;
+      audioSel.append(o);
+    }
+    audioSel.hidden = tracks.length < 2;
+  }
+  for (const ev of ["addtrack", "removetrack", "change"]) video.audioTracks?.addEventListener(ev, showPlayerTracks);
+
+  audioSel.addEventListener("change", async () => {
+    if (!lease) return;
+    store.setItem("gtv.audio", audioSel.selectedOptions[0]?.textContent || "");
+    if (audioSel.value.startsWith("p")) { pickPlayerTrack(parseInt(audioSel.value.slice(1), 10)); return; }
+    const pid = parseInt(audioSel.value, 10);
+    loading("Changing the sound…");
+    const keep = lease;
+    if (hls) { hls.destroy(); hls = null; }
+    await api(`/watch/api/streams/${keep}/audio`, { method: "POST", body: JSON.stringify({ pid, dolby, native: nativeHls }) });
+    if (keep === lease) play(`/watch/api/streams/${keep}/index.m3u8?t=${Date.now()}`);
+  });
+
+  // ---- captions -------------------------------------------------------------------
+  function applyCaptions() {
+    ccBtn.classList.toggle("on", captionsOn);
+    ccBtn.title = captionsOn ? "Captions on" : "Captions off";
+    let first = true;
+    for (const t of video.textTracks) {
+      if (t.kind !== "captions" && t.kind !== "subtitles") continue;
+      t.mode = captionsOn && first ? "showing" : "disabled";
+      first = false;
+    }
+    if (hls) hls.subtitleDisplay = captionsOn;
+  }
+  ccBtn.addEventListener("click", () => {
+    captionsOn = !captionsOn;
+    store.setItem("gtv.cc", captionsOn ? "1" : "0");
+    applyCaptions();
+    status(captionsOn ? "Captions on (when the channel has them)" : "Captions off");
+  });
+
+  // ---- all streams in use ----------------------------------------------------------
+  function busy(ch, data) {
+    $("busy-text").textContent = `${data.source} allows ${data.max_streams} stream${data.max_streams === 1 ? "" : "s"} at once, and they're all in use.`;
+    const ul = $("busy-list");
+    ul.innerHTML = "";
+    for (const x of data.in_use || []) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span>${esc(x.device)}<br><span class="muted">${esc(x.channel_number ?? "")} ${esc(x.channel)}</span></span>`;
+      if (x.can_take_over) {
+        const b = document.createElement("button");
+        b.className = "primary";
+        b.textContent = "Take over";
+        b.onclick = () => { $("busy").hidden = true; tune(ch, x.lease_id); };
+        li.append(b);
+      } else {
+        li.insertAdjacentHTML("beforeend", '<span class="muted">(higher priority)</span>');
+      }
+      ul.append(li);
+    }
+    $("busy").hidden = false;
+    show(`All of ${esc(data.source)}'s streams are in use.`);
+  }
+  $("busy-close").onclick = () => { $("busy").hidden = true; };
+
+  // ---- Send to TV -----------------------------------------------------------------------
+  // TVs with House Tuner open are listed; the one picked tunes this channel and takes this
+  // stream, and the next heartbeat here says "handed_off". Heartbeats go every second while
+  // waiting, so the phone stops as soon as the TV has it.
+  let sending = null;
+
+  function endSending() {
+    if (!sending) return;
+    clearTimeout(sending.giveUp);
+    clearInterval(sending.fast);
+    sending = null;
+  }
+
+  async function openTvs() {
+    const ul = $("tvs-list");
+    ul.innerHTML = '<li class="muted">Looking for TVs…</li>';
+    $("tvs").hidden = false;
+    const { status: code, data } = await api("/watch/api/tvs");
+    ul.innerHTML = "";
+    if (code !== 200 || !data.tvs.length) {
+      ul.innerHTML = '<li class="muted">No TV has House Tuner open right now. Open it on the TV, then try again.</li>';
+      const li = document.createElement("li");
+      const again = document.createElement("button");
+      again.textContent = "Look again";
+      again.onclick = openTvs;
+      li.append(again);
+      ul.append(li);
+      return;
+    }
+    for (const tv of data.tvs) {
+      const li = document.createElement("li");
+      li.innerHTML = `<span>${esc(tv.name)}<br><span class="muted">${tv.playing ? "Playing " + esc(tv.playing) : "Not playing"}</span></span>`;
+      const b = document.createElement("button");
+      b.textContent = "Send";
+      b.onclick = () => { $("tvs").hidden = true; sendTo(tv); };
+      li.append(b);
+      ul.append(li);
+    }
+  }
+
+  async function sendTo(tv) {
+    if (!lease) return;
+    const mine = lease;
+    endSending();
+    const { status: code, data } = await api(`/watch/api/streams/${mine}/send`, {
+      method: "POST", body: JSON.stringify({ device_id: tv.id }),
+    });
+    if (mine !== lease) return;
+    if (code !== 200) { status(data.message || `Couldn't send to ${tv.name}.`); return; }
+    status(`Sending to ${tv.name}…`);
+    sending = {
+      fast: setInterval(beat, 1000),
+      giveUp: setTimeout(async () => {
+        endSending();
+        if (mine !== lease) return;
+        await api(`/watch/api/streams/${mine}/unsend`, { method: "POST" });
+        status(`${tv.name} didn't pick it up. Still playing here.`);
+      }, 15000),
+    };
+  }
+
+  sendBtn.onclick = openTvs;
+  $("tvs-close").onclick = () => { $("tvs").hidden = true; };
+
+  // ---- main server <-> backup -------------------------------------------------------
+  // The main page moves to the backup when the main server stops answering, and the backup
+  // page moves back once the main server answers again. A signed handoff (refreshed every
+  // few hours) signs in on the other server as the same person and browser.
+  let handoffToken = GTV.handoff, switching = false, checking = false, mainSeen = 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function reachable(url, sameOrigin = false) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 3000);
+    try {
+      const r = await fetch(url, { cache: "no-store", signal: ctrl.signal, ...(sameOrigin ? {} : { mode: "no-cors" }) });
+      return sameOrigin ? r.ok : true; // another server's answer is opaque: that it answered is enough
+    } catch (_) {
+      return false;
+    } finally {
+      clearTimeout(t);
+    }
+  }
+
+  function moveTo(why) {
+    if (switching || !GTV.other || !handoffToken) return;
+    switching = true;
+    if (lease) navigator.sendBeacon(`/watch/api/streams/${lease}/stop?csrf=${encodeURIComponent(GTV.csrf)}`);
+    stopPlayer();
+    loading(why === "failover" ? "The main server isn't answering: moving to the backup…" : "The main server is back: moving to it…");
+    const f = document.createElement("form");
+    f.method = "POST";
+    f.action = `${GTV.other}/watch/handoff`;
+    const add = (k, v) => { const i = document.createElement("input"); i.type = "hidden"; i.name = k; i.value = v; f.append(i); };
+    add("token", handoffToken);
+    add("why", why);
+    if (current) add("play", String(current.id));
+    document.body.append(f);
+    f.submit();
+  }
+
+  async function checkFailover() {
+    if (GTV.isStandby || !GTV.other || !handoffToken || switching || checking) return;
+    checking = true;
+    try {
+      for (let i = 0; i < 2; i++) {
+        if (await reachable("/healthz", true)) return; // still here: just a hiccup
+        await sleep(1500);
+      }
+      if (await reachable(`${GTV.other}/healthz`)) moveTo("failover");
+      else status("The server isn't answering, and neither is the backup.");
+    } finally {
+      checking = false;
+    }
+  }
+
+  if (GTV.isStandby && GTV.other) {
+    setInterval(async () => {
+      mainSeen = (await reachable(`${GTV.other}/healthz`)) ? mainSeen + 1 : 0;
+      if (mainSeen >= 2) moveTo("back");
+    }, 15000);
+  }
+  setInterval(async () => {
+    try {
+      const { status: code, data } = await api("/watch/api/handoff");
+      if (code === 200 && data.token) handoffToken = data.token;
+    } catch (_) { /* keep the one we have */ }
+  }, 6 * 3600 * 1000);
+
+  // ---- leaving ------------------------------------------------------------------------
+  window.addEventListener("pagehide", () => {
+    if (lease) navigator.sendBeacon(`/watch/api/streams/${lease}/stop?csrf=${encodeURIComponent(GTV.csrf)}`);
+  });
+
+  guideTimer = setInterval(() => {
+    showNow();
+    if (current && !nextOf(current.id)) fetchGuide([current.id]);
+  }, 30000);
+
+  applyCaptions();
+  const arrived = new URLSearchParams(location.search);
+  if (arrived.has("play") || arrived.has("why")) history.replaceState(null, "", "/watch");
+  loadLists().then(async () => {
+    const why = arrived.get("why"), play = parseInt(arrived.get("play") || "", 10);
+    if (why === "failover") status("The main server isn't answering: playing from the backup.");
+    if (why === "back") status("Back on the main server.");
+    if (play) {
+      const { status: code, data } = await api(`/watch/api/channel/${play}`);
+      if (code === 200) { tune(data); return; }
+    }
+    try {
+      const last = JSON.parse(store.getItem("gtv.channel") || "null");
+      if (last && last.id) {
+        current = last;
+        $("now-channel").textContent = last.name;
+        show(`<div>${esc(last.name)}<br><button class="primary" id="resume">▶ Watch</button></div>`);
+        $("resume").onclick = () => tune(last);
+        fetchGuide([last.id]);
+      }
+    } catch (_) { /* nothing saved */ }
+  });
+})();

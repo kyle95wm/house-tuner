@@ -1,0 +1,80 @@
+services:
+  housetuner:
+    build: .
+    image: housetuner-server:latest
+    container_name: housetuner
+    restart: unless-stopped
+    ports:
+      - "8787:8787"   # API and admin (HTTPS)
+      - "8788:8788"   # install page (HTTP: the APK and the browser certificate only)
+      - "8789:8789"   # /watch in a browser (HTTPS, certificate from House Tuner Home)
+    env_file:
+      - .env
+    environment:
+      # App updates for the TVs: downloaded from this GitHub repository's releases.
+      # Set APP_RELEASES_REPO= (empty) in .env to only use APKs you publish yourself.
+      APP_RELEASES_REPO: ${APP_RELEASES_REPO-kyle95wm/house-tuner}
+    volumes:
+      - ./data:/data
+      # gluetun's server list (read-only), for the VPN location picker.
+      - vpn-data:/vpn:ro
+
+  # Optional VPN for provider traffic, through gluetun: any provider it supports. Your VPN
+  # settings go in vpn.env (see vpn.env.example). Turned on by COMPOSE_PROFILES=vpn in .env;
+  # sources opt in with "Route through VPN". Nothing is published to the LAN: only the
+  # server container reaches it.
+  gluetun:
+    image: qmcgaw/gluetun:v3
+    container_name: housetuner-vpn
+    profiles: ["vpn"]
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    volumes:
+      - vpn-data:/gluetun
+    env_file:
+      - path: vpn.env
+        required: false
+    environment:
+      # The proxy the server sends provider traffic through.
+      HTTPPROXY: "on"
+      HTTPPROXY_LISTENING_ADDRESS: ":8888"
+      HTTPPROXY_STEALTH: "on"
+      # Status, location and reconnect for the admin page. Reachable only from the
+      # Docker network (nothing published to the LAN).
+      HTTP_CONTROL_SERVER_ADDRESS: ":8000"
+      HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE: '{"auth":"none"}'
+      TZ: ${TZ:-UTC}
+
+  # Optional second VPN with its own settings in vpn2.env, for sources that need another
+  # country at the same time (e.g. Pluto TV's US lineup while the main VPN stays in
+  # Canada). Turned on by adding vpn2 to COMPOSE_PROFILES; sources pick it under "Route
+  # through VPN". Give it its own key or login: many providers drop both when one is
+  # used twice.
+  gluetun2:
+    image: qmcgaw/gluetun:v3
+    container_name: housetuner-vpn2
+    profiles: ["vpn2"]
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    volumes:
+      - vpn2-data:/gluetun
+    env_file:
+      - path: vpn2.env
+        required: false
+    environment:
+      HTTPPROXY: "on"
+      HTTPPROXY_LISTENING_ADDRESS: ":8888"
+      HTTPPROXY_STEALTH: "on"
+      HTTP_CONTROL_SERVER_ADDRESS: ":8000"
+      HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE: '{"auth":"none"}'
+      TZ: ${TZ:-UTC}
+
+volumes:
+  vpn-data:
+  vpn2-data:

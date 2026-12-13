@@ -1,0 +1,9 @@
+<svg width="640" height="360" viewBox="0 0 320 180" xmlns="http://www.w3.org/2000/svg">
+<rect width="320" height="180" fill="#000"/>
+<g transform="translate(16 40)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M14 42 L50 12 L86 42" stroke="#FCA311" stroke-width="7"/>
+<path d="M24 46 V80 H76 V46" stroke="#8B94A7" stroke-width="7"/>
+<path d="M44 53 L58 63 L44 73 Z" fill="#FCA311" stroke="#FCA311" stroke-width="2"/>
+</g>
+<text x="124" y="99" font-size="26" font-weight="700" fill="#D5DAE3" font-family="Helvetica Neue,Helvetica,Arial">House <tspan fill="#FCA311">Tuner</tspan></text>
+</svg>

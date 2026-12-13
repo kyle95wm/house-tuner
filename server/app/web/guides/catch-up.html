@@ -1,0 +1,32 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">Many channels keep the last few days of programmes, so you can watch them from the start. And on every channel you can pause live TV and carry on where you left off.</p>
+
+<h2>Which channels have it</h2>
+<p>In the TV guide, past programmes you can still watch have a ⟲ in front of the time.</p>
+
+<h2>Watching a programme you missed</h2>
+<ol class="steps">
+  <li>Open the TV guide ({{ k("OK") }}, then {{ k("OK") }} on Guide).</li>
+  <li>Go to the channel, then {{ k("◀") }} back to the programme.</li>
+  <li>Press {{ k("OK") }}. It plays from the beginning.</li>
+</ol>
+<p>Searching for the programme works too: past episodes in the results have a ⟲.</p>
+
+<h2>Pausing, rewinding and skipping</h2>
+<p>While a programme from catch-up is playing:</p>
+<table class="keys">
+  <tr><td>{{ k("◀") }} {{ k("▶") }}</td><td>Back 10 seconds, or ahead 30 seconds. Hold to go faster.</td></tr>
+  <tr><td>{{ k("OK") }}</td><td>Shows the playback controls. Press {{ k("OK") }} again to pause or play; {{ k("▼") }} reaches the other buttons, like captions.</td></tr>
+  <tr><td>{{ k("Back") }}</td><td>Back to live TV. Holding {{ k("OK") }} for a second does the same.</td></tr>
+</table>
+{{ shot("tv-catchup_hud", "Playing from catch-up. The bar shows how far through the programme you are.") }}
+
+<h2>Pausing or rewinding live TV</h2>
+<p>On a live channel, press {{ k("OK") }}, then {{ k("▲") }}. The playback controls appear: rewind, pause, fast forward and <strong>Live</strong>.</p>
+{{ shot("tv-transport_live", "OK, then Up on live TV. The red LIVE means you're watching as it happens.") }}
+<p>Pause as long as you like, on any channel: when you carry on, it picks up where you paused, and the bar says how far behind live you are. While you're behind, {{ k("◀") }} and {{ k("▶") }} skip back and ahead, and {{ k("OK") }} shows the controls. Choose <strong>Live</strong>, press {{ k("Back") }}, or hold {{ k("OK") }} for a second to catch up to now.</p>
+{{ shot("tv-transport_paused", "Carrying on after a pause, a little behind live.") }}
+<p>Remotes with ⏯ ⏪ ⏩ buttons (like the NVIDIA Shield's) can use those directly, on live TV and catch-up.</p>
+<div class="tip"><strong>Good to know:</strong> on channels without catch-up you can only go back as far as where you paused. Rewinding further, to earlier in the programme, needs catch-up; the TV says so when a channel doesn't have it.</div>
+{% endblock %}

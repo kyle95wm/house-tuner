@@ -1,0 +1,21 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">A new TV can't play anything until someone lets it in. That needs an account that can manage devices; if yours can't, ask an owner.</p>
+
+<h2>Approving it</h2>
+<ol class="steps">
+  <li>Open House Tuner on the new TV. It shows a pairing code.</li>
+  <li>On your phone, <a href="/admin">sign in</a>. The Overview says <em>1 TV waiting for approval</em>; tap <strong>Review TVs</strong> (or ☰ › Devices).</li>
+  <li>Check the code matches the one on the TV.</li>
+  <li>Give it a name everyone will recognise, like <em>Bedroom</em> or <em>Kitchen</em>.</li>
+  <li>Tap <strong>Approve</strong>. Within a few seconds the TV starts by itself.</li>
+</ol>
+{{ shot("phone-approve", "A TV waiting for approval, named Bedroom.", phone=True) }}
+<div class="tip"><strong>Only approve codes you recognise.</strong> If a code turns up that isn't on any TV in the house, tap <strong>Reject</strong>.</div>
+
+<h2>Priority</h2>
+<p>When every stream is busy, a TV can take over another TV's stream only if that TV's priority is the same or lower (see <a href="/guides/busy">"All streams in use"</a>). 50 is normal. Give the main TV a higher number, like 80, so it can't be interrupted by the others.</p>
+
+<h2>Afterwards</h2>
+<p>The <strong>Approved</strong> list on the same page lets you rename a TV, change its priority, choose whether it installs updates by itself, or <strong>Revoke</strong> it so it can't play any more (for a TV that's been sold or given away).</p>
+{% endblock %}

@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ fav_label(g) }}{% endblock %}
+{% block content %}
+<div class="heading"><h1>{% if person and not (me and person.id == me.id) %}<span class="muted">{{ person.display }} ·</span> {% endif %}{{ fav_label(g) }} <span class="tag">folder</span></h1><a class="button secondary" href="/admin/favourites{{ "?account=%d" % g.user_id if g.user_id else "" }}">Back to {{ ("your " if me and person.id == me.id else person.display ~ "'s ") if person else "" }}favourites</a></div>
+<form method="post" class="card form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="row">
+    <label>Name <input name="name" value="{{ g.name }}" required maxlength="60"></label>
+    <label>Position <span class="muted">(within {{ g.source.name }}; lower shows first)</span><input type="number" name="sort" value="{{ g.sort }}" class="short"></label>
+  </div>
+  <div class="buttons">
+    <button name="action" value="save">Save</button>
+    <button name="action" value="delete" class="danger" onclick="return confirm('Delete the folder {{ g.name }}? Its groups and their channels stay, back at the top.')">Delete folder</button>
+  </div>
+</form>
+<h2>In this folder</h2>
+{% if children %}
+<table>
+  <tr><th>Group</th><th>Channels</th><th></th></tr>
+  {% for c in children %}
+  <tr><td><strong>{{ c.name }}</strong></td><td>{{ c.members|length }}</td>
+    <td><a class="button secondary" href="/admin/favourites/{{ c.id }}">Edit</a></td></tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">Nothing yet. Open one of {{ g.source.name }}'s groups and choose this folder.</p>{% endif %}
+{% endblock %}

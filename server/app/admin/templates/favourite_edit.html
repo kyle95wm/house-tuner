@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}{{ fav_label(g) }}{% endblock %}
+{% block content %}
+<div class="heading"><h1>{% if person and not (me and person.id == me.id) %}<span class="muted">{{ person.display }} ·</span> {% endif %}{{ fav_label(g) }}</h1><a class="button secondary" href="/admin/favourites{{ "?account=%d" % g.user_id if g.user_id else "" }}">Back to {{ ("your " if me and person.id == me.id else person.display ~ "'s ") if person else "" }}favourites</a></div>
+<form method="post" class="card form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <div class="row">
+    {% if not g.builtin %}<label>Name <input name="name" value="{{ g.name }}" required maxlength="60"></label>{% endif %}
+    {% if folders and not g.builtin %}<label>Folder
+      <select name="parent_id"><option value="">None</option>{% for f in folders %}<option value="{{ f.id }}"{% if f.id == g.parent_id %} selected{% endif %}>{{ f.name }}</option>{% endfor %}</select>
+    </label>{% endif %}
+    <label>Position <span class="muted">(within {{ g.source.name if g.source else 'the top' }}; lower shows first)</span><input type="number" name="sort" value="{{ g.sort }}" class="short"></label>
+  </div>
+  <div class="buttons">
+    <button name="action" value="save">Save</button>
+    {% if not g.builtin %}<button name="action" value="delete" class="danger" onclick="return confirm('Delete {{ g.name }}? The channels themselves are not affected.')">Delete group</button>{% endif %}
+  </div>
+</form>
+<div class="fav-editor card" id="fav-editor" data-gid="{{ g.id }}" data-csrf="{{ csrf }}">
+  <section class="fe-pane fe-browse">
+    <div class="fe-head">
+      <h2>Add channels</h2>
+      <select id="fe-source" aria-label="Provider"></select>
+      <input id="fe-search" type="search" placeholder="Search {{ g.source.name ~ ' ' if g.source }}channels…" autocomplete="off">
+    </div>
+    <div class="fe-browse-body">
+      <ul id="fe-cats" class="fe-cats"></ul>
+      <div class="fe-col">
+        <div class="fe-list-head"><span id="fe-list-title" class="muted">Pick a category, or search.</span>
+          <button id="fe-add-all" class="secondary small-button" hidden>Add all</button></div>
+        <ul id="fe-channels" class="fe-list"></ul>
+      </div>
+    </div>
+  </section>
+  <section class="fe-pane fe-group">
+    <div class="fe-head"><h2>In this group <span class="muted" id="fe-count"></span></h2></div>
+    <ul id="fe-members" class="fe-list"></ul>
+  </section>
+</div>
+<p class="muted small">Changes save as you click. TVs pick them up within a minute.</p>
+<script src="/admin/static/fav-editor.js?v={{ static_v }}" defer></script>
+{% endblock %}

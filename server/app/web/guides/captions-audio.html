@@ -1,0 +1,25 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">Turn captions (subtitles) on or off, change how they look, and pick another language when a channel has one.</p>
+
+<h2>Captions</h2>
+<p>Press {{ k("OK") }}, then choose the captions button (the third one, a speech bubble with lines). It switches captions on or off; its name says which. A <strong>CC</strong> badge on the bar means the programme has captions.</p>
+<p>The TV remembers: captions stay on for every channel until you turn them off.</p>
+
+<h2>Caption style</h2>
+<p>To make captions bigger or easier to read, go to the captions button and hold {{ k("OK") }} for a second. Pick a line with the up and down arrows, and change it with left and right:</p>
+<ul>
+  <li><strong>Text size</strong>: small, normal, large or extra large.</li>
+  <li><strong>Text colour</strong>: white, yellow, cyan, green or pink.</li>
+  <li><strong>Background</strong>: a black box, a see-through one, dark blue, or none.</li>
+  <li><strong>Edge</strong>: an outline or a shadow around the letters, which helps without a background.</li>
+  <li><strong>Position</strong>: at the bottom of the picture, or at the top.</li>
+</ul>
+<p>Captions change as you go, and the small picture shows a sample. Your style is saved on this TV and used on every channel, even channels that send their own colours. <strong>Use Google TV's</strong> goes back to the TV's own caption settings.</p>
+<div class="tip"><strong>Good to know:</strong> not every channel sends captions. If nothing appears, the channel doesn't have them, or not for this programme.</div>
+
+<h2>Audio language</h2>
+<p>When a channel has more than one soundtrack, a speaker button appears in the OK menu, after captions. Choose it, then pick a track with {{ k("OK") }}. The tick shows the one playing.</p>
+{{ shot("tv-audio", "Audio tracks on a channel with English and French.") }}
+<p>The TV remembers your choice: on other channels it picks the same kind of track (the same language, or described video) whenever the channel has one, until you pick a different one.</p>
+{% endblock %}

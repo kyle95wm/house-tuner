@@ -1,0 +1,695 @@
+package io.github.kyle95wm.housetuner.ui
+
+import android.app.Activity
+import android.os.SystemClock
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.kyle95wm.housetuner.player.NightStatus
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import androidx.tv.material3.Text
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import io.github.kyle95wm.housetuner.data.Channel
+import io.github.kyle95wm.housetuner.data.FavGroup
+
+/** What is drawn over the video. The video itself never stops for these. */
+sealed interface Overlay {
+    data object None : Overlay
+    data object Drawer : Overlay
+    data object Grid : Overlay
+    data object Hud : Overlay
+    data object Search : Overlay
+    data object Audio : Overlay
+    data object CaptionStyle : Overlay
+    data object Info : Overlay
+    data class Favourites(val channel: Channel) : Overlay
+    data class NewGroup(val channel: Channel) : Overlay
+    data object ManageGroups : Overlay
+    data class GroupChannels(val groupId: Int) : Overlay
+    data class RenameGroup(val group: FavGroup) : Overlay
+}
+
+@Composable
+fun MainScreen(vm: AppViewModel) {
+    val index by vm.index.collectAsStateWithLifecycle()
+    val current by vm.current.collectAsStateWithLifecycle()
+    val listKey by vm.listKey.collectAsStateWithLifecycle()
+    val playback by vm.player.state.collectAsStateWithLifecycle()
+    val captionsOn by vm.captionsOn.collectAsStateWithLifecycle()
+    val tuneError by vm.tuneError.collectAsStateWithLifecycle()
+    val takeover by vm.takeover.collectAsStateWithLifecycle()
+    val stopped by vm.stopped.collectAsStateWithLifecycle()
+    val dueReminder by vm.dueReminder.collectAsStateWithLifecycle()
+    val update by vm.update.collectAsStateWithLifecycle()
+    val updateDialog by vm.updateDialog.collectAsStateWithLifecycle()
+    val recentIds by vm.recent.collectAsStateWithLifecycle()
+    val catchup by vm.catchup.collectAsStateWithLifecycle()
+    val shifted by vm.shifted.collectAsStateWithLifecycle() // playing the recording of a pause
+    var seekShownAt by remember { mutableLongStateOf(0L) }
+
+    var overlay by remember { mutableStateOf<Overlay>(Overlay.None) }
+    var okOpenedHud by remember { mutableStateOf(false) }
+    var okHoldDone by remember { mutableStateOf(false) } // this OK press was held: went to live
+    var bannerVisible by remember { mutableStateOf(false) }
+    var recentOpen by remember { mutableStateOf(false) } // HUD collapsed to recent channels
+    var transportOpen by remember { mutableStateOf(false) }
+    var searchByVoice by remember { mutableStateOf(false) } // open search listening // HUD showing playback controls (Up)
+    // Bumped on every key press: the HUD hides after 8 s without one.
+    var keyTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(overlay, keyTick) {
+        if (overlay == Overlay.Hud) {
+            delay(8_000)
+            if (overlay == Overlay.Hud) overlay = Overlay.None
+        }
+    }
+    var message by remember { mutableStateOf<String?>(null) }
+    var backPressedAt by remember { mutableLongStateOf(0L) }
+    val rootFocus = remember { FocusRequester() }
+    var rootSelfFocused by remember { mutableStateOf(false) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val activity = LocalContext.current as? Activity
+
+    LaunchedEffect(Unit) { vm.messages.collect { message = it } }
+    LaunchedEffect(Unit) { vm.launch.collect { runCatching { activity?.startActivity(it) } } }
+    LaunchedEffect(message) { if (message != null) { delay(3_000); message = null } }
+    LaunchedEffect(current?.id) { if (current != null) { bannerVisible = true; delay(4_000); bannerVisible = false } }
+    LaunchedEffect(overlay) {
+        if (overlay == Overlay.None) runCatching { rootFocus.requestFocus() }
+    }
+
+    fun close() { overlay = Overlay.None; recentOpen = false; transportOpen = false }
+    LaunchedEffect(Unit) { vm.showVideo.collect { close() } }
+    LaunchedEffect(overlay) {
+        if (overlay != Overlay.Hud) { recentOpen = false; transportOpen = false }
+    }
+
+    // Back twice within 2 seconds leaves the app.
+    fun backToExit() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - backPressedAt < 2_000) activity?.finish()
+        else { backPressedAt = now; message = "Press Back again to exit" }
+    }
+
+    // Full screen: Back opens the guide (catch-up and the recording of a pause go back to
+    // live first); in the guide, Back twice exits.
+    BackHandler(enabled = overlay == Overlay.None) {
+        when {
+            catchup != null || shifted -> vm.backToLive()
+            current != null && index != null -> { bannerVisible = false; overlay = Overlay.Grid }
+            else -> backToExit()
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            // If focus ever drops out of the app's screens (a focused row disappeared), take
+            // it back, so the remote never ends up talking to the system instead.
+            .onFocusChanged { rootSelfFocused = it.isFocused; if (!it.hasFocus) runCatching { rootFocus.requestFocus() } }
+            .focusRequester(rootFocus)
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown) keyTick++
+                // The OK press that opened the HUD ends here: its key-up (and repeats, if held)
+                // would otherwise reach the HUD's first button, Guide, once it has focus.
+                if (okOpenedHud && ev.nativeKeyEvent.keyCode in OK_KEYS) {
+                    if (ev.type == KeyEventType.KeyUp) { okOpenedHud = false; okHoldDone = false }
+                    // Held for a moment: back to live (from a pause, its recording or catch-up).
+                    else if (!okHoldDone && ev.nativeKeyEvent.repeatCount > 0 &&
+                        ev.nativeKeyEvent.eventTime - ev.nativeKeyEvent.downTime >= OK_HOLD_MS
+                    ) {
+                        okHoldDone = true
+                        close()
+                        if (catchup != null || shifted || vm.livePaused.value) vm.backToLive()
+                        else vm.showMessage("You're watching live")
+                    }
+                    return@onPreviewKeyEvent true
+                }
+                if (okOpenedHud && ev.type == KeyEventType.KeyDown) okOpenedHud = false // something else pressed
+                // Compose would spend the first Back press moving focus out of the focused item;
+                // send Back straight to the open screen's Back handler instead.
+                if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
+                    if (ev.type == KeyEventType.KeyUp) (activity as? ComponentActivity)?.onBackPressedDispatcher?.onBackPressed()
+                    return@onPreviewKeyEvent true
+                }
+                if (overlay != Overlay.None && ev.type == KeyEventType.KeyDown) {
+                    when (ev.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_SEARCH -> return@onPreviewKeyEvent true // never the system's search over ours
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT ->
+                            if (rootSelfFocused) { focusManager.moveFocus(FocusDirection.Enter); return@onPreviewKeyEvent true }
+                    }
+                }
+                // Media keys (the Shield remote's ⏪ ⏯ ⏩) on live TV and catch-up, also with the
+                // OK menu open. The guide grid uses ⏪ ⏩ for days, so it keeps them.
+                if (ev.type == KeyEventType.KeyDown && current != null && takeover == null && !updateDialog &&
+                    (overlay == Overlay.None || overlay == Overlay.Hud)
+                ) {
+                    val held = ev.nativeKeyEvent.repeatCount > 3
+                    val paused = if (catchup != null || shifted) vm.player.paused else vm.livePaused.value
+                    val handled = when (ev.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { vm.togglePause(); true }
+                        KeyEvent.KEYCODE_MEDIA_PLAY -> { if (paused) vm.togglePause(); true }
+                        KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (!paused) vm.togglePause(); true }
+                        KeyEvent.KEYCODE_MEDIA_REWIND -> { vm.skip(if (held) -60_000 else -10_000); true }
+                        KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                            if (catchup == null && !shifted) { if (!held) vm.showMessage("You're watching live") }
+                            else vm.skip(if (held) 120_000 else 30_000)
+                            true
+                        }
+                        else -> false
+                    }
+                    if (handled) { if (catchup != null || shifted) seekShownAt = SystemClock.elapsedRealtime(); return@onPreviewKeyEvent true }
+                }
+                if (overlay != Overlay.None || takeover != null || updateDialog || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (catchup != null || shifted) {
+                    // Catch-up, and the recording of a pause: Left/Right skip back 10 s / ahead 30 s (held: faster). OK opens the HUD with
+                    // its playback controls showing (OK there pauses; Down reaches the other buttons),
+                    // so remotes without Menu or Info keys still reach captions, audio and the rest.
+                    val repeat = ev.nativeKeyEvent.repeatCount
+                    val handled = when (ev.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> { vm.skip(if (repeat > 3) -60_000 else -10_000); true }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> { vm.skip(if (repeat > 3) 120_000 else 30_000); true }
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                            // The error screen is up: OK tries again (from where catch-up or the recording was).
+                            if (stopped == null && (tuneError ?: playback.error) != null) { vm.retryNow(); return@onPreviewKeyEvent true }
+                            transportOpen = true; overlay = Overlay.Hud; okOpenedHud = true; return@onPreviewKeyEvent true
+                        }
+                        else -> false
+                    }
+                    if (handled) { seekShownAt = SystemClock.elapsedRealtime(); return@onPreviewKeyEvent true }
+                }
+                when (ev.nativeKeyEvent.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { vm.zap(+1); true }
+                    KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { vm.zap(-1); true }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
+                        if (stopped != null) vm.resume()
+                        // The error screen is up: OK tries again now (it also retries by itself).
+                        else if (current != null && (tuneError ?: playback.error) != null) vm.retryNow()
+                        else if (current != null) { overlay = Overlay.Hud; okOpenedHud = true }
+                        true
+                    }
+                    KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> { if (current != null) overlay = Overlay.Hud; true }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> { if (current != null) overlay = Overlay.Info; true }
+                    KeyEvent.KEYCODE_GUIDE -> { overlay = Overlay.Grid; true }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> { overlay = Overlay.Drawer; true }
+                    KeyEvent.KEYCODE_LAST_CHANNEL -> { vm.previousChannel(); true }
+                    KeyEvent.KEYCODE_SEARCH -> { searchByVoice = false; overlay = Overlay.Search; true }
+                    // The remote's mic, where the TV passes it to the app (Google TV keeps it for the Assistant).
+                    KeyEvent.KEYCODE_VOICE_ASSIST, KeyEvent.KEYCODE_ASSIST -> { searchByVoice = true; overlay = Overlay.Search; true }
+                    KeyEvent.KEYCODE_CAPTIONS -> { vm.toggleCaptions(); true }
+                    else -> false
+                }
+            },
+    ) {
+        VideoSurface(vm, inGuide = overlay == Overlay.Grid)
+        // The banner (and with it the clock) is up.
+        val bannerUp = current != null && (bannerVisible || overlay == Overlay.Hud) &&
+            overlay !in listOf(Overlay.Drawer, Overlay.Grid, Overlay.Search, Overlay.Info)
+
+        val err = tuneError ?: playback.error
+        if (stopped != null) {
+            // Dim the last frame, so a stopped stream doesn't look like a frozen picture.
+            Box(Modifier.fillMaxSize().background(Color(0xB3000000)))
+        }
+        if (stopped != null && overlay == Overlay.None) {
+            Box(Modifier.align(Alignment.Center).background(Gtv.PanelSolid, RoundedCornerShape(12.dp)).padding(32.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(stopped!!.title, color = Gtv.Text, fontSize = 24.sp)
+                    stopped!!.note?.let {
+                        Text("“$it”", color = Gtv.Gold, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(vertical = 8.dp))
+                    }
+                    Text("OK to watch again · Up/Down or Left to pick another channel", color = Gtv.Muted, fontSize = 16.sp)
+                }
+            }
+        } else if (current == null && overlay == Overlay.None) {
+            Box(Modifier.align(Alignment.Center).background(Gtv.Panel, RoundedCornerShape(12.dp)).padding(28.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(if (index == null) "Loading channels…" else "No channels yet", color = Gtv.Text, fontSize = 24.sp)
+                    if (index != null) Text(
+                        "Ask whoever runs House Tuner to add a TV provider. Channels appear here by themselves.",
+                        color = Gtv.Muted,
+                        fontSize = 16.sp,
+                    )
+                }
+            }
+        } else if (err != null && overlay == Overlay.None) {
+            Box(Modifier.align(Alignment.Center).background(Gtv.Panel, RoundedCornerShape(12.dp)).padding(28.dp)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(err, color = Gtv.Error, fontSize = 22.sp)
+                    Text("OK to try again · Up/Down to change channel · Left for channels · Back for the guide", color = Gtv.Muted, fontSize = 15.sp)
+                }
+            }
+        } else if (playback.buffering && current != null) {
+            Text(
+                "Loading…",
+                color = Gtv.Text,
+                fontSize = 18.sp,
+                // Below the clock while the banner's up.
+                modifier = Modifier.align(Alignment.TopEnd).padding(start = 32.dp, end = 32.dp, bottom = 32.dp, top = if (bannerUp) 100.dp else 32.dp)
+                    .background(Gtv.Panel, RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
+            )
+        }
+
+
+        val cu = catchup
+        if (cu != null && overlay == Overlay.None) {
+            CatchupBar(vm, cu, seekShownAt, Modifier.align(Alignment.BottomCenter))
+        }
+        if (shifted && cu == null && overlay == Overlay.None) {
+            current?.let { ShiftBar(vm, it, seekShownAt, Modifier.align(Alignment.BottomCenter)) }
+        }
+
+        val cur = current
+        if (cur != null && bannerUp) {
+            HudClock(Modifier.align(Alignment.TopEnd))
+            Banner(
+                vm, cur, listKey, captionsOn, playback.hasCaptions,
+                Modifier.align(Alignment.BottomStart),
+                collapsed = overlay == Overlay.Hud && recentOpen,
+                buttons = if (overlay == Overlay.Hud) {
+                    {
+                        HudButtons(
+                            vm = vm,
+                            updateAvailable = update !is UpdateState.None,
+                            onUpdate = { close(); vm.showUpdateDialog() },
+                            recent = recentIds.filter { it != cur.id }.mapNotNull { index?.channelsById?.get(it) }.take(10),
+                            onPickRecent = { ch -> vm.tune(ch, null); close() },
+                            captionsOn = captionsOn,
+                            hasCaptions = playback.hasCaptions,
+                            audioTrackCount = playback.audioTracks.size,
+                            isFavourite = index?.favGroupsFor(cur)?.any { cur.id in it.channelIds } == true,
+                            onChannels = { overlay = Overlay.Grid },
+                            onSearch = { overlay = Overlay.Search },
+                            onCaptions = vm::toggleCaptions,
+                            onCaptionStyle = { overlay = Overlay.CaptionStyle },
+                            onAudio = { overlay = Overlay.Audio },
+                            onFavourite = { overlay = Overlay.Favourites(cur) },
+                            onPrevious = { vm.previousChannel(); close() },
+                            onInfo = { overlay = Overlay.Info },
+                            onClose = ::close,
+                            showRecent = recentOpen,
+                            onShowRecent = { recentOpen = it },
+                            showTransport = transportOpen,
+                            onShowTransport = { transportOpen = it },
+                        )
+                    }
+                } else null,
+            )
+        }
+
+        // The group list opens with "On other TVs" up to date (it's also polled every 15 s).
+        LaunchedEffect(overlay) {
+            if (overlay == Overlay.Drawer) vm.refreshWatching()
+        }
+        when (val o = overlay) {
+            Overlay.None -> Unit
+            Overlay.Drawer -> index?.let { idx ->
+                ChannelDrawer(
+                    vm = vm, index = idx, current = current, listKey = listKey,
+                    onPick = { ch, key -> vm.tune(ch, key); close() },
+                    onLongPress = { ch -> overlay = Overlay.Favourites(ch) },
+                    onClose = ::close,
+                )
+            }
+            Overlay.Grid -> index?.let { idx ->
+                GridOverlay(
+                    vm = vm, index = idx, current = current, listKey = listKey,
+                    // OK on what's on now goes full screen on it (tuning it first if it isn't playing).
+                    onTune = { ch, key -> if (ch.id != current?.id) vm.tune(ch, key); close() },
+                    onCatchup = { ch, p, key -> vm.playCatchup(ch, p, key); close() },
+                    onMessage = vm::showMessage,
+                    onClose = ::close,
+                    onBack = ::backToExit,
+                )
+            }
+            Overlay.Hud -> Unit // drawn inside the banner above
+            Overlay.Search -> index?.let { idx ->
+                SearchOverlay(
+                    vm, idx,
+                    startWithVoice = searchByVoice,
+                    // Into the channel's own category, so the banner shows it and Up/Down
+                    // go through it (null: none, and the usual list is kept).
+                    onPick = { ch -> vm.tune(ch, idx.categoryFor(ch)?.key, why = "search"); close() },
+                    onPickProgramme = { ch, hit ->
+                        val p = hit.programme
+                        val now = System.currentTimeMillis() / 1000
+                        when {
+                            p.isOn(now) -> { vm.tune(ch, idx.categoryFor(ch)?.key, why = "search"); close() }
+                            hit.catchup -> { vm.playCatchup(ch, p, listKey = idx.categoryFor(ch)?.key); close() }
+                            else -> vm.toggleReminder(ch, p)
+                        }
+                    },
+                    onClose = ::close,
+                )
+            }
+            Overlay.CaptionStyle -> CaptionStyleOverlay(vm, onClose = ::close)
+            Overlay.Audio -> AudioOverlay(playback.audioTracks, onPick = { vm.selectAudio(it); close() }, onClose = ::close)
+            Overlay.Info -> InfoOverlay(vm, current, onClose = ::close, modifier = Modifier.align(Alignment.BottomStart))
+            is Overlay.Favourites -> index?.let { idx ->
+                FavouritesOverlay(
+                    index = idx,
+                    channel = o.channel,
+                    onToggle = { g, on -> vm.setFavourite(g, o.channel, on) },
+                    onNewGroup = { overlay = Overlay.NewGroup(o.channel) },
+                    onManage = { overlay = Overlay.ManageGroups },
+                    onClose = ::close,
+                )
+            }
+            is Overlay.NewGroup -> NewGroupOverlay(
+                providerName = index?.providersById?.get(o.channel.sourceId)?.name.orEmpty(),
+                onCreate = { name -> vm.createGroupAndAdd(name, o.channel); close() },
+                onClose = { overlay = Overlay.Favourites(o.channel) },
+            )
+            else -> Unit // group management, below
+        }
+
+        when (val o = overlay) {
+            Overlay.ManageGroups -> index?.let { idx ->
+                ManageGroupsOverlay(
+                    index = idx,
+                    onOpen = { g -> overlay = Overlay.GroupChannels(g.id) },
+                    onMove = vm::moveGroup,
+                    onRename = { g -> overlay = Overlay.RenameGroup(g) },
+                    onDelete = vm::deleteGroup,
+                    onClose = ::close,
+                )
+            }
+            is Overlay.GroupChannels -> index?.let { idx ->
+                GroupChannelsOverlay(
+                    index = idx,
+                    groupId = o.groupId,
+                    onMove = vm::moveChannelInGroup,
+                    onRemove = vm::removeFromGroup,
+                    onClose = { overlay = Overlay.ManageGroups },
+                )
+            }
+            is Overlay.RenameGroup -> NewGroupOverlay(
+                providerName = o.group.sourceId?.let { index?.providersById?.get(it)?.name }.orEmpty(),
+                initialName = o.group.name,
+                title = "Rename group",
+                confirmLabel = "Rename",
+                onCreate = { name -> vm.renameGroup(o.group, name); overlay = Overlay.ManageGroups },
+                onClose = { overlay = Overlay.ManageGroups },
+            )
+            else -> Unit
+        }
+
+        takeover?.let { TakeoverDialog(it, onTakeOver = vm::takeOver, onCancel = vm::cancelTakeover) }
+        val due = dueReminder
+        if (due != null && takeover == null) {
+            ReminderDialog(
+                due,
+                onWatch = {
+                    vm.dismissReminder()
+                    index?.channelsById?.get(due.channelId)?.let { vm.tune(it, null, why = "reminder") }
+                        ?: vm.showMessage("${due.channelName} isn't in the lineup any more")
+                    overlay = Overlay.None
+                },
+                onDismiss = vm::dismissReminder,
+            )
+        }
+        if (updateDialog && takeover == null) {
+            UpdateDialog(update, onInstall = vm::installUpdate, onLater = vm::dismissUpdate)
+        }
+
+        message?.let {
+            Text(
+                it,
+                color = Gtv.Text,
+                fontSize = 18.sp,
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 32.dp)
+                    .background(Gtv.Panel, RoundedCornerShape(10.dp)).padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+        }
+    }
+}
+
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun VideoSurface(vm: AppViewModel, inGuide: Boolean) {
+    val look by vm.captionLook.collectAsStateWithLifecycle()
+    val captions = remember { mutableStateOf<CaptionRenderer?>(null) }
+    DisposableEffect(Unit) {
+        onDispose { captions.value?.detach(vm.player.player) }
+    }
+    AndroidView(
+        factory = { ctx ->
+            PlayerView(ctx).apply {
+                useController = false
+                isFocusable = false
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                setShutterBackgroundColor(android.graphics.Color.BLACK)
+                setKeepContentOnPlayerReset(true)
+                player = vm.player.player
+                captions.value = CaptionRenderer(this).also { it.attach(vm.player.player) }
+            }
+        },
+        update = { captions.value?.setLook(look) },
+        // In the guide the same view shrinks into the preview window, so playback never restarts.
+        modifier = if (inGuide) {
+            Modifier.padding(start = GuideLayout.previewX, top = GuideLayout.previewY)
+                .size(GuideLayout.previewW, GuideLayout.previewH)
+        } else Modifier.fillMaxSize(),
+    )
+}
+
+@Composable
+private fun Banner(
+    vm: AppViewModel,
+    ch: Channel,
+    listKey: String?,
+    captionsOn: Boolean,
+    hasCaptions: Boolean,
+    modifier: Modifier,
+    collapsed: Boolean = false, // only the buttons' own content (recent channels) shows
+    buttons: (@Composable () -> Unit)? = null,
+) {
+    val index by vm.index.collectAsStateWithLifecycle()
+    val list = listKey?.let { index?.listsByKey?.get(it) }
+    Column(
+        modifier.padding(32.dp).then(if (buttons != null) Modifier.fillMaxWidth() else Modifier.widthIn(max = 900.dp))
+            .background(Gtv.Panel, RoundedCornerShape(14.dp)).padding(horizontal = 22.dp, vertical = 12.dp),
+    ) {
+    if (!collapsed) Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        if (ch.logo.isNotBlank()) {
+            AsyncImage(model = ch.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.size(72.dp, 48.dp))
+        }
+        Column {
+            OneLine(ch.name, scroll = true, color = Gtv.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            val where = listOfNotNull(index?.providerName(ch)?.takeIf { it.isNotBlank() }, list?.title).distinct()
+            Text(where.joinToString(" · "), color = Gtv.Muted, fontSize = 15.sp, maxLines = 1)
+        }
+        val nowS = rememberNowS()
+        val (on, next) = nowNextOf(vm, ch, nowS)
+        if (on != null || next != null) {
+            Spacer(Modifier.width(8.dp))
+            Column(Modifier.widthIn(min = 200.dp, max = 420.dp)) {
+                if (on != null) {
+                    OneLine(on.title, scroll = true, color = Gtv.Text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(timeRange(on), color = Gtv.Muted, fontSize = 13.sp)
+                        Spacer(Modifier.width(10.dp))
+                        ProgressBar(on.progress(nowS), Modifier.width(120.dp))
+                        val minuteS = rememberMinuteS()
+                        minutesLeft(on.stop, minuteS)?.let {
+                            Spacer(Modifier.width(10.dp))
+                            Text(it, color = Gtv.Muted, fontSize = 13.sp, maxLines = 1)
+                        }
+                    }
+                }
+                if (next != null) OneLine("Next ${clock(next.start)} · ${next.title}", scroll = true, color = Gtv.Muted, fontSize = 14.sp)
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        val night by vm.player.nightStatus.collectAsStateWithLifecycle()
+        if (night != NightStatus.Off) NightBadge(applies = night == NightStatus.On)
+        if (captionsOn) Badge(if (hasCaptions) "CC" else "CC –")
+    }
+    if (buttons != null) {
+        if (!collapsed) Spacer(Modifier.height(10.dp))
+        buttons()
+    }
+    }
+}
+
+/** The time, top right, while the banner is up. */
+@Composable
+private fun HudClock(modifier: Modifier) {
+    val nowS = rememberMinuteS()
+    Text(
+        clock(nowS),
+        color = Gtv.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
+        modifier = modifier.padding(32.dp).background(Gtv.Panel, RoundedCornerShape(14.dp))
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+    )
+}
+
+@Composable
+fun Badge(text: String) {
+    Text(
+        text,
+        color = Gtv.Text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Bold,
+        modifier = Modifier.background(Gtv.Row, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+    )
+}
+
+
+/**
+ * Night Mode is on for this channel: a gold moon, or a grey "Night –" when this TV can't
+ * apply it (its sound goes out undecoded), as "CC –" does for captions.
+ */
+@Composable
+private fun NightBadge(applies: Boolean) {
+    val color = if (applies) Gtv.Gold else Gtv.Muted
+    Row(
+        Modifier.background(Gtv.Row, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // A crescent: a disc with an offset disc of the badge's colour over it.
+        Canvas(Modifier.size(12.dp)) {
+            val r = size.minDimension / 2
+            drawCircle(color, r, center)
+            drawCircle(Gtv.Row, r * 0.82f, center + Offset(r * 0.55f, -r * 0.35f))
+        }
+        Spacer(Modifier.width(5.dp))
+        Text(if (applies) "Night" else "Night –", color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+
+/**
+ * Catch-up: what's playing back, where in it, and paused or not. Shows for a few seconds
+ * after a skip, and stays up while paused.
+ */
+@Composable
+private fun CatchupBar(vm: AppViewModel, cu: io.github.kyle95wm.housetuner.data.Catchup, shownAt: Long, modifier: Modifier) {
+    var tick by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(Unit) { while (true) { delay(500); tick = SystemClock.elapsedRealtime() } }
+    val paused = vm.player.paused
+    val pos = vm.player.positionMs
+    // Against the whole programme: the provider's file may start part-way or cover only part of it.
+    val into = (cu.start - cu.programmeStart) * 1000 + pos
+    val dur = (cu.stop - cu.programmeStart).coerceAtLeast(1) * 1000
+    val recent = tick - shownAt < 4_000
+    val startup = tick - shownAt < 0 || shownAt == 0L && pos < 6_000
+    if (!(paused || recent || startup)) return
+    Column(
+        modifier.padding(horizontal = 48.dp, vertical = 28.dp).fillMaxWidth()
+            .background(Gtv.Panel, RoundedCornerShape(12.dp)).padding(horizontal = 24.dp, vertical = 14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Badge("⟲ Catch-up")
+            Spacer(Modifier.width(12.dp))
+            OneLine(cu.title, scroll = true, color = Gtv.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(if (paused) "❚❚ Paused" else "", color = Gtv.Gold, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(10.dp))
+        ProgressBar((into.toFloat() / dur).coerceIn(0f, 1f), Modifier.fillMaxWidth())
+        Spacer(Modifier.height(6.dp))
+        Row {
+            Text("${clock(cu.start + pos / 1000)}  ·  ${mmss(into)} of ${mmss(dur)}", color = Gtv.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text("◀ 10 s   OK controls   30 s ▶   Back: live", color = Gtv.Muted, fontSize = 14.sp)
+        }
+    }
+}
+
+/**
+ * Resumed from a pause: the recording playing, how far behind live, and paused or not. Shows
+ * for a few seconds after resuming or a skip, and stays up while paused.
+ */
+@Composable
+private fun ShiftBar(vm: AppViewModel, ch: Channel, shownAt: Long, modifier: Modifier) {
+    var tick by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(Unit) { while (true) { delay(500); tick = SystemClock.elapsedRealtime() } }
+    val since = remember { SystemClock.elapsedRealtime() } // just resumed (or back from a menu)
+    val sp = vm.player.shiftPosition() ?: return
+    val paused = vm.player.paused
+    val recent = tick - shownAt < 4_000
+    val startup = tick - since < 5_000
+    if (!(paused || recent || startup)) return
+    val atS = sp.atMs?.let { it / 1000 }
+    val title = atS?.let { vm.programmeTitleAt(ch, it) } ?: ch.name
+    Column(
+        modifier.padding(horizontal = 48.dp, vertical = 28.dp).fillMaxWidth()
+            .background(Gtv.Panel, RoundedCornerShape(12.dp)).padding(horizontal = 24.dp, vertical = 14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Badge(behindLive(sp.behindMs))
+            Spacer(Modifier.width(12.dp))
+            OneLine(title, scroll = true, color = Gtv.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(if (paused) "❚❚ Paused" else "", color = Gtv.Gold, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        }
+        Spacer(Modifier.height(10.dp))
+        ProgressBar((sp.positionMs.toFloat() / sp.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f), Modifier.fillMaxWidth())
+        Spacer(Modifier.height(6.dp))
+        Row {
+            Text(
+                (atS?.let { "${clock(it)}  ·  " } ?: "") + "${mmss(sp.positionMs)} of ${mmss(sp.durationMs)} recorded",
+                color = Gtv.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f),
+            )
+            Text("◀ 10 s   OK controls   30 s ▶   Back: live", color = Gtv.Muted, fontSize = 14.sp)
+        }
+    }
+}
+
+private fun mmss(ms: Long): String {
+    val s = ms / 1000
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+/** How long OK is held, in full screen, to go back to live. */
+private const val OK_HOLD_MS = 800L
+private val OK_KEYS = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)

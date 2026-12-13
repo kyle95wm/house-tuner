@@ -1,0 +1,4 @@
+{%- set evs = tv_events(device_id) %}{% if evs %}
+<details class="tv-events" id="ev-{{ device_id }}-{{ events_place|default('x') }}"><summary class="small muted">What this TV reported · latest {{ evs[0].at|ago }}</summary>
+<ul>{% for e in evs %}<li><span class="muted" title="{{ e.at|utc_time }}">{{ e.at|ago }}</span> {{ e.text }}</li>{% endfor %}</ul>
+</details>{% endif %}

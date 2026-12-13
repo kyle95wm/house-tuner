@@ -1,0 +1,13 @@
+{% extends "_layout.html" %}
+{% block title %}{{ title }} · House Tuner{% endblock %}
+{% block body %}
+<p class="crumbs small"><a href="/">House Tuner</a> › <a href="/guides">Guides</a></p>
+<article class="card guide">
+  <h1>{{ title }}</h1>
+  {% block guide %}{% endblock %}
+</article>
+<div class="next">
+  <a href="/guides">← All guides</a>
+  {% if next_guide %}<a href="/guides/{{ next_guide[0] }}">Next: {{ next_guide[1] }} →</a>{% endif %}
+</div>
+{% endblock %}

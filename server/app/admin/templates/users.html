@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Accounts{% endblock %}
+{% block content %}
+<h1>Accounts</h1>
+<p class="muted">Everyone signs in with their own username. Owners can do everything; everyone else only what their permissions allow.</p>
+<table>
+  <tr><th>Name</th><th>Username</th><th>Access</th><th>Last signed in</th><th></th></tr>
+  {% for p in people %}
+  <tr class="{{ 'dim' if not p.active }}">
+    <td><strong>{{ p.display }}</strong>{% if p.id == me.id %} <span class="tag">you</span>{% endif %}</td>
+    <td>{{ p.username }}</td>
+    <td class="small">{% if not p.active %}<span class="tag">disabled</span>{% elif p.owner %}<span class="tag ok">owner</span>{% else %}
+      {% for k in p.permissions.split(',') if k in permissions %}{{ permissions[k][0] }}{{ ', ' if not loop.last }}{% else %}<span class="muted">nothing yet</span>{% endfor %}{% endif %}</td>
+    <td class="small muted">{{ p.last_login_at|ago_dt if p.last_login_at else 'never' }}</td>
+    <td class="actions"><a class="button secondary" href="/admin/users/{{ p.id }}">Edit</a></td>
+  </tr>
+  {% endfor %}
+</table>
+
+<form method="post" class="card form">
+  <h2>Add someone</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Name <span class="muted">(shown in the menu and the change log)</span><input name="name" maxlength="80" placeholder="e.g. Dad"></label>
+  <label>Username <input name="username" required autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="e.g. dad"></label>
+  <label>Password <span class="muted">(at least 8 characters; they can change it under their name in the menu)</span><input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
+  <fieldset>
+    <legend>Start from</legend>
+    {% for key, (label, keys) in presets.items() %}
+    <label class="inline"><input type="radio" name="preset" value="{{ key }}" {{ 'checked' if loop.first }}> <strong>{{ label }}</strong> <span class="muted small">{% for k in keys %}{{ permissions[k][0] }}{{ ', ' if not loop.last }}{% endfor %}</span></label>
+    {% endfor %}
+    <label class="inline"><input type="radio" name="preset" value="owner"> <strong>Owner</strong> <span class="muted small">everything, including accounts, settings and providers' logins</span></label>
+  </fieldset>
+  <button>Add account</button>
+</form>
+{% endblock %}

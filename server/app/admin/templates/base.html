@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a0e18">
+  <style>html,body{background:#0e1320;color:#e6e9ef}</style>
+  <title>{% block title %}House Tuner{% endblock %} · House Tuner admin</title>
+  <link rel="stylesheet" href="/admin/static/style.css?v={{ static_v }}">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/admin">House Tuner</a>
+  {% if not hide_nav and me %}
+  <details class="menu" open>
+    <summary aria-label="Menu">☰</summary>
+    <nav>
+      <a href="/admin" class="{{ 'on' if nav == 'dashboard' }}">Overview</a>
+      {% if 'watch' in perms %}<a href="/watch" title="Watch live TV in this browser">Watch</a>{% endif %}
+      {% if 'sources' in perms or 'lineup' in perms %}<a href="/admin/sources" class="{{ 'on' if nav.startswith('source') or nav in ('categories', 'channels', 'channel') }}">Sources</a>{% endif %}
+      {% if 'lineup' in perms %}<a href="/admin/night-mode" class="{{ 'on' if nav == 'night' }}">Night Mode</a>{% endif %}
+      {% if 'now_playing' in perms %}<a href="/admin/viewing" class="{{ 'on' if nav == 'viewing' }}">Viewing</a>{% endif %}
+      {% if 'favourites' in perms or own_lists %}<a href="/admin/favourites" class="{{ 'on' if nav.startswith('favourite') }}">Favourites</a>{% endif %}
+      {% if 'tvs' in perms %}<a href="/admin/devices" class="{{ 'on' if nav == 'devices' }}">Devices</a>{% endif %}
+      {% if 'owner' in perms %}<a href="/admin/users" class="{{ 'on' if nav in ('users', 'user') }}">Accounts</a>
+      <a href="/admin/settings" class="{{ 'on' if nav == 'settings' }}">Settings</a>{% endif %}
+      <a href="/admin/account" class="{{ 'on' if nav == 'account' }} me">{{ me.display }}</a>
+      <form method="post" action="/admin/logout" class="logout">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button class="link">Sign out</button>
+      </form>
+    </nav>
+  </details>
+  {% endif %}
+</header>
+<main>
+  {% if is_standby() %}<div class="flash error">This is the <strong>backup server</strong>. TVs use it only while the main server is down. Anything changed here is replaced by the main server's data once it's back.</div>{% endif %}
+  {% for f in flashes %}<div class="flash {{ f.kind }}">{{ f.message }}</div>{% endfor %}
+  {% block content %}{% endblock %}
+</main>
+<footer>House Tuner server {{ app_version }}</footer>
+<script src="/admin/static/mobile.js?v={{ static_v }}"></script>
+<script src="/admin/static/live.js?v={{ static_v }}" defer></script>
+</body>
+</html>

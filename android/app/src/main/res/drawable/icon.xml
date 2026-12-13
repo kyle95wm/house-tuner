@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App icon: a house with a play button in it. Thin lines on true black, so an OLED screen
+     lights almost nothing. The banner's artwork is design/banner.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#FF000000" android:pathData="M0,0h100v100h-100z" />
+    <!-- Scaled in from the edges: Google TV crops app icons to a circle. -->
+    <group android:pivotX="50" android:pivotY="50" android:scaleX="0.76" android:scaleY="0.76" android:translateY="1">
+    <!-- roof -->
+    <path android:strokeColor="#FFFCA311" android:strokeWidth="7" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M14,42 L50,12 L86,42" />
+    <!-- walls -->
+    <path android:strokeColor="#FF8B94A7" android:strokeWidth="7" android:strokeLineCap="round"
+        android:strokeLineJoin="round" android:pathData="M24,46 V80 H76 V46" />
+    <!-- play button -->
+    <path android:fillColor="#FFFCA311" android:strokeColor="#FFFCA311" android:strokeWidth="2"
+        android:strokeLineJoin="round" android:pathData="M44,53 L58,63 L44,73 Z" />
+    </group>
+</vector>

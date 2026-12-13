@@ -1,0 +1,126 @@
+{% extends "base.html" %}
+{% block title %}Devices{% endblock %}
+{% block content %}
+<h1>Devices</h1>
+<nav class="tabs" aria-label="Devices">
+  <a href="/admin/devices" class="{{ 'on' if tab == 'tvs' }}">TVs <span class="muted">{{ tv_count }}</span>{% if pending %} <span class="tag warn-tag">{{ pending|length }} waiting</span>{% endif %}</a>
+  <a href="/admin/devices?show=browsers" class="{{ 'on' if tab == 'browsers' }}">Browsers <span class="muted">{{ browser_count }}</span></a>
+</nav>
+
+{% macro watching_cell(d, next_page) %}
+    <td class="small">{% set w = watching.get(d.id) %}{% if w %}
+      {% if categories.get(w.channel_id) %}<span class="muted">{{ categories[w.channel_id] }}</span> · {% endif %}{{ w.channel_name }}<br><span class="muted">{{ w.source_name }}</span>
+      <form method="post" action="/admin/streams/{{ w.id }}/stop"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next_page }}"><input name="message" maxlength="120" placeholder="Message (optional)" class="stop-message"><button class="danger small-button">Stop stream</button></form>
+    {% else %}<span class="muted">—</span>{% endif %}
+    {%- with device_id = d.id %}{% include "_tv_events.html" %}{% endwith %}</td>
+{% endmacro %}
+
+{% if tab == 'tvs' %}
+<div id="live-pending" data-live>
+<h2>Waiting for approval</h2>
+{% if pending|map(attribute='id')|select('in', cert_checks)|list %}
+<p class="muted small">This server's check code: <strong>{{ server_check() }}</strong>. A TV that found the server by itself shows the code it was given: check it's the same before approving.</p>
+{% endif %}
+{% if not pending %}<p class="muted">None. A new TV shows a pairing code when the app is first opened, and appears here.</p>{% else %}
+<table>
+  <tr><th>Code on TV</th><th>Model</th><th>Android</th><th>App</th><th>Since</th><th>Approve as</th></tr>
+  {% for d in pending %}
+  <tr>
+    <td class="code">{{ format_code(d.pairing_code) }}
+      {%- with seen = cert_checks.get(d.id) %}{% if seen %}{% set mine = server_check() %}
+      <div class="small {{ 'muted' if seen == mine else 'warn' }}" style="font-family:inherit">
+        {%- if seen == mine %}Check code {{ seen }} ✓ matches this server
+        {%- else %}Check code {{ seen }} doesn't match this server's ({{ mine }}). Don't approve it: something on the network may be pretending to be this server.{% endif %}</div>
+      {%- endif %}{% endwith %}</td>
+    <td>{{ d.model }}</td><td>{{ d.android_version }}</td><td>{{ d.app_version }}</td>
+    <td class="small">{{ d.created_at|local_time }}</td>
+    <td><form method="post" action="/admin/devices/{{ d.id }}" class="filters">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input name="name" placeholder="Name, e.g. Living Room" required>
+      <label class="inline">Priority <input type="number" name="priority" value="50" min="0" max="100" class="short"></label>
+      <button name="action" value="approve">Approve</button>
+      <button name="action" value="delete" class="secondary" formnovalidate>Reject</button>
+    </form></td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+</div>
+
+<div id="live-approved" data-live>
+<h2>Approved</h2>
+<p class="muted">Priority decides stream takeovers: a TV can take a stream from a TV or browser with the same or lower priority.</p>
+{% if not approved %}<p class="muted">No TVs approved yet.</p>{% else %}
+<table>
+  <tr><th>Name</th><th>Priority</th><th title="Whose favourites and groups the TV shows. Someone's own lists replace the household's on their TVs; owners see and manage everyone's on the Favourites page.">Lists</th><th title="Install app updates by itself: while the app is closed (checked about once an hour, so overnight in standby), or when nothing is playing. Works with Shizuku (Shield), or on Android 12+ once the TV has installed one update from inside the app; otherwise the TV offers updates as usual. The line under the box is what the TV reports (app 0.9.7+).">Auto-update</th><th>Model</th><th>Android</th><th>App</th><th>Watching</th><th>Last seen</th><th>IP</th><th></th></tr>
+  {% for d in approved %}
+  <tr>
+    <td><input name="name" value="{{ d.name }}" form="dev-{{ loop.index }}"></td>
+    <td><input type="number" name="priority" value="{{ d.priority }}" min="0" max="100" class="short" form="dev-{{ loop.index }}"></td>
+    <td><select name="user_id" form="dev-{{ loop.index }}">
+      <option value="">Household</option>
+      {% for u in people %}<option value="{{ u.id }}"{% if d.user_id == u.id %} selected{% endif %}>{{ u.display }}{% if me and u.id == me.id %} (you){% endif %}{% if u.id not in with_lists %}{% if 'owner' in perms or (me and u.id == me.id) %} — no lists yet; {{ 'they start empty' if household_empty else "they start as a copy of Household" }}{% else %} — no lists yet; an owner can give them some{% endif %}{% endif %}</option>{% endfor %}
+    </select></td>
+    <td><input type="checkbox" name="auto_update" value="on" form="dev-{{ loop.index }}"{% if d.auto_update %} checked{% endif %} title="Install app updates by itself when nothing is playing">
+      {% set su = silent_update_labels.get(d.silent_update) %}
+      {% if su %}<br><span class="small {{ 'ok-text' if su[0] == 'ok' else ('warn-text' if su[0] == 'warn' else 'muted') }}" title="{{ su[2] }}">{{ su[1] }}</span>
+      {% else %}<br><span class="small muted" title="The TV tells the server from app 0.9.7 on">not reported yet</span>{% endif %}</td>
+    <td>{{ d.model }}</td><td>{{ d.android_version }}</td><td>{% set a = app_status(d.app_version) %}{% if a.name %}{{ a.name }}{% if a.code %} <span class="muted">({{ a.code }})</span>{% endif %}
+      {% if a.state == "current" %}<br><span class="tag ok">up to date</span>{% elif a.state == "behind" %}<br><span class="tag warn-tag">{{ a.newest }} available</span>{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+    {{ watching_cell(d, "/admin/devices") }}
+    <td class="small">{{ d.last_seen_at|local_time if d.last_seen_at else 'never' }}</td>
+    <td class="small">{{ d.local_ip or d.last_ip }}</td>
+    <td class="actions">
+      <form method="post" action="/admin/devices/{{ d.id }}" id="dev-{{ loop.index }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button name="action" value="save" class="secondary">Save</button>
+        {% if app_status(d.app_version).state == "behind" %}<button name="action" value="offer_update" class="secondary">Offer update</button>{% endif %}
+        <button name="action" value="revoke" class="danger" onclick="return confirm('Revoke {{ d.name }}? It will stop working immediately.')">Revoke</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+</div>
+
+{% else %}
+<div id="live-approved" data-live>
+<p class="muted">Phones and computers watching at <code>/watch</code>: one per person and browser, added when they first sign in there. Priority decides stream takeovers, the same as for TVs.</p>
+{% if not approved %}<p class="muted">No browsers yet.</p>{% else %}
+<table>
+  <tr><th>Name</th><th>Priority</th><th title="A browser shows its signed-in person's own lists if they have them (Favourites page), otherwise the household's.">Lists</th><th>Browser</th><th>Watching</th><th>Last seen</th><th>IP</th><th></th></tr>
+  {% for d in approved %}
+  <tr>
+    <td><input name="name" value="{{ d.name }}" form="dev-{{ loop.index }}"></td>
+    <td><input type="number" name="priority" value="{{ d.priority }}" min="0" max="100" class="short" form="dev-{{ loop.index }}"></td>
+    <td class="small">{% if d.user_id in with_lists %}{% if me and d.user_id == me.id %}Yours{% else %}{{ names[d.user_id] }}'s{% endif %}{% else %}Household{% endif %}</td>
+    <td>{{ d.app_version or '—' }}</td>
+    {{ watching_cell(d, "/admin/devices?show=browsers") }}
+    <td class="small">{{ d.last_seen_at|local_time if d.last_seen_at else 'never' }}</td>
+    <td class="small">{{ d.local_ip or d.last_ip }}</td>
+    <td class="actions">
+      <form method="post" action="/admin/devices/{{ d.id }}" id="dev-{{ loop.index }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button name="action" value="save" class="secondary">Save</button>
+        <button name="action" value="revoke" class="danger" title="Also signs its person out on every browser" onclick="return confirm('Revoke {{ d.name }}? It stops immediately, and its person is signed out on every browser (a browser can come back as a new one by clearing its cookies). To keep them out, disable their account or take away Watch in a browser.')">Revoke</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+</div>
+{% endif %}
+
+{% if revoked %}
+<h2>Revoked</h2>
+<table>
+  {% for d in revoked %}
+  <tr><td>{{ d.name or '(unnamed)' }}</td><td>{{ d.model }}</td>
+    <td><form method="post" action="/admin/devices/{{ d.id }}"><input type="hidden" name="csrf" value="{{ csrf }}">
+      <button name="action" value="delete" class="secondary">{{ 'Remove, so it can pair again' if tab == 'tvs' else 'Remove, so it can sign in again' }}</button></form></td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

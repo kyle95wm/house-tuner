@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Favourites{% endblock %}
+{% block content %}
+<h1>Favourites</h1>
+{% if tabs and (household or tabs|length > 1) %}
+<nav class="tabs" aria-label="Whose lists">
+  {% if household %}<a href="/admin/favourites" class="{{ 'on' if owner is none }}">Household</a>{% endif %}
+  {% for u in tabs %}<a href="/admin/favourites?account={{ u.id }}" class="{{ 'on' if owner == u.id }}">{{ u.display }}</a>{% endfor %}
+</nav>
+{% endif %}
+{% set mine = person and me and person.id == me.id %}
+{% if mine %}
+<p class="muted">Your own lists. Your TVs and browsers show these instead of the household's, in this order, and you can change them from your TVs too. Nobody else sees them.</p>
+{% elif person %}
+<p class="muted">{{ person.display }}'s own lists. {{ person.display }}'s TVs and browsers show these instead of the household's, in this order, and they can be changed from those TVs too. Nobody else sees them.</p>
+{% else %}
+<p class="muted">The household's favourites, at the top of the channel list on every TV that isn't set to someone's own, in this order. Groups can also be created and filled from any of those TVs. A folder holds a provider's groups (one level), and opens on the TVs to show them.</p>
+{% endif %}
+<p class="small">Shown on: {% for d in showing %}{{ d.name }}{% if d.model == web_browser %} <span class="muted">(browser)</span>{% endif %}{{ ', ' if not loop.last }}{% else %}<span class="muted">no TVs or browsers yet{% if mine %}: assign your TVs on the <a href="/admin/devices">Devices</a> page{% elif person %}: assign {{ person.display }}'s TVs on the <a href="/admin/devices">Devices</a> page{% endif %}</span>{% endfor %}</p>
+<table>
+  <tr><th>Group</th><th>Provider</th><th>Channels</th><th></th></tr>
+  {% set folder_ids = folders|map(attribute='id')|list %}
+  {% for g in groups %}
+  <tr>
+    <td>{% if g.parent_id in folder_ids %}<span class="muted">&nbsp;&nbsp;└&nbsp;</span>{% endif %}<strong>{{ g.name }}</strong>{% if g.builtin %} <span class="tag">all providers</span>{% endif %}{% if g.folder %} <span class="tag">folder</span>{% endif %}</td>
+    <td>{{ g.source.name if g.source else '' }}</td>
+    <td>{% if g.folder %}{{ inside[g.id] }} group{{ '' if inside[g.id] == 1 else 's' }}{% else %}{{ g.members|length }}{% endif %}</td>
+    <td><a class="button secondary" href="/admin/favourites/{{ g.id }}">Edit</a></td>
+  </tr>
+  {% endfor %}
+</table>
+{% if sources %}
+<form method="post" class="card form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="account" value="{{ owner or '' }}">
+  <h2>New favourite group{% if person and not mine %} for {{ person.display }}{% endif %}</h2>
+  <div class="row">
+    <label>Name <input name="name" required maxlength="60" placeholder="e.g. Sports"></label>
+    <label>Provider <span class="muted">(the group holds this provider's channels)</span>
+      <select name="source_id">{% for src in sources %}<option value="{{ src.id }}">{{ src.name }}</option>{% endfor %}</select>
+    </label>
+    {% if folders %}<label>In folder <span class="muted">(optional; same provider)</span>
+      <select name="parent_id"><option value="">None</option>{% for f in folders %}<option value="{{ f.id }}">{{ f.source.name }} · {{ f.name }}</option>{% endfor %}</select>
+    </label>{% endif %}
+  </div>
+  <div class="buttons"><button name="kind" value="group">Create group</button>
+    <button name="kind" value="folder" class="secondary" title="A folder holds groups (e.g. Sports holding Teams and SN+), not channels">Create folder</button></div>
+</form>
+{% else %}<p class="muted">Add a provider on the Sources page first, to create a provider's favourite groups.</p>{% endif %}
+
+{% if me.owner %}
+{% if person %}
+<form method="post" action="/admin/favourites/accounts" class="card form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="hidden" name="user_id" value="{{ person.id }}">
+  <h2>{% if mine %}Remove your own lists{% else %}Remove {{ person.display }}'s own lists{% endif %}</h2>
+  <p class="muted">Deletes these lists. {% if mine %}Your{% else %}{{ person.display }}'s{% endif %} TVs and browsers go back to showing the household's.</p>
+  <div class="buttons"><button name="action" value="remove" class="danger" onclick="return confirm('Delete these lists? This can\'t be undone.')">{{ 'Remove your lists' if mine else 'Remove their lists' }}</button></div>
+</form>
+{% elif without %}
+<form method="post" action="/admin/favourites/accounts" class="card form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>Give someone their own lists</h2>
+  <p class="muted">Their own favourites and groups, shown instead of the household's on the TVs you assign to them (Devices page) and in their browsers. Owners can still see and change them here.</p>
+  <div class="row">
+    <label>Account <select name="user_id">{% for u in without %}<option value="{{ u.id }}">{{ u.display }}</option>{% endfor %}</select></label>
+    <label>Start with <select name="start">
+      <option value="copy">A copy of the household's lists</option>
+      <option value="move">The household's lists, moved (the household's are left empty)</option>
+      <option value="empty">Nothing</option>
+    </select></label>
+  </div>
+  <div class="buttons"><button name="action" value="add">Give them their own lists</button></div>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

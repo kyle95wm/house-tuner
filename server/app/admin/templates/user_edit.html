@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ person.display }}{% endblock %}
+{% block content %}
+<div class="heading"><h1>{{ person.display }} <span class="muted">({{ person.username }})</span></h1><a class="button secondary" href="/admin/users">All accounts</a></div>
+
+<form method="post" class="card form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Name <input name="name" value="{{ person.name }}" maxlength="80"></label>
+  <label class="inline"><input type="checkbox" name="active" value="1" {{ 'checked' if person.active }}> Can sign in</label>
+  <label class="inline"><input type="checkbox" name="owner" value="1" {{ 'checked' if person.owner }} onchange="document.getElementById('perm-list').hidden = this.checked"> <strong>Owner</strong>: everything, including accounts, settings and providers' logins</label>
+  <fieldset id="perm-list" {{ 'hidden' if person.owner }}>
+    <legend>Permissions</legend>
+    {% for key, (label, covers) in permissions.items() %}
+    <label class="inline"><input type="checkbox" name="perm_{{ key }}" value="1" {{ 'checked' if key in person.permissions.split(',') }}> <strong>{{ label }}</strong> <span class="muted small">{{ covers }}</span></label>
+    {% endfor %}
+  </fieldset>
+  <button name="action" value="save">Save</button>
+</form>
+
+<form method="post" class="card form">
+  <h2>Set a new password</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>New password <input name="password" type="password" minlength="8" required autocomplete="new-password"></label>
+  <button name="action" value="password" class="secondary">Set password</button>
+  <p class="muted small">{% if me and person.id == me.id %}Signs you out everywhere else; this browser stays signed in.{% else %}Signs {{ person.display }} out on every phone and computer.{% endif %}</p>
+</form>
+
+{% if person.id != me.id %}
+<form method="post" class="card danger form" onsubmit="return confirm('Delete {{ person.username }}? Their own favourite lists go too, and their TVs show the household\'s.')">
+  <h2>Delete this account</h2>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <p class="muted small">The change log keeps their name. To keep the account but stop them signing in, untick "Can sign in" instead.</p>
+  <button name="action" value="delete" class="danger">Delete {{ person.username }}</button>
+</form>
+{% endif %}
+{% endblock %}

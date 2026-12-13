@@ -1,0 +1,778 @@
+"""/watch: live TV in a browser, for phones and computers at home.
+
+Signing in uses the admin page's accounts; the "watch" permission lets someone in. Each
+browser (per person) is a device of its own on the Devices page (Browsers tab), named after the person and
+the browser, with a priority like a TV's, so it takes part in stream limits and takeovers
+the same way. Its streams come from app/streams/webplay.py.
+
+Browsers use port 8789, whose certificate is signed by House Tuner Home (see app/tls.py);
+http://<server>:8788/watch explains how to install that once, then sends people here.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import logging
+import os
+import re
+import secrets
+import time
+from pathlib import Path
+
+import anyio
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from itsdangerous import BadSignature, URLSafeTimedSerializer
+from urllib.parse import urlparse
+from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel, Field
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session, selectinload
+
+from .. import links, standby
+from ..admin.routes import STATIC_VERSION
+from ..api.epg import grid as epg_grid
+from ..api.epg import now_next as epg_now_next
+from ..auth import Forbidden, csrf_token, current_user
+from ..config import get_settings
+from ..db import get_session, get_setting, session_scope, set_setting
+from ..lineup import fav_label, has_own_lists, lists_owner, ordered_fav_groups, visible_channels_stmt
+from ..models import Device, Source, SourceChannel, User, utcnow
+from ..streams import reconcile, remote, webplay
+from ..api.streams import _relay as relay_for, _relay_failed, ranged
+from ..streams.hls_relay import MPEGURL, RelayError, is_hls_url
+from ..streams.watching import others_watching
+from ..streams.slots import HEARTBEAT_S, Lease, SourceFull, TakeoverRefused, slots
+from ..streams.urls import live_url
+from ..useragents import user_agent_for
+from ..users import can, perms_of
+
+HERE = Path(__file__).parent
+templates = Jinja2Templates(directory=str(HERE))
+templates.env.globals["static_v"] = STATIC_VERSION
+
+
+def _watch_version() -> str:
+    h = hashlib.sha256()
+    for f in sorted((HERE / "static").glob("*")):
+        h.update(f.name.encode()); h.update(f.read_bytes())
+    return h.hexdigest()[:10]
+
+
+templates.env.globals["watch_v"] = _watch_version()
+
+TV_PORT = int(os.environ.get("TV_PORT", "8787"))
+COOKIE = "gtv_watch"
+MAX_LIST = 2000
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/watch", include_in_schema=False)
+
+
+# ---- who is watching ---------------------------------------------------------------
+
+
+def browser_name(ua: str) -> str:
+    """"Safari on iPhone", "Chrome on Windows"... from the User-Agent."""
+    if "iPhone" in ua:
+        where = "iPhone"
+    elif "iPad" in ua:
+        where = "iPad"
+    elif "Android" in ua:
+        where = "Android"
+    elif "Mac OS X" in ua or "Macintosh" in ua:
+        where = "Mac"
+    elif "Windows" in ua:
+        where = "Windows"
+    elif "CrOS" in ua:
+        where = "Chromebook"
+    elif "Linux" in ua:
+        where = "Linux"
+    else:
+        where = ""
+    if "Edg/" in ua or "EdgA/" in ua or "EdgiOS/" in ua:
+        what = "Edge"
+    elif "Firefox/" in ua or "FxiOS/" in ua:
+        what = "Firefox"
+    elif "CriOS/" in ua or ("Chrome/" in ua and "Chromium" not in ua):
+        what = "Chrome"
+    elif "Safari/" in ua:
+        what = "Safari"
+    else:
+        what = "a browser"
+    return f"{what} on {where}" if where else what
+
+
+class Viewer:
+    def __init__(self, user: User, device: Device, cookie: str | None, secure: bool):
+        self.user = user
+        self.device = device
+        self.new_cookie = cookie
+        self.secure = secure
+
+
+def _user(request: Request) -> User:
+    user = current_user(request)
+    if user is None:
+        raise HTTPException(401, {"reason": "signed_out"})
+    if not can(user, "watch"):
+        raise HTTPException(403, {"reason": "no_permission"})
+    return user
+
+
+def viewer(request: Request, s: Session = Depends(get_session)) -> Viewer:
+    """The signed-in person and this browser's device (made on first use)."""
+    user = _user(request)
+    raw = request.cookies.get(COOKIE, "")
+    cookie = raw if re.fullmatch(r"[A-Za-z0-9_-]{16,40}", raw) else None
+    new = None
+    if cookie is None:
+        cookie = new = secrets.token_urlsafe(18)
+    device_id = f"web-{user.id}-{cookie}"[:64]
+    d = s.get(Device, device_id)
+    if d is None:
+        ua = request.headers.get("user-agent", "")
+        d = Device(
+            id=device_id, claim_hash="", pairing_code="", status="approved", user_id=user.id,
+            name=f"{user.display} · {browser_name(ua)}"[:100], priority=50,
+            model="Web browser", app_version=browser_name(ua)[:30], approved_at=utcnow(),
+        )
+        s.add(d)
+        s.flush()
+    if d.status != "approved":
+        raise HTTPException(403, {"reason": "revoked"})
+    # The page asks often (heartbeats, segments): note it at most once a minute.
+    now = utcnow()
+    seen = d.last_seen_at.replace(tzinfo=now.tzinfo) if d.last_seen_at and d.last_seen_at.tzinfo is None else d.last_seen_at
+    if seen is None or (now - seen).total_seconds() > 60:
+        d.last_seen_at = now
+        d.last_ip = request.client.host if request.client else ""
+    return Viewer(user, d, new, request.url.scheme == "https")
+
+
+def _check_csrf(request: Request, token: str | None = None) -> None:
+    expected = request.session.get("csrf", "")
+    got = token or request.headers.get("x-csrf", "")
+    if not expected or not hmac.compare_digest(expected, got):
+        raise HTTPException(400, {"reason": "csrf"})
+
+
+def _json(data: dict, v: Viewer, status: int = 200) -> JSONResponse:
+    resp = JSONResponse(data, status_code=status, headers={"Cache-Control": "no-store"})
+    if v.new_cookie:
+        resp.set_cookie(COOKIE, v.new_cookie, max_age=2 * 365 * 86400, httponly=True, samesite="lax", secure=v.secure)
+    return resp
+
+
+# ---- moving between the main server and the backup -----------------------------------
+#
+# When the main server stops answering, the page moves to the backup by itself (and back
+# again later). The backup can't read the main server's cookies, so the page carries a
+# signed "handoff": who is signed in and which browser this is. Both servers sign and check
+# it with the same key, kept in the database, which the backup copies from the main server.
+
+HANDOFF_KEY = "web_handoff_key"
+HANDOFF_MAX_AGE_S = 24 * 3600
+
+
+def _handoff_signer(s: Session) -> URLSafeTimedSerializer | None:
+    key = get_setting(s, HANDOFF_KEY)
+    if not key and not standby.is_standby():
+        key = secrets.token_urlsafe(32)
+        set_setting(s, HANDOFF_KEY, key)
+    return URLSafeTimedSerializer(key, salt="gtv-watch-handoff") if key else None
+
+
+def other_server(request: Request) -> str:
+    """The other server's /watch origin (main <-> backup), or "" if there isn't one."""
+    if forced := os.environ.get("WATCH_OTHER_URL"):  # only for trying it out on one computer
+        return forced.rstrip("/")
+    st = get_settings()
+    host = urlparse(st.primary_url if standby.is_standby() else st.standby_url).hostname
+    return f"https://{host}:8789" if host else ""
+
+
+def handoff_token(s: Session, user: User, cookie: str) -> str:
+    signer = _handoff_signer(s)
+    return signer.dumps({"u": user.id, "v": user.session_version, "c": cookie}) if signer else ""
+
+
+# ---- the page ------------------------------------------------------------------------
+
+
+def show_admin_link(s: Session, user: User) -> bool:
+    """Whether the admin pages have anything for [user] beyond the Overview and their own
+    account: another permission, or lists of their own to manage."""
+    return bool(perms_of(user) - {"watch"}) or has_own_lists(s, user.id)
+
+
+@router.get("")
+def page(request: Request):
+    host = request.url.hostname or "localhost"
+    if request.url.port == TV_PORT:
+        # The TVs' certificate isn't one browsers accept: the setup page explains.
+        return RedirectResponse(f"http://{host}:8788/watch", status_code=303)
+    user = current_user(request)
+    if user is None:
+        request.session["next"] = "/watch"
+        return RedirectResponse("/admin/login", status_code=303)
+    if not can(user, "watch"):
+        raise Forbidden(("watch",))
+    raw = request.cookies.get(COOKIE, "")
+    cookie = raw if re.fullmatch(r"[A-Za-z0-9_-]{16,40}", raw) else secrets.token_urlsafe(18)
+    with session_scope() as s:
+        token = handoff_token(s, user, cookie)
+        admin_link = show_admin_link(s, user)
+    resp = templates.TemplateResponse(
+        request, "watch.html",
+        {"csrf": csrf_token(request), "me": user, "heartbeat_s": HEARTBEAT_S, "admin_link": admin_link,
+         "is_standby": standby.is_standby(), "other": other_server(request), "handoff": token},
+        headers={"Cache-Control": "no-store"},
+    )
+    if cookie != raw:
+        resp.set_cookie(COOKIE, cookie, max_age=2 * 365 * 86400, httponly=True, samesite="lax",
+                        secure=request.url.scheme == "https")
+    return resp
+
+
+def _from_other_server(request: Request) -> bool:
+    """Whether a handoff was posted by our own pages: the other server's /watch, or this one.
+    Browsers always send Origin with a form POST; without one it's not a browser (tests,
+    scripts), which a sign-in trick on another site can't use anyway."""
+    origin = request.headers.get("origin")
+    if origin is None:
+        return True
+    got = urlparse(origin)
+    if not got.hostname:  # "null": a sandboxed page or a no-referrer one
+        return False
+    if got.hostname == request.url.hostname:
+        return True
+    other = other_server(request)
+    return bool(other) and (got.scheme, got.netloc) == (urlparse(other).scheme, urlparse(other).netloc)
+
+
+def _confirm_handoff(request: Request, name: str, me: User | None, form) -> Response:
+    """Ask before signing in: a handoff from somewhere else could be another site signing
+    this browser in to someone else's account (to see what's watched on it)."""
+    from markupsafe import escape
+
+    fields = "".join(
+        f'<input type="hidden" name="{k}" value="{escape(str(form.get(k, "")))}">' for k in ("token", "play", "why"))
+    already = f" You're signed in here as {escape(me.display)} now." if me is not None else ""
+    html = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>House Tuner</title>
+<style>body{{font-family:system-ui,sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;line-height:1.5}}
+button{{font:inherit;padding:.5rem 1rem}}</style></head><body>
+<h1>Watch as {escape(name)}?</h1>
+<p>A link or page asked to sign this browser in to House Tuner as {escape(name)}.{already}
+Only continue if you meant to.</p>
+<form method="post" action="/watch/handoff">
+<input type="hidden" name="csrf" value="{escape(csrf_token(request))}">
+<input type="hidden" name="confirm" value="1">{fields}
+<button>Continue as {escape(name)}</button> <a href="/watch">Cancel</a>
+</form></body></html>"""
+    return Response(html, media_type="text/html", headers={"Cache-Control": "no-store"})
+
+
+@router.post("/handoff")
+async def handoff(request: Request):
+    """Arriving from the other server: sign in as the same person, with the same browser
+    (so it's the same device, with its name and priority), then open the player."""
+    form = await request.form()
+    token = str(form.get("token", ""))
+    play = str(form.get("play", ""))
+    why = str(form.get("why", ""))
+    confirmed = str(form.get("confirm", "")) == "1"
+    if confirmed:
+        _check_csrf(request, str(form.get("csrf", "")))
+    with session_scope() as s:
+        signer = _handoff_signer(s)
+        try:
+            data = signer.loads(token, max_age=HANDOFF_MAX_AGE_S) if signer else None
+        except BadSignature:
+            data = None
+        user = s.get(User, data.get("u")) if isinstance(data, dict) else None
+        if user is None or not user.active or user.session_version != data.get("v") or not can(user, "watch"):
+            # Not good here (e.g. the backup hasn't copied the key yet): sign in by hand.
+            request.session["next"] = "/watch"
+            return RedirectResponse("/admin/login", status_code=303)
+        me = current_user(request)
+        if not confirmed and (not _from_other_server(request) or (me is not None and me.id != user.id)):
+            return _confirm_handoff(request, user.display, me, form)
+        request.session.clear()
+        request.session["uid"], request.session["uv"] = user.id, user.session_version
+    q = "&".join(f"{k}={v}" for k, v in (("play", play), ("why", why)) if re.fullmatch(r"[a-z0-9]{1,12}", v))
+    resp = RedirectResponse("/watch" + (f"?{q}" if q else ""), status_code=303)
+    cookie = str(data.get("c", ""))
+    if re.fullmatch(r"[A-Za-z0-9_-]{16,40}", cookie):
+        resp.set_cookie(COOKIE, cookie, max_age=2 * 365 * 86400, httponly=True, samesite="lax",
+                        secure=request.url.scheme == "https")
+    return resp
+
+
+@router.get("/api/handoff")
+def fresh_handoff(request: Request, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    """A new handoff for the page to keep (they last a day)."""
+    cookie = request.cookies.get(COOKIE, "") or (v.new_cookie or "")
+    return _json({"token": handoff_token(s, v.user, cookie), "other": other_server(request)}, v)
+
+
+@router.get("/api/channel/{channel_id}")
+def one_channel(channel_id: int, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    c = s.scalar(visible_channels_stmt().where(SourceChannel.id == channel_id).options(selectinload(SourceChannel.source)))
+    if c is None:
+        raise HTTPException(404, {"reason": "no_such_channel"})
+    return _json(_channel_json(c), v)
+
+
+# ---- lists and channels --------------------------------------------------------------
+
+
+@router.get("/api/lists")
+def lists(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    counts = dict(s.execute(
+        visible_channels_stmt().with_only_columns(SourceChannel.category_id, func.count())
+        .group_by(SourceChannel.category_id)
+    ).all())
+    providers = []
+    for src in s.scalars(
+        select(Source).where(Source.enabled.is_(True)).options(selectinload(Source.categories))
+        .order_by(Source.sort, Source.name)
+    ):
+        cats = [{"id": c.id, "name": c.name, "count": counts[c.id]}
+                for c in src.categories if c.present and not c.excluded and counts.get(c.id)]
+        if cats:
+            providers.append({"id": src.id, "name": src.name, "categories": cats})
+    visible = set(s.scalars(visible_channels_stmt().with_only_columns(SourceChannel.id)))
+    favourites = []
+    groups = ordered_fav_groups(s, lists_owner(s, v.device))
+    folders = {g.id: g.name for g in groups if g.folder}
+    for g in groups:
+        if (g.source is not None and not g.source.enabled) or g.folder:
+            continue  # a folder's groups are listed, as "Provider · Folder › Group"
+        n = sum(1 for m in g.members if m.channel_id in visible)
+        if n:
+            label = fav_label(g)
+            if g.parent_id in folders:
+                label = f"{g.source.name} · {folders[g.parent_id]} › {g.name}"
+            favourites.append({"id": g.id, "label": label, "count": n})
+    return _json({"providers": providers, "favourites": favourites,
+                  "device": {"name": v.device.name, "priority": v.device.priority}}, v)
+
+
+def _channel_json(c: SourceChannel) -> dict:
+    return {"id": c.id, "number": c.number, "name": c.name, "logo": c.logo, "source_id": c.source_id}
+
+
+@router.get("/api/channels")
+def channels(
+    category: int | None = None, favourites: int | None = None,
+    v: Viewer = Depends(viewer), s: Session = Depends(get_session),
+):
+    if favourites is not None:
+        from ..models import FavGroup
+        g = s.get(FavGroup, favourites)
+        if g is None or g.user_id != lists_owner(s, v.device):
+            raise HTTPException(404, {"reason": "no_such_list"})
+        order = [m.channel_id for m in g.members]
+        found = {c.id: c for c in s.scalars(visible_channels_stmt().where(SourceChannel.id.in_(order)))}
+        chans = [found[i] for i in order if i in found]
+    elif category is not None:
+        chans = s.scalars(
+            visible_channels_stmt().where(SourceChannel.category_id == category)
+            .order_by(SourceChannel.position).limit(MAX_LIST)
+        ).all()
+    else:
+        raise HTTPException(400, {"reason": "no_list"})
+    return _json({"channels": [_channel_json(c) for c in chans]}, v)
+
+
+@router.get("/api/watching")
+def watching(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    """Live channels other devices are watching, for the "On other TVs" list."""
+    return _json({"channels": [{**_channel_json(ch), "devices": names}
+                               for ch, names in others_watching(s, v.device.id)]}, v)
+
+
+@router.get("/api/find")
+def find(q: str = Query(..., min_length=1, max_length=60), source: int | None = None,
+         v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    """Channels by name or number; [source]: only that provider's (the provider filter)."""
+    q = q.strip()
+    stmt = visible_channels_stmt()
+    if source is not None:
+        stmt = stmt.where(SourceChannel.source_id == source)
+    if q.isdigit():
+        # A channel number: the source's first number plus the provider's number or position.
+        n, picks = int(q), []
+        for src in s.scalars(select(Source).where(Source.enabled.is_(True))):
+            k = n - src.number_start + 1
+            if k >= 1:
+                picks.append((Source.id == src.id) & (
+                    (SourceChannel.num == k) | ((SourceChannel.num <= 0) & (SourceChannel.position == k - 1))))
+        if not picks:
+            return _json({"channels": []}, v)
+        stmt = stmt.where(or_(*picks))
+    else:
+        for word in q.lower().split()[:5]:
+            esc = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            stmt = stmt.where(func.lower(SourceChannel.name).like(f"%{esc}%", escape="\\"))
+    chans = sorted(s.scalars(stmt.options(selectinload(SourceChannel.source)).limit(200)).all(), key=lambda c: c.number)[:100]
+    return _json({"channels": [_channel_json(c) for c in chans]}, v)
+
+
+@router.get("/api/now-next")
+def now_next(channels: str = Query(...), v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    return _json(epg_now_next(channels, s), v)
+
+
+@router.get("/api/grid")
+def grid(channels: str = Query(...), start: int | None = None, end: int | None = None,
+         v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    """The guide grid's programmes, as the TVs get them (/api/v1/epg/grid)."""
+    return _json(epg_grid(channels, start, end, s), v)
+
+
+# ---- tuning --------------------------------------------------------------------------
+
+
+class TuneIn(BaseModel):
+    channel_id: int
+    takeover_lease_id: str | None = None
+    dolby: bool = False  # the browser plays Dolby audio itself (Safari)
+    native: bool = False  # the browser's own HLS player (Safari), not hls.js
+
+
+def _in_use(leases: list[Lease], viewer_priority: int) -> list[dict]:
+    from ..api.streams import _in_use as tv_in_use
+    return tv_in_use(leases, viewer_priority)
+
+
+@router.post("/api/tune")
+def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    _check_csrf(request)
+    if standby.is_standby() and standby.primary_up():
+        raise HTTPException(503, {"reason": "standby"})
+    ch = s.scalar(visible_channels_stmt().where(SourceChannel.id == body.channel_id)
+                  .options(selectinload(SourceChannel.source)))
+    if ch is None:
+        raise HTTPException(404, {"reason": "no_such_channel"})
+    device = v.device
+
+    def acquire(src: Source, c: SourceChannel, name: str):
+        # HLS-only channels (Pluto TV, say) go through the same relay as the TVs: the
+        # browser plays the provider's own playlist, with links pointing back here.
+        url = live_url(src, c)
+        reconcile.check_up(src)
+        reconcile.before_tune(s, src, device_id=device.id, channel_id=c.id)
+        return slots.acquire(
+            device_id=device.id, device_name=device.name or "A browser", priority=device.priority,
+            source_id=src.id, source_name=src.name, max_streams=src.max_streams,
+            channel_id=c.id, channel_name=name, channel_number=c.number,
+            takeover_lease_id=body.takeover_lease_id,
+            # The server opens the provider connection.
+            upstream_url=url, user_agent=user_agent_for(s, src), via_vpn=src.vpn,
+        )
+
+    src, fallback = ch.source, None
+    try:
+        try:
+            lease, victim = acquire(src, ch, ch.name)
+        except (SourceFull, reconcile.ProviderDown) as first:
+            if body.takeover_lease_id:
+                raise
+            for alt, _why in links.linked(s, ch):
+                try:
+                    lease, victim = acquire(alt.source, alt, f"{alt.name} (for {ch.name})")
+                except (SourceFull, reconcile.ProviderDown, HTTPException):
+                    continue
+                fallback = {"source": alt.source.name, "from_source": src.name, "channel": alt.name,
+                            "why": "down" if isinstance(first, reconcile.ProviderDown) else "full"}
+                src = alt.source
+                break
+            else:
+                raise
+    except SourceFull as e:
+        slots.note_full(src.id, src.name, device.name or "A browser")
+        return _json({"reason": "full", "source": src.name,
+                      "max_streams": slots.capacity(src.id, src.max_streams) or src.max_streams,
+                      "in_use": _in_use(e.in_use, device.priority)}, v, 409)
+    except TakeoverRefused as e:
+        return _json({"reason": "lower_priority", "device": str(e)}, v, 403)
+    except reconcile.ProviderDown as e:
+        return _json({"reason": "provider_down", "source": e.source, "message": str(e)}, v, 503)
+
+    if fallback:
+        lease.fallback_from, lease.asked_channel_id, lease.asked_channel_name = fallback["from_source"], ch.id, ch.name
+    if victim is not None:
+        lease.took_over = victim.device_name
+    if not _relayed(lease):
+        # Runs in a worker thread (it uses the database): the stream starts on the event loop.
+        anyio.from_thread.run_sync(lambda: webplay.start(lease, dolby_ok=body.dolby, native=body.native))
+    return _json({
+        "lease_id": lease.id,
+        "playlist": f"/watch/api/streams/{lease.id}/index.m3u8",
+        "heartbeat_s": HEARTBEAT_S,
+        "channel": _channel_json(ch),
+        "fallback": fallback,
+        "took_over": victim.device_name if victim else None,
+    }, v)
+
+
+def _relayed(lease: Lease) -> bool:
+    """A channel the provider only sends as HLS: relayed as it is, no web stream of ours."""
+    return is_hls_url(lease.upstream_url)
+
+
+def _my_lease(lease_id: str, v: Viewer) -> Lease:
+    """This browser's stream, relayed or ours (see [_mine])."""
+    lease = slots.get_active(lease_id, v.device.id)
+    if lease is not None and _relayed(lease):
+        return lease
+    return _mine(lease_id, v).lease
+
+
+def _my_relay(lease_id: str, v: Viewer) -> Lease:
+    lease = slots.get_active(lease_id, v.device.id)
+    if lease is None or not _relayed(lease):
+        raise HTTPException(404, {"reason": "unknown_lease"})
+    return lease
+
+
+def _mine(lease_id: str, v: Viewer) -> webplay.WebStream:
+    lease = slots.get_active(lease_id, v.device.id)
+    ws = webplay.streams.get(lease_id)
+    if ws is None and lease_id in webplay.failed:
+        raise HTTPException(502, {"reason": "failed", "message": webplay.failed[lease_id][1]})
+    if lease is None or ws is None:
+        raise HTTPException(404, {"reason": "unknown_lease"})
+    return ws
+
+
+@router.get("/api/streams/{lease_id}/info")
+async def info(lease_id: str, v: Viewer = Depends(viewer)):
+    lease = slots.get_active(lease_id, v.device.id)
+    if lease is not None and _relayed(lease):
+        # The provider's own audio tracks: the page lists them from its player.
+        return _json({"audio": [], "relayed": True, "converting": False, "error": None}, v)
+    ws = _mine(lease_id, v)
+    try:
+        await asyncio.wait_for(ws.ready.wait(), 15)
+    except asyncio.TimeoutError:
+        pass
+    return _json({"audio": ws.audio(), "converting": ws.converting, "error": ws.error}, v)
+
+
+class AudioIn(BaseModel):
+    pid: int
+    dolby: bool = False
+    native: bool = False
+
+
+@router.post("/api/streams/{lease_id}/audio")
+async def pick_audio(lease_id: str, body: AudioIn, request: Request, v: Viewer = Depends(viewer)):
+    _check_csrf(request)
+    ws = _mine(lease_id, v)
+    if body.pid not in [a.pid for a in ws.tracks]:
+        raise HTTPException(400, {"reason": "no_such_track"})
+    webplay.start(ws.lease, audio_pid=body.pid, dolby_ok=body.dolby, native=body.native)
+    return _json({"ok": True}, v)
+
+
+@router.post("/api/streams/{lease_id}/heartbeat")
+def heartbeat(lease_id: str, v: Viewer = Depends(viewer)):
+    lease = slots.heartbeat(lease_id, v.device.id)
+    if lease is None:
+        return _json({"reason": "unknown_lease"}, v, 404)
+    if lease.ended_reason:
+        detail = {"reason": lease.ended_reason, "by": lease.ended_by}
+        if lease.ended_message:
+            detail["message"] = lease.ended_message
+        return _json(detail, v, 410)
+    if _relayed(lease):
+        return _json({"ok": True, "error": None}, v)
+    ws = webplay.streams.get(lease_id)
+    return _json({"ok": True, "error": ws.error if ws else "stopped"}, v)
+
+
+class StartedIn(BaseModel):
+    ms: int = Field(ge=0, le=600_000)  # from the tap to the first picture, as the page saw it
+
+
+@router.post("/api/streams/{lease_id}/started")
+def started(lease_id: str, body: StartedIn, v: Viewer = Depends(viewer)):
+    """The page shows a picture: log how long it took, and where the time went."""
+    lease = slots.get_active(lease_id, v.device.id)
+    if lease is None:
+        return _json({"ok": False}, v, 404)
+    ws = webplay.streams.get(lease_id)
+    if ws is not None and ws.lease is lease:
+        log.info("web stream for %s (%s): %s", v.device.name, lease.channel_name, ws.timeline(body.ms))
+    else:
+        log.info("web stream for %s (%s): picture after %.1fs (relayed)", v.device.name, lease.channel_name, body.ms / 1000)
+    return _json({"ok": True}, v)
+
+
+# ---- Send to TV ----------------------------------------------------------------------
+
+WEB_MODEL = "Web browser"
+
+
+@router.get("/api/tvs")
+def tvs(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    """The TVs that have House Tuner open now, and what each is playing."""
+    ids = remote.listening()
+    found = s.scalars(select(Device).where(Device.id.in_(ids), Device.status == "approved")).all() if ids else []
+    out = []
+    for d in sorted(found, key=lambda d: (d.name or "").lower()):
+        if d.model == WEB_MODEL:
+            continue
+        playing = slots.for_device(d.id)
+        out.append({"id": d.id, "name": d.name or "A TV", "playing": playing.channel_name if playing else None})
+    return _json({"tvs": out}, v)
+
+
+class SendIn(BaseModel):
+    device_id: str = Field(max_length=80)
+
+
+@router.post("/api/streams/{lease_id}/send")
+async def send_to_tv(lease_id: str, body: SendIn, request: Request, v: Viewer = Depends(viewer)):
+    """Hand this stream to a TV: it tunes the same channel and takes this stream's slot
+    (whatever its priority); this page stops when the TV has it (heartbeat: handed_off)."""
+    _check_csrf(request)
+    lease = _my_lease(lease_id, v)
+    if lease.handed_to and lease.handed_to != body.device_id:
+        remote.cancel(lease.handed_to, lease_id)
+    lease.handed_to = body.device_id
+    sent = remote.send(body.device_id, {
+        "type": "play",
+        "channel_id": lease.channel_id,
+        "takeover_lease_id": lease_id,
+        "from": v.device.name or "a browser",
+    })
+    if not sent:
+        lease.handed_to = ""
+        raise HTTPException(409, {"reason": "not_listening", "message": "That TV isn't open on House Tuner any more."})
+    log.info("%s: sending %s to a TV", v.device.name, lease.channel_name)
+    return _json({"ok": True}, v)
+
+
+@router.post("/api/streams/{lease_id}/unsend")
+async def unsend(lease_id: str, request: Request, v: Viewer = Depends(viewer)):
+    """The TV didn't pick it up in time: keep playing here."""
+    _check_csrf(request)
+    lease = _my_lease(lease_id, v)
+    if lease.handed_to:
+        remote.cancel(lease.handed_to, lease_id)
+        lease.handed_to = ""
+    return _json({"ok": True}, v)
+
+
+@router.post("/api/streams/{lease_id}/stop")
+def stop(lease_id: str, request: Request, csrf: str = "", v: Viewer = Depends(viewer)):
+    """Closing the tab (sendBeacon, which can't send headers: the token comes in the URL)."""
+    _check_csrf(request, csrf or None)
+    slots.release(lease_id, v.device.id)
+    ws = webplay.streams.get(lease_id)
+    if ws is not None and ws.lease.device_id == v.device.id:
+        ws.stop()
+    return _json({"ok": True}, v)
+
+
+@router.get("/api/streams/{lease_id}/index.m3u8")
+async def playlist(lease_id: str, v: Viewer = Depends(viewer)):
+    """The rolling playlist, once two segments are ready (so playback starts smoothly).
+    For a relayed channel: the provider's playlist, its links pointing at hls/ below."""
+    lease = slots.get_active(lease_id, v.device.id)
+    if lease is not None and _relayed(lease):
+        try:
+            text = await relay_for(lease, lease_id).index(prefix="hls/")
+        except RelayError as e:
+            raise _relay_failed(e) from e
+        return Response(text, media_type=MPEGURL, headers={"Cache-Control": "no-store"})
+    deadline = time.monotonic() + 25
+    while True:
+        ws = _mine(lease_id, v)
+        ready = ws.segments_ready()
+        if ready >= 1:
+            ws.mark("segment 1")
+        if ready >= 2:
+            ws.mark("playlist")
+            break
+        if ws.task.done() or ws.error:
+            raise HTTPException(502, {"reason": "failed", "message": ws.error or "The stream stopped"})
+        if time.monotonic() > deadline:
+            log.warning("web stream for %s (%s): no video after 25 s", v.device.name, ws.lease.channel_name)
+            raise HTTPException(504, {"reason": "slow", "message": "The channel didn't start in time"})
+        await asyncio.sleep(0.1)
+    text = ws.master() if ws.direct else ws.playlist().read_text()
+    return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/streams/{lease_id}/hls/{rid}")
+async def relayed_file(request: Request, lease_id: str, rid: str, v: Viewer = Depends(viewer)):
+    """A file of a relayed channel: a variant, audio or subtitle playlist, or a segment."""
+    lease = _my_relay(lease_id, v)
+    try:
+        body, ctype = await relay_for(lease, lease_id).resource(rid, prefix="")
+    except RelayError as e:
+        raise _relay_failed(e) from e
+    if ctype == MPEGURL:
+        return Response(body, media_type=ctype, headers={"Cache-Control": "no-store"})
+    return ranged(request, body, ctype, {"Cache-Control": "max-age=60", "Content-Encoding": "identity"})
+
+
+# -- direct mode (see app/streams/webplay.py): the hub's own segments, no ffmpeg ------
+
+def _direct(lease_id: str, v: Viewer) -> webplay.WebStream:
+    ws = _mine(lease_id, v)
+    if not ws.direct or ws.segmenter is None:
+        raise HTTPException(404, {"reason": "no_such_file"})
+    return ws
+
+
+def _direct_part(request: Request, ws: webplay.WebStream, seq: int, part: int) -> Response:
+    seg = ws.segmenter.get(seq)
+    data = seg.part(part) if seg is not None else None
+    if data is None:
+        raise HTTPException(404, {"reason": "no_such_segment"})
+    return ranged(request, data, "video/mp2t", {"Cache-Control": "max-age=60", "Content-Encoding": "identity"})
+
+
+@router.get("/api/streams/{lease_id}/v.m3u8")
+async def direct_video(lease_id: str, v: Viewer = Depends(viewer)):
+    ws = _direct(lease_id, v)
+    return Response(ws.segmenter.playlist(), media_type="application/vnd.apple.mpegurl",
+                    headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/streams/{lease_id}/a{n}.m3u8")
+async def direct_audio(lease_id: str, n: int, v: Viewer = Depends(viewer)):
+    ws = _direct(lease_id, v)
+    return Response(ws.segmenter.playlist(part=max(1, n)), media_type="application/vnd.apple.mpegurl",
+                    headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/streams/{lease_id}/seg/{seq}.ts")
+async def direct_segment(request: Request, lease_id: str, seq: int, v: Viewer = Depends(viewer)):
+    return _direct_part(request, _direct(lease_id, v), seq, 0)
+
+
+@router.get("/api/streams/{lease_id}/seg/a{n}/{seq}.ts")
+async def direct_audio_segment(request: Request, lease_id: str, n: int, seq: int, v: Viewer = Depends(viewer)):
+    return _direct_part(request, _direct(lease_id, v), seq, max(1, n))
+
+
+@router.get("/api/streams/{lease_id}/{name}")
+async def segment(lease_id: str, name: str, v: Viewer = Depends(viewer)):
+    if not webplay.SEGMENT_RE.match(name):
+        raise HTTPException(404)
+    ws = _mine(lease_id, v)
+    path = ws.dir / name
+    if not path.is_file():
+        raise HTTPException(404, {"reason": "no_such_segment"})
+    # Content-Encoding stops the gzip middleware from squeezing video.
+    return FileResponse(path, media_type="video/mp2t", headers={"Cache-Control": "max-age=60", "Content-Encoding": "identity"})

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}{{ ch.name }}: other providers{% endblock %}
+{% block content %}
+<div class="heading">
+  <h1>{% if ch.logo %}<img class="logo" src="{{ ch.logo }}" alt=""> {% endif %}{{ ch.name }}</h1>
+  <a class="button secondary" href="/admin/sources/{{ ch.source_id }}/channels?q={{ ch.name|urlencode }}">Back to channels</a>
+</div>
+<p class="muted">{{ ch.source.name }}. When {{ ch.source.name }} has no free stream, a TV tuning this channel plays it from the first channel below whose provider has one, and says so on screen. Only if they're all full does the TV offer to take over a stream. Catch-up always uses {{ ch.source.name }}.</p>
+
+<section class="card">
+  <h2>Same channel on other providers</h2>
+  {% if not others %}
+    <p class="muted">There's no other provider to fall back to. Add a second source first.</p>
+  {% elif not linked %}
+    <p class="muted">None found. Search below to link one by hand.</p>
+  {% else %}
+  <table class="stack">
+    <tr><th>Channel</th><th>Provider</th><th>Matched by</th><th></th></tr>
+    {% for c, why in linked %}
+    <tr>
+      <td data-label="Channel">{{ c.name }}{% if c.excluded %} <span class="tag">hidden on TVs</span>{% endif %}</td>
+      <td data-label="Provider">{{ c.source.name }}</td>
+      <td data-label="Matched by"><span class="tag">{{ why }}</span></td>
+      <td class="actions">
+        <form method="post">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="other_id" value="{{ c.id }}">
+          {% if manual.get(c.id) == 'link' %}
+            <button class="secondary" name="action" value="auto">Remove link</button>
+          {% else %}
+            <button class="secondary" name="action" value="unlink">Not the same channel</button>
+          {% endif %}
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+  {% if unlinked %}
+    <h3>Unlinked by hand</h3>
+    <table class="stack">
+      <tr><th>Channel</th><th>Provider</th><th></th></tr>
+      {% for c in unlinked %}
+      <tr>
+        <td data-label="Channel">{{ c.name }}</td>
+        <td data-label="Provider">{{ c.source.name }}</td>
+        <td class="actions"><form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="other_id" value="{{ c.id }}"><button class="secondary" name="action" value="auto">Match automatically again</button></form></td>
+      </tr>
+      {% endfor %}
+    </table>
+  {% endif %}
+</section>
+
+{% if others %}
+<section class="card">
+  <h2>Link another channel</h2>
+  <p class="muted small">Searches the other providers' channels, including hidden ones.</p>
+  <form method="get" class="filters">
+    <input name="q" value="{{ q }}" placeholder="Channel name"><button class="secondary">Search</button>
+  </form>
+  {% if q and not found %}<p class="muted small">No channels match.</p>{% endif %}
+  {% if found %}
+  <table class="stack">
+    <tr><th>Channel</th><th>Provider</th><th>Category</th><th></th></tr>
+    {% for c in found %}
+    <tr>
+      <td data-label="Channel">{{ c.name }}</td>
+      <td data-label="Provider">{{ c.source.name }}</td>
+      <td data-label="Category" class="small">{{ c.category.name if c.category else '' }}</td>
+      <td class="actions"><form method="post">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="other_id" value="{{ c.id }}"><input type="hidden" name="q" value="{{ q }}">
+        <button name="action" value="link">Link</button>
+      </form></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

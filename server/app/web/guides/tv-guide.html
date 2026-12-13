@@ -1,0 +1,26 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">The TV guide shows every channel's programmes, from three days ago to three days ahead.</p>
+
+<h2>Opening it</h2>
+<p>Press {{ k("Back") }} while watching. Or press {{ k("OK") }}, then {{ k("OK") }} again on the first button (Guide); if your remote has a Guide button, that works too.</p>
+{{ shot("tv-grid", "The TV guide. The highlighted programme's details are at the top; the orange line is now.") }}
+
+<h2>Moving around</h2>
+<table class="keys">
+  <tr><td>{{ k("▲") }} {{ k("▼") }}</td><td>Other channels. Hold the button to move five at a time.</td></tr>
+  <tr><td>{{ k("◀") }} {{ k("▶") }}</td><td>Earlier or later programmes. Hold to move faster.</td></tr>
+  <tr><td>{{ k("⏪") }} {{ k("⏩") }}</td><td>On remotes that have them (like the NVIDIA Shield's): a whole day back or ahead.</td></tr>
+  <tr><td>{{ k("OK") }}</td><td>On something on now: watch it full screen. In the past: play it from the start, if the channel has catch-up. Later: set a reminder.</td></tr>
+  <tr><td>{{ k("Back") }}</td><td>Slide out the groups, to switch to another list. {{ k("▶") }} puts them away; {{ k("Back") }} twice more leaves House Tuner.</td></tr>
+</table>
+<p>The line above the channels says which day you're looking at, and which group. Press {{ k("Back") }} to pick another.</p>
+
+<h2>Programmes you missed</h2>
+<p>Programmes that have finished are dimmed. On channels with catch-up they have a ⟲ in front of the time: press {{ k("OK") }} to watch from the beginning.</p>
+{{ shot("tv-grid_past", "Earlier this afternoon. The ⟲ marks programmes you can still watch.") }}
+
+<h2>Programmes later on</h2>
+<p>Press {{ k("OK") }} on a programme that hasn't started yet to be reminded when it does. A 🔔 appears on it. See <a href="/guides/reminders">Reminders</a>.</p>
+<div class="tip"><strong>Tip:</strong> a channel that says <em>No information</em> has no guide from its provider. You can still watch it.</div>
+{% endblock %}

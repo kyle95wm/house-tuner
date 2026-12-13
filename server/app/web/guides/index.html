@@ -1,0 +1,20 @@
+{% extends "_layout.html" %}
+{% block title %}Guides · House Tuner{% endblock %}
+{% block body %}
+<p class="crumbs small"><a href="/">House Tuner</a> › Guides</p>
+<h1 style="color:var(--gold);margin-top:0">Guides</h1>
+<p class="muted">Short how-tos, with pictures of what you'll see.</p>
+<section class="card">
+  <h2>On the TV</h2>
+  <ul class="guide-list">
+  {% for slug, t, summary in tv_guides %}<li><a href="/guides/{{ slug }}"><strong>{{ t }}</strong><span>{{ summary }}</span></a></li>
+  {% endfor %}</ul>
+</section>
+<section class="card">
+  <h2>On your phone</h2>
+  <p class="muted small">The admin page works on any phone or computer at home. What you can see there depends on your account.</p>
+  <ul class="guide-list">
+  {% for slug, t, summary in phone_guides %}<li><a href="/guides/{{ slug }}"><strong>{{ t }}</strong><span>{{ summary }}</span></a></li>
+  {% endfor %}</ul>
+</section>
+{% endblock %}

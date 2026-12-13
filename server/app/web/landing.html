@@ -1,0 +1,80 @@
+{% extends "_layout.html" %}
+{% block body %}
+  <div class="hero">
+    <div>
+      <h1>House Tuner</h1>
+      <p class="muted">The house's own TV service: live channels, a programme guide and a few days of catch-up, on every TV at home.</p>
+    </div>
+    <a class="button" href="/admin">Sign in to manage</a>
+  </div>
+  <nav class="toc">
+    <a href="/guides"><strong>Guides</strong></a><a href="#tv">Set up a TV</a><a href="#remote">Using the remote</a><a href="#features">What it can do</a>
+    <a href="#manage">Managing House Tuner</a><a href="#help">If something's wrong</a>
+  </nav>
+
+
+  <section class="card" id="guides">
+    <h2>Guides</h2>
+    <p class="muted">Step-by-step, with pictures. <a href="/guides">All guides →</a></p>
+    <ul class="guide-list">
+    {% for slug, t, summary in tv_guides[:6] %}<li><a href="/guides/{{ slug }}"><strong>{{ t }}</strong><span>{{ summary }}</span></a></li>
+    {% endfor %}</ul>
+  </section>
+
+  <section class="card" id="tv">
+    <h2>Set up a TV</h2>
+    <p>Works on Android TV and Google TV (Google TV Streamer, NVIDIA Shield, Chromecast with Google TV, Sony and TCL TVs…), on the home network only.</p>
+    <ol class="steps">
+      <li>On the TV, install <strong>Downloader</strong> (by AFTVnews) from the Play Store, and let it install apps when it asks.</li>
+      <li>In Downloader, enter <code class="addr">{{ install_url }}</code>. It downloads and installs House Tuner.</li>
+      <li>Open House Tuner. It shows a <strong>pairing code</strong>, like <code>K7Q-2M4</code>.</li>
+      <li>Ask whoever looks after House Tuner to approve that code. The TV starts by itself a few seconds later.</li>
+    </ol>
+    <p class="muted small">Updates arrive on their own: the TV offers to install them, or installs them while nothing is playing.</p>
+  </section>
+
+  <section class="card" id="remote">
+    <h2>Using the remote</h2>
+    <table class="keys">
+      <tr><td>Up / Down</td><td>Next or previous channel</td></tr>
+      <tr><td>OK</td><td>Channel info and buttons: guide, search, captions, audio, favourites, previous channel</td></tr>
+      <tr><td>OK, then Up</td><td>Pause, rewind and fast forward, and back to live</td></tr>
+      <tr><td>OK, then Down</td><td>Channels watched recently on this TV</td></tr>
+      <tr><td>Right</td><td>Info: more about the programme on now</td></tr>
+      <tr><td>Back, or OK then OK</td><td>The TV guide, three days back and ahead (the first button under OK; or Guide, if your remote has one). Hold a direction to move faster</td></tr>
+      <tr><td>Left</td><td>Channel groups: favourites first, then each provider's categories</td></tr>
+      <tr><td>OK, then 🔍</td><td>Search programmes and channels: the microphone (first) searches by voice. The remote's own microphone button talks to Google Assistant instead</td></tr>
+      <tr><td>⏯ ⏪ ⏩</td><td>On remotes that have them (NVIDIA Shield): pause, rewind and fast forward, live or catch-up. In the guide, ⏪ ⏩ jump a day</td></tr>
+      <tr><td>☰ (Shield)</td><td>Same as OK</td></tr>
+      <tr><td>Back</td><td>Close what's open, or open the guide. In the guide, Back shows the groups; twice more leaves the app</td></tr>
+    </table>
+  </section>
+
+  <section class="card" id="features">
+    <h2>What it can do</h2>
+    <ul class="steps">
+      <li><strong>Catch-up:</strong> in the guide, pick a programme from the past few days on a channel marked ⟲ and it plays from the start.</li>
+      <li><strong>Pause and rewind live TV</strong> on those same channels.</li>
+      <li><strong>Reminders:</strong> press OK on a future programme in the guide. The TV offers to switch when it starts.</li>
+      <li><strong>Favourites:</strong> the ★ button adds the channel to a favourites group, shared by every TV in the house (unless someone has their own).</li>
+      <li><strong>Captions and audio tracks</strong> from the buttons under OK; captions stay on until you turn them off.</li>
+      <li><strong>Busy streams:</strong> each provider allows only a few streams at once. When they're all in use, the TV plays the same channel from another provider if it can, or asks before taking over another TV's stream.</li>
+    </ul>
+  </section>
+
+  <section class="card" id="manage">
+    <h2>Managing House Tuner</h2>
+    <p>The <a href="/admin">admin page</a> is where TVs are approved, favourites are arranged, and providers, the guide and accounts are looked after. It works on a phone too.</p>
+    <p>Everyone who uses it has their own account, and sees only what their account allows. Accounts are created by an owner; there's no sign-up. If you've forgotten your password, ask an owner to set a new one.</p>
+  </section>
+
+  <section class="card" id="help">
+    <h2>If something's wrong</h2>
+    <table class="keys">
+      <tr><td>"Can't reach the server"</td><td>Check the TV is on the home Wi-Fi (not a guest network or a VPN). If every TV says it, the server needs a look.</td></tr>
+      <tr><td>"All streams in use"</td><td>Other TVs are using every stream. Choose one to take over, or try again when one stops.</td></tr>
+      <tr><td>A channel won't play</td><td>Try another channel; if only that one fails, the provider may be having trouble with it.</td></tr>
+      <tr><td>The guide is empty for a channel</td><td>Its provider has no guide for it. An owner can borrow another provider's guide for it.</td></tr>
+    </table>
+  </section>
+{% endblock %}

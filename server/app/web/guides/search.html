@@ -1,0 +1,26 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">Search looks through the channels and every programme in the guide, past and future.</p>
+
+<h2>Opening search</h2>
+<p>Press {{ k("OK") }}, then choose the magnifying glass (the second button). If your remote has a Search button, that works too.</p>
+{{ shot("tv-search_empty", "The search screen. Your recent searches are underneath; pick one to search again.") }}
+
+<h2>By voice</h2>
+<p>The orange microphone is highlighted when search opens: press {{ k("OK") }} and say what you're looking for.</p>
+<div class="tip"><strong>Good to know:</strong> the microphone button <em>on the remote</em> usually talks to Google Assistant, not to House Tuner. Use the microphone on the search screen instead.</div>
+
+<h2>By typing</h2>
+<p>Press {{ k("▶") }} to move to the text box, then {{ k("OK") }} to bring up the keyboard. Results appear as you type.</p>
+
+<h2>The results</h2>
+<p>Results come in two tabs, <strong>Channels</strong> and <strong>Programmes</strong>, each with how many it found. Channels comes first; if no channel matches, it opens on Programmes. Press {{ k("▼") }} to reach the tabs and {{ k("◀") }} {{ k("▶") }} to switch, then {{ k("▼") }} into the list. Programmes show the channel and time, and a bar on the ones on now.</p>
+{{ shot("tv-search_results", "Searching for \"news\": the Programmes tab.") }}
+<ul class="steps">
+  <li>On now: {{ k("OK") }} watches it.</li>
+  <li>Already finished, with a ⟲: {{ k("OK") }} plays it from the start.</li>
+  <li>Later: {{ k("OK") }} sets a <a href="/guides/reminders">reminder</a>.</li>
+  <li>A channel: {{ k("OK") }} switches to it.</li>
+</ul>
+{{ shot("tv-search_channel", "Searching for a channel by name: the Channels tab.") }}
+{% endblock %}

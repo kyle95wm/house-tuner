@@ -1,0 +1,38 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">Everything starts from three keys: Up and Down change channel, and OK opens the menu.</p>
+
+<h2>Changing channel</h2>
+<p>Press {{ k("▲") }} or {{ k("▼") }} to go to the next or previous channel in the list you're watching. The bar along the bottom shows what's on now and what's next.</p>
+
+<h2>The OK menu</h2>
+<p>Press {{ k("OK") }} while watching. A row of round buttons appears; move between them with {{ k("◀") }} {{ k("▶") }}, and each one says its name above it.</p>
+{{ shot("tv-hud_tip", "The OK menu. The highlighted button says its name: here, Search.") }}
+<ul class="steps">
+  <li><strong>Guide</strong>: the full TV guide (see <a href="/guides/tv-guide">Finding what's on</a>).</li>
+  <li><strong>Search</strong>: find a programme or channel (see <a href="/guides/search">Searching</a>).</li>
+  <li><strong>Captions</strong> and <strong>Audio</strong> (the speaker only appears when a channel has more than one language).</li>
+  <li><strong>Favourite</strong> (the star): add the channel to a favourites group.</li>
+  <li><strong>Previous channel</strong>: jump back to the channel you were on before.</li>
+  <li><strong>Info</strong>: more about the programme that's on now.</li>
+</ul>
+<p>From the OK menu, {{ k("▲") }} shows the playback controls (see <a href="/guides/catch-up">Catch-up, pausing and rewinding</a>) and {{ k("▼") }} shows the channels this TV watched recently.</p>
+{{ shot("tv-recent", "OK, then Down: the channels watched recently on this TV. Pick one with OK.") }}
+
+<h2>The channel list</h2>
+<p>Press {{ k("◀") }} while watching to see the <strong>groups</strong>: favourites first, then each provider's categories, like News or Sports. Pick one with {{ k("OK") }} and only its channels are shown, and Up/Down stay inside it. Then move with {{ k("▲") }} {{ k("▼") }} and press {{ k("OK") }} to watch.</p>
+{{ shot("tv-drawer", "Left: channel groups. The number is how many channels each group has.") }}
+
+<h2>More about a programme</h2>
+<p>Press {{ k("▶") }} while watching, or choose the <strong>Info</strong> button (the ⓘ, last in the OK menu), for the programme's full description and what's on next.</p>
+{{ shot("tv-info", "The Info panel.") }}
+
+<h2>Leaving</h2>
+<p>{{ k("Back") }} closes whatever is open. With nothing open, it opens the <a href="/guides/tv-guide">TV guide</a>. To leave House Tuner, press {{ k("Back") }} in the guide (the groups slide out), then {{ k("Back") }} twice.</p>
+
+{% if backup_setup_url %}
+<h2>If the picture stops for a few seconds</h2>
+<p>House Tuner has a backup server. If the main one is being restarted, the TV switches to the backup by itself, usually within 10 seconds, and says <em>"The main server isn't answering: using the backup"</em>. When the main server is back, it switches back and says <em>"Back on the main server"</em>. You don't need to do anything.</p>
+<div class="tip"><strong>Tip:</strong> while it's on the backup, changes like new favourites may not be kept. Make them again once it says it's back on the main server.</div>
+{% endif %}
+{% endblock %}

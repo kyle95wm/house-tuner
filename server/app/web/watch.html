@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0e18">
+<title>House Tuner</title>
+<link rel="stylesheet" href="/watch/static/watch.css?v={{ watch_v }}">
+</head>
+<body>
+<header class="top">
+  <span class="brand">House Tuner</span>
+  <button id="guide-btn" class="toggle" title="The programme guide (G)">Guide</button>
+  <span class="who" title="This browser, as it appears on the Devices page">{{ me.display }}</span>
+  {% if admin_link %}<a href="/admin" class="muted-link">Admin</a>
+  {% else %}<a href="/admin/account" class="muted-link" title="Your name and password">Account</a>{% endif %}
+</header>
+{% if is_standby %}<div class="banner">You're on the backup server. This page moves back to the main server by itself when it's up again.</div>{% endif %}
+<div class="layout">
+  <section class="player">
+    <div class="screen">
+      <video id="video" playsinline controls></video>
+      <div id="overlay" class="overlay" hidden></div>
+    </div>
+    <div class="now">
+      <div class="now-title"><span id="now-channel">Pick a channel</span></div>
+      <div id="now-prog" class="now-prog"></div>
+      <div class="controls">
+        <button id="info" class="secondary" hidden title="About the programme on now (I)">ⓘ Info</button>
+        <button id="cc" class="toggle" title="Captions">CC</button>
+        <select id="audio" hidden title="Audio track"></select>
+        <button id="send" class="secondary" hidden title="Play this on a TV">Send to TV</button>
+        <span id="status" class="status"></span>
+      </div>
+    </div>
+  </section>
+  <aside class="channels">
+    <div class="pickers">
+      <select id="provider" aria-label="Provider" hidden></select>
+      <select id="list" aria-label="Channel list"></select>
+      <input id="search" type="search" placeholder="Find a channel" autocomplete="off" aria-label="Find a channel">
+    </div>
+    <ol id="chanlist" class="chanlist"></ol>
+  </aside>
+  <section id="guide" class="guide" hidden aria-label="Programme guide">
+    <div class="guide-head">
+      <div id="guide-pickers" class="guide-pickers"></div>
+      <div class="guide-nav">
+        <button id="g-earlier" class="secondary" title="An hour earlier">◀ Earlier</button>
+        <button id="g-now" class="secondary">Now</button>
+        <button id="g-later" class="secondary" title="An hour later">Later ▶</button>
+        <span id="g-day" class="g-day"></span>
+      </div>
+    </div>
+    <div id="g-grid" class="g-grid"></div>
+  </section>
+  <div id="g-sheet" class="sheet" hidden>
+    <div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="g-sheet-title">
+      <div class="sheet-head"><h2 id="g-sheet-title"></h2><button id="g-sheet-close" class="sheet-x" aria-label="Close">✕</button></div>
+      <div id="g-sheet-list" class="sheet-list"></div>
+    </div>
+  </div>
+</div>
+
+<div id="busy" class="dialog" hidden>
+  <div class="dialog-box">
+    <h2>All streams in use</h2>
+    <p id="busy-text"></p>
+    <ul id="busy-list"></ul>
+    <button id="busy-close" class="secondary">Cancel</button>
+  </div>
+</div>
+
+<div id="tvs" class="dialog" hidden>
+  <div class="dialog-box">
+    <h2>Send to TV</h2>
+    <p id="tvs-text">The TV switches to this channel, and it stops playing here.</p>
+    <ul id="tvs-list"></ul>
+    <button id="tvs-close" class="secondary">Cancel</button>
+  </div>
+</div>
+
+<script>
+window.GTV = { csrf: "{{ csrf }}", heartbeatS: {{ heartbeat_s }}, isStandby: {{ "true" if is_standby else "false" }},
+  other: {{ other|tojson }}, handoff: {{ handoff|tojson }} };
+</script>
+<script src="/watch/static/hls.min.js?v={{ watch_v }}"></script>
+<script src="/watch/static/watch.js?v={{ watch_v }}"></script>
+</body>
+</html>

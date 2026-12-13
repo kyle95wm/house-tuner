@@ -1,0 +1,4 @@
+{% macro shot(name, caption, phone=False) -%}
+<figure class="shot{{ ' phone' if phone }}"><img src="/guides/img/{{ name }}.webp" alt="{{ caption }}" loading="lazy"><figcaption>{{ caption }}</figcaption></figure>
+{%- endmacro %}
+{% macro k(label) %}<span class="key">{{ label }}</span>{% endmacro %}

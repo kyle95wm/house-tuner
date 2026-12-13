@@ -1,0 +1,750 @@
+package io.github.kyle95wm.housetuner.ui
+
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.tv.material3.LocalContentColor
+import io.github.kyle95wm.housetuner.data.nowAndNext
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.Surface
+import androidx.tv.material3.Text
+import coil.compose.AsyncImage
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import io.github.kyle95wm.housetuner.BuildConfig
+import io.github.kyle95wm.housetuner.data.Channel
+import io.github.kyle95wm.housetuner.data.Programme
+import io.github.kyle95wm.housetuner.data.SearchHit
+import io.github.kyle95wm.housetuner.data.deviceModel
+import io.github.kyle95wm.housetuner.data.ChannelList
+import io.github.kyle95wm.housetuner.data.FavGroup
+import io.github.kyle95wm.housetuner.data.LineupIndex
+import io.github.kyle95wm.housetuner.player.AudioTrack
+
+private val RowShape = RoundedCornerShape(8.dp)
+
+@Composable
+internal fun SidePanel(width: Int, content: @Composable () -> Unit) {
+    Box(
+        Modifier.fillMaxHeight().width(width.dp)
+            .background(Brush.horizontalGradient(listOf(Gtv.PanelSolid, Gtv.Panel, Color(0xCC0E1320)))),
+    ) { content() }
+}
+
+@Composable
+private fun Title(text: String, modifier: Modifier = Modifier) {
+    Text(text, color = Gtv.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = modifier)
+}
+
+@Composable
+fun GtvButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+        colors = buttonColors(),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
+    ) {
+        Text(
+            text,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+        )
+    }
+}
+
+@Composable
+internal fun ListRow(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    height: Int = 54,
+    onLongClick: (() -> Unit)? = null,
+    highlighted: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        modifier = modifier.fillMaxWidth().height(height.dp),
+        shape = ClickableSurfaceDefaults.shape(RowShape),
+        colors = if (highlighted) {
+            ClickableSurfaceDefaults.colors(
+                containerColor = Gtv.Row, contentColor = Gtv.Text,
+                focusedContainerColor = Gtv.Gold, focusedContentColor = Gtv.Navy,
+            )
+        } else rowColors(),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+    ) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) { content() }
+    }
+}
+
+// ---- HUD ---------------------------------------------------------------------
+
+@Composable
+fun HudButtons(
+    vm: AppViewModel,
+    updateAvailable: Boolean,
+    onUpdate: () -> Unit,
+    recent: List<Channel>,
+    onPickRecent: (Channel) -> Unit,
+    captionsOn: Boolean,
+    hasCaptions: Boolean,
+    audioTrackCount: Int,
+    isFavourite: Boolean,
+    onChannels: () -> Unit,
+    onSearch: () -> Unit,
+    onCaptions: () -> Unit,
+    onCaptionStyle: () -> Unit,
+    onAudio: () -> Unit,
+    onFavourite: () -> Unit,
+    onPrevious: () -> Unit,
+    onInfo: () -> Unit,
+    onClose: () -> Unit,
+    showRecent: Boolean,
+    onShowRecent: (Boolean) -> Unit,
+    showTransport: Boolean = false,
+    onShowTransport: (Boolean) -> Unit = {},
+) {
+    BackHandler(onBack = onClose)
+    val current by vm.current.collectAsStateWithLifecycle()
+    val first = remember { FocusRequester() }
+    val firstRecent = remember { FocusRequester() }
+    // Recent channels stay hidden until Down; then they're all the HUD shows (the banner
+    // collapses), and Up brings the buttons back.
+    val nowS = rememberNowS()
+    val guide by vm.nowNext.data.collectAsStateWithLifecycle()
+    LaunchedEffect(recent) { vm.nowNext.want(recent) }
+    LaunchedEffect(showRecent, showTransport) {
+        delay(30)
+        if (showTransport) return@LaunchedEffect // the controls focus their seek bar
+        runCatching { if (showRecent) firstRecent.requestFocus() else first.requestFocus() }
+    }
+    fun down(ev: androidx.compose.ui.input.key.KeyEvent, key: androidx.compose.ui.input.key.Key) =
+        ev.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && ev.key == key
+    Column {
+        // Up from the buttons: playback controls (seek bar, rewind, pause, fast forward, live).
+        val ch = current
+        if (showTransport && ch != null) {
+            TransportControls(vm, ch, onExit = { onShowTransport(false) })
+        }
+        if (!showRecent && !showTransport) Row(
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(top = 8.dp).onPreviewKeyEvent { ev ->
+                when {
+                    recent.isNotEmpty() && down(ev, androidx.compose.ui.input.key.Key.DirectionDown) -> { onShowRecent(true); true }
+                    down(ev, androidx.compose.ui.input.key.Key.DirectionUp) -> { onShowTransport(true); true }
+                    else -> false
+                }
+            },
+        ) {
+            Text("▲", color = Gtv.Muted, fontSize = 14.sp, modifier = Modifier.padding(end = 2.dp))
+            // Icons; each shows its name above it while focused.
+            HudIconButton(HudIcon.Guide, "Guide", onChannels, Modifier.focusRequester(first))
+            HudIconButton(HudIcon.Search, "Search", onSearch)
+            HudIconButton(
+                HudIcon.Captions,
+                when {
+                    !captionsOn -> "Captions off · hold OK for style"
+                    hasCaptions -> "Captions on · hold OK for style"
+                    else -> "Captions on (none on this channel)"
+                },
+                onCaptions,
+                active = captionsOn,
+                onLongClick = onCaptionStyle,
+            )
+            // Only when this channel actually carries more than one audio track.
+            if (audioTrackCount > 1) HudIconButton(HudIcon.Audio, "Audio ($audioTrackCount tracks)", onAudio)
+            HudIconButton(HudIcon.Favourite, if (isFavourite) "In favourites" else "Add to favourites", onFavourite, active = isFavourite)
+            HudIconButton(HudIcon.Previous, "Previous channel", onPrevious)
+            HudIconButton(HudIcon.Info, "Info", onInfo)
+            if (updateAvailable) HudIconButton(HudIcon.Update, "Update available", onUpdate, badge = true)
+            if (recent.isNotEmpty()) Text("▼ Recent", color = Gtv.Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 6.dp))
+        }
+        // Down from the buttons: the last channels this TV watched, from any provider. Up hides them.
+        if (recent.isNotEmpty() && showRecent) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.onPreviewKeyEvent { ev ->
+                    if (down(ev, androidx.compose.ui.input.key.Key.DirectionUp)) { onShowRecent(false); true } else false
+                },
+            ) {
+                itemsIndexed(recent, key = { _, ch -> ch.id }) { i, ch ->
+                    RecentTile(vm, ch, guide, nowS, onClick = { onPickRecent(ch) },
+                        modifier = if (i == 0) Modifier.focusRequester(firstRecent) else Modifier)
+                }
+            }
+        }
+    }
+}
+
+// ---- search ------------------------------------------------------------------
+
+@Composable
+fun SearchOverlay(
+    vm: AppViewModel,
+    index: LineupIndex,
+    onPick: (Channel) -> Unit,
+    onPickProgramme: (Channel, SearchHit) -> Unit,
+    onClose: () -> Unit,
+    startWithVoice: Boolean = false,
+) {
+    BackHandler(onBack = onClose)
+    var query by remember { mutableStateOf("") }
+    val micFocus = remember { FocusRequester() }
+    // Voice: the TV's own speech recognizer (Google on Google TV and the Shield).
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val voiceIntent = remember {
+        android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+            .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say a programme or channel")
+    }
+    val canVoice = remember {
+        // Prefer the TV's own recognizer (Google TV / Shield) so there's no "Complete action using".
+        val found = ctx.packageManager.queryIntentActivities(voiceIntent, 0).map { it.activityInfo.packageName }
+        found.firstOrNull { it == "com.google.android.katniss" }?.let { voiceIntent.setPackage(it) }
+        found.isNotEmpty()
+    }
+
+    val channels = remember(query, index) { index.search(query).take(50) }
+    // Results come in two tabs; Channels first. A search no channel matches opens on
+    // Programmes once they're in.
+    var tab by remember { mutableStateOf(SearchTab.Channels) }
+    // Moving onto a tab picks it, so focus is steered to the picked one from above and below.
+    val channelsTab = remember { FocusRequester() }
+    val programmesTab = remember { FocusRequester() }
+    fun focusTab() = runCatching { (if (tab == SearchTab.Channels) channelsTab else programmesTab).requestFocus() }.isSuccess
+    fun isKeyDown(ev: androidx.compose.ui.input.key.KeyEvent, key: androidx.compose.ui.input.key.Key) =
+        ev.type == androidx.compose.ui.input.key.KeyEventType.KeyDown && ev.key == key
+    var hits by remember { mutableStateOf<List<SearchHit>?>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
+    val fieldFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val nowS = rememberNowS()
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // Focus back on the box without the keyboard (Down goes to the results).
+    fun refocusQuietly() = scope.launch { runCatching { fieldFocus.requestFocus() }; delay(150); keyboard?.hide() }
+    // After a recent search (or the keyboard's Search key): focus the first result once it's in.
+    val firstResult = remember { FocusRequester() }
+    var focusFirstResult by remember { mutableStateOf(false) }
+    val voice = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
+    ) { r ->
+        val said = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (!said.isNullOrBlank()) {
+            focusFirstResult = true
+            query = said.take(60)
+            vm.rememberSearch(said)
+        } else {
+            // Nothing said (or cancelled): back on the mic.
+            scope.launch { delay(100); runCatching { micFocus.requestFocus() } }
+        }
+    }
+    fun listen() {
+        keyboard?.hide()
+        runCatching { voice.launch(voiceIntent) }.onFailure { vm.showMessage("Voice search isn't available on this TV") }
+    }
+    LaunchedEffect(Unit) {
+        delay(50)
+        if (startWithVoice && canVoice) { listen(); return@LaunchedEffect }
+        // The mic goes first: focusing the box would open the keyboard, which takes every key.
+        if (canVoice) runCatching { micFocus.requestFocus() }
+        else { runCatching { fieldFocus.requestFocus() }; keyboard?.show() }
+    }
+    LaunchedEffect(query) {
+        if (channels.isNotEmpty()) tab = SearchTab.Channels
+        val q = query.trim()
+        if (q.length < 2) { hits = emptyList(); searching = false; return@LaunchedEffect }
+        searching = true
+        delay(350) // typing
+        hits = vm.searchProgrammes(q)?.filter { index.channelsById.containsKey(it.channelId) }
+            ?.distinctBy { it.channelId to it.start }
+        searching = false
+        if (channels.isEmpty() && !hits.isNullOrEmpty()) tab = SearchTab.Programmes
+        if (focusFirstResult) {
+            delay(80)
+            if (runCatching { firstResult.requestFocus() }.isFailure) refocusQuietly()
+            focusFirstResult = false
+        }
+    }
+
+    SidePanel(960) {
+        Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 28.dp, end = 24.dp, bottom = 28.dp)) {
+            Title("Search")
+            Spacer(Modifier.height(14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (canVoice) {
+                    MicButton(onClick = { listen() }, modifier = Modifier.focusRequester(micFocus))
+                    Spacer(Modifier.width(12.dp))
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = { query = it.take(60) },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Gtv.Text, fontSize = 22.sp),
+                    cursorBrush = SolidColor(Gtv.Gold),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = {
+                        vm.rememberSearch(query)
+                        keyboard?.hide()
+                        if (searching) focusFirstResult = true
+                        else if (runCatching { firstResult.requestFocus() }.isFailure) focusManager.moveFocus(FocusDirection.Down)
+                    }),
+                    modifier = Modifier.weight(1f).focusRequester(fieldFocus)
+                        // Down leaves the box for the list (a text box would keep it for its cursor).
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                                ev.key == androidx.compose.ui.input.key.Key.DirectionDown) {
+                                keyboard?.hide()
+                                if (query.isBlank() || !focusTab()) focusManager.moveFocus(FocusDirection.Down)
+                                true
+                            } else if (ev.key == androidx.compose.ui.input.key.Key.DirectionCenter) {
+                                // OK opens the keyboard when it's let go. Compose opens it on the
+                                // press, and the release then reaches the keyboard and types its
+                                // first key ("q").
+                                if (ev.type == androidx.compose.ui.input.key.KeyEventType.KeyUp) keyboard?.show()
+                                true
+                            } else if (canVoice && query.isEmpty() && ev.type == androidx.compose.ui.input.key.KeyEventType.KeyDown &&
+                                ev.key == androidx.compose.ui.input.key.Key.DirectionLeft) {
+                                keyboard?.hide()
+                                runCatching { micFocus.requestFocus() }
+                                true
+                            } else false
+                        }
+                        .background(Gtv.Row, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+                    decorationBox = { inner ->
+                        if (query.isEmpty()) Text(
+                            "Programme or channel",
+                            color = Gtv.Muted, fontSize = 22.sp,
+                        )
+                        inner()
+                    },
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                if (query.isBlank()) {
+                    if (recentSearches.isEmpty()) {
+                        item { Text("Search channels, or programmes on now, coming up, or from the last few days (catch-up).", color = Gtv.Muted, fontSize = 16.sp, modifier = Modifier.padding(8.dp)) }
+                    } else {
+                        item { SectionLabel("Recent searches") }
+                        items(recentSearches, key = { "r:$it" }) { r ->
+                            // This row goes away with the query set: keep focus in the panel.
+                            ListRow(onClick = { focusFirstResult = true; query = r; vm.rememberSearch(r) }, height = 48) {
+                                Text("⟲", fontSize = 16.sp, modifier = Modifier.width(32.dp))
+                                Text(r, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        item(key = "clear") {
+                            ListRow(onClick = { vm.clearSearches(); refocusQuietly() }, height = 44) {
+                                Text("Clear all", fontSize = 16.sp, color = Gtv.Muted)
+                            }
+                        }
+                    }
+                    return@LazyColumn
+                }
+                val h = hits
+                item(key = "tabs") {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(bottom = 6.dp).onPreviewKeyEvent { ev ->
+                            // Down: into this tab's results (or stay, with none).
+                            if (isKeyDown(ev, androidx.compose.ui.input.key.Key.DirectionDown)) { runCatching { firstResult.requestFocus() }; true }
+                            else if (isKeyDown(ev, androidx.compose.ui.input.key.Key.DirectionUp)) { runCatching { fieldFocus.requestFocus() }; true }
+                            else false
+                        },
+                    ) {
+                        SearchTabButton("Channels", channels.size.toString(), tab == SearchTab.Channels,
+                            Modifier.focusRequester(channelsTab)) { tab = SearchTab.Channels }
+                        SearchTabButton(
+                            "Programmes",
+                            when { searching -> "…"; h == null -> "–"; else -> h.size.toString() },
+                            tab == SearchTab.Programmes,
+                            Modifier.focusRequester(programmesTab),
+                        ) { tab = SearchTab.Programmes }
+                    }
+                }
+                if (tab == SearchTab.Channels) {
+                    itemsIndexed(channels, key = { _, it -> "c:${it.id}" }) { i, ch ->
+                        ListRow(onClick = { vm.rememberSearch(query); onPick(ch) },
+                            modifier = if (i == 0) Modifier.focusRequester(firstResult).onPreviewKeyEvent { ev ->
+                                    isKeyDown(ev, androidx.compose.ui.input.key.Key.DirectionUp) && focusTab()
+                                } else Modifier) {
+                            Box(Modifier.size(48.dp, 30.dp), contentAlignment = Alignment.Center) {
+                                if (ch.logo.isNotBlank()) AsyncImage(model = ch.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.fillMaxSize())
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Text(ch.name, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            // On the gold focused row grey vanishes: go navy there, like ProgrammeResult does.
+                            val focused = LocalContentColor.current == Gtv.Navy
+                            val where = listOfNotNull(index.categoryFor(ch)?.title, index.providerName(ch).takeIf { it.isNotBlank() })
+                            Text(where.joinToString("  ·  "), fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, color = if (focused) Gtv.Navy else Gtv.Muted,
+                                modifier = Modifier.padding(start = 12.dp).widthIn(max = 420.dp))
+                        }
+                    }
+                    if (channels.isEmpty() && query.trim().isNotEmpty()) {
+                        item { Text("No channels match \"$query\".", color = Gtv.Muted, fontSize = 17.sp, modifier = Modifier.padding(14.dp)) }
+                    }
+                } else {
+                    if (!h.isNullOrEmpty()) {
+                        itemsIndexed(h, key = { _, it -> "p:${it.channelId}:${it.start}" }) { i, hit ->
+                            val ch = index.channelsById[hit.channelId] ?: return@itemsIndexed
+                            ProgrammeResult(vm, ch, hit, nowS, onClick = { vm.rememberSearch(query); onPickProgramme(ch, hit) },
+                                modifier = if (i == 0) Modifier.focusRequester(firstResult).onPreviewKeyEvent { ev ->
+                                    isKeyDown(ev, androidx.compose.ui.input.key.Key.DirectionUp) && focusTab()
+                                } else Modifier)
+                        }
+                    }
+                    when {
+                        query.trim().length < 2 -> item { Text("Type a little more to search programmes.", color = Gtv.Muted, fontSize = 16.sp, modifier = Modifier.padding(12.dp)) }
+                        searching && h.isNullOrEmpty() -> item { Text("Searching the guide…", color = Gtv.Muted, fontSize = 16.sp, modifier = Modifier.padding(12.dp)) }
+                        h == null -> item { Text("Couldn't search the guide right now.", color = Gtv.Muted, fontSize = 16.sp, modifier = Modifier.padding(12.dp)) }
+                        h.isEmpty() -> item { Text("No programmes match \"$query\".", color = Gtv.Muted, fontSize = 17.sp, modifier = Modifier.padding(14.dp)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private enum class SearchTab { Channels, Programmes }
+
+/** A results tab: picked by moving onto it (Left/Right), so Down goes straight into its list. */
+@Composable
+private fun SearchTabButton(label: String, count: String, selected: Boolean, modifier: Modifier, onSelect: () -> Unit) {
+    Surface(
+        onClick = onSelect,
+        modifier = modifier.onFocusChanged { if (it.isFocused) onSelect() },
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(22.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Gtv.Row else androidx.compose.ui.graphics.Color.Transparent,
+            contentColor = if (selected) Gtv.Gold else Gtv.Muted,
+            focusedContainerColor = Gtv.Gold, focusedContentColor = Gtv.Navy,
+        ),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+    ) {
+        Row(Modifier.padding(horizontal = 18.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.width(8.dp))
+            Text(count, fontSize = 15.sp)
+        }
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(text, color = Gtv.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 4.dp))
+}
+
+/** A programme found by search: channel logo, title and episode, channel and when. */
+@Composable
+private fun ProgrammeResult(vm: AppViewModel, ch: Channel, hit: SearchHit, nowS: Long, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val p = hit.programme
+    ListRow(onClick = onClick, height = 70, modifier = modifier) {
+        val focused = LocalContentColor.current == Gtv.Navy
+        val muted = if (focused) Gtv.Navy else Gtv.Muted
+        Box(Modifier.size(48.dp, 30.dp), contentAlignment = Alignment.Center) {
+            if (ch.logo.isNotBlank()) AsyncImage(model = ch.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.fillMaxSize())
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                p.title + if (p.detail.isNotBlank()) "  ·  ${p.detail}" else "",
+                fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text("${ch.name}  ·  ${whenText(p, nowS)}", fontSize = 14.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(12.dp))
+        when {
+            p.isOn(nowS) -> Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(120.dp)) {
+                Text("On now", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(4.dp))
+                ProgressBar(p.progress(nowS), Modifier.fillMaxWidth(), color = if (focused) Gtv.Navy else Gtv.Gold)
+            }
+            hit.catchup -> Text("⟲ Watch", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            else -> Text("in ${untilText(p.start - nowS)}", fontSize = 14.sp, color = muted)
+        }
+    }
+}
+
+private fun whenText(p: Programme, nowS: Long): String {
+    val day = { t: Long -> java.text.SimpleDateFormat("yyyyDDD", java.util.Locale.US).format(java.util.Date(t * 1000)) }
+    val label = when (day(p.start)) {
+        day(nowS) -> "Today"
+        day(nowS + 86_400) -> "Tomorrow"
+        day(nowS - 86_400) -> "Yesterday"
+        else -> java.text.SimpleDateFormat("EEE d MMM", java.util.Locale.getDefault()).format(java.util.Date(p.start * 1000))
+    }
+    return "$label ${timeRange(p)}"
+}
+
+private fun untilText(s: Long): String {
+    val m = (s / 60).coerceAtLeast(1)
+    return when {
+        m < 60 -> "$m min"
+        m < 24 * 60 -> "${m / 60} h${if (m % 60 != 0L) " ${m % 60} min" else ""}"
+        else -> "${m / 1440} d"
+    }
+}
+
+// ---- audio, info -------------------------------------------------------------
+
+@Composable
+fun AudioOverlay(tracks: List<AudioTrack>, onPick: (String) -> Unit, onClose: () -> Unit) {
+    BackHandler(onBack = onClose)
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
+    SidePanel(560) {
+        Column(Modifier.fillMaxSize().padding(40.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Title("Audio")
+            Spacer(Modifier.height(8.dp))
+            tracks.forEachIndexed { i, t ->
+                ListRow(onClick = { onPick(t.id) }, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier) {
+                    Text(if (t.selected) "✓" else "", fontSize = 18.sp, modifier = Modifier.width(32.dp))
+                    Text(t.label, fontSize = 18.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun InfoOverlay(vm: AppViewModel, channel: Channel?, onClose: () -> Unit, modifier: Modifier = Modifier) {
+    BackHandler(onBack = onClose)
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
+    Column(
+        modifier.padding(32.dp).fillMaxWidth()
+            .background(Gtv.Panel, RoundedCornerShape(14.dp)).padding(horizontal = 28.dp, vertical = 22.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            if (channel != null && channel.logo.isNotBlank()) {
+                AsyncImage(model = channel.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.size(96.dp, 60.dp))
+            }
+            Text(channel?.name ?: "", color = Gtv.Text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        val nowS = rememberNowS()
+        val (on, next) = nowNextOf(vm, channel, nowS)
+        NowNextDetails(on, next, nowS, descriptionLines = 8)
+        GtvButton("Close", onClose, Modifier.focusRequester(first))
+    }
+}
+
+// ---- favourites --------------------------------------------------------------
+
+@Composable
+fun FavouritesOverlay(
+    index: LineupIndex,
+    channel: Channel,
+    onToggle: (FavGroup, Boolean) -> Unit,
+    onNewGroup: () -> Unit,
+    onManage: () -> Unit,
+    onClose: () -> Unit,
+) {
+    BackHandler(onBack = onClose)
+    val groups = index.favGroupsFor(channel)
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
+    SidePanel(640) {
+        Column(Modifier.fillMaxSize().padding(40.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Title("Favourites")
+            Text(channel.name, color = Gtv.Text, fontSize = 18.sp)
+            Text("Shows on every TV that uses these favourites.", color = Gtv.Muted, fontSize = 14.sp)
+            Spacer(Modifier.height(10.dp))
+            groups.forEachIndexed { i, g ->
+                val on = channel.id in g.channelIds
+                ListRow(
+                    onClick = { onToggle(g, !on) },
+                    modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+                ) {
+                    Text(if (on) "★" else "☆", fontSize = 20.sp, modifier = Modifier.width(36.dp))
+                    Text(g.label, fontSize = 18.sp)
+                }
+            }
+            ListRow(onClick = onNewGroup) {
+                Text("+", fontSize = 20.sp, modifier = Modifier.width(36.dp))
+                Text("New group for ${index.providerName(channel)}…", fontSize = 18.sp)
+            }
+            ListRow(onClick = onManage) {
+                Text("⚙", fontSize = 18.sp, modifier = Modifier.width(36.dp))
+                Text("Manage groups…", fontSize = 18.sp)
+            }
+            Spacer(Modifier.height(10.dp))
+            GtvButton("Done", onClose)
+        }
+    }
+}
+
+@Composable
+fun NewGroupOverlay(
+    providerName: String,
+    onCreate: (String) -> Unit,
+    onClose: () -> Unit,
+    initialName: String = "",
+    title: String = "New favourite group",
+    confirmLabel: String = "Create and add",
+) {
+    BackHandler(onBack = onClose)
+    var name by remember { mutableStateOf(initialName) }
+    val fieldFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(Unit) { delay(50); runCatching { fieldFocus.requestFocus() }; keyboard?.show() }
+    SidePanel(640) {
+        Column(Modifier.fillMaxSize().padding(40.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Title(title)
+            Text("For $providerName channels. It will show as \"$providerName · ${name.ifBlank { "…" }}\".", color = Gtv.Muted, fontSize = 15.sp)
+            BasicTextField(
+                value = name,
+                onValueChange = { name = it.take(60) },
+                singleLine = true,
+                textStyle = TextStyle(color = Gtv.Text, fontSize = 22.sp),
+                cursorBrush = SolidColor(Gtv.Gold),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onCreate(name) }),
+                modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus)
+                    // OK opens the keyboard when it's let go (see the search box).
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.key != androidx.compose.ui.input.key.Key.DirectionCenter) false
+                        else { if (ev.type == androidx.compose.ui.input.key.KeyEventType.KeyUp) keyboard?.show(); true }
+                    }
+                    .background(Gtv.Row, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+                decorationBox = { inner ->
+                    if (name.isEmpty()) Text("e.g. Sports", color = Gtv.Muted, fontSize = 22.sp)
+                    inner()
+                },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GtvButton(confirmLabel, { if (name.isNotBlank()) onCreate(name) })
+                GtvButton("Cancel", onClose)
+            }
+        }
+    }
+}
+
+
+/** A recent channel: logo and name, what's on now and how far through it is. */
+@Composable
+private fun RecentTile(
+    vm: AppViewModel,
+    ch: Channel,
+    guide: Map<Int, List<io.github.kyle95wm.housetuner.data.Programme>>,
+    nowS: Long,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val on = guide[ch.id].nowAndNext(nowS).first
+    Surface(
+        onClick = onClick,
+        modifier = modifier.width(270.dp).height(76.dp),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+        colors = buttonColors(),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+    ) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(56.dp, 36.dp), contentAlignment = Alignment.Center) {
+                if (ch.logo.isNotBlank()) {
+                    AsyncImage(model = ch.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.fillMaxSize())
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                val focused = LocalContentColor.current == Gtv.Navy
+                OneLine(ch.name, scroll = focused, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                OneLine(on?.title ?: "", scroll = focused, fontSize = 13.sp, color = if (focused) Gtv.Navy else Gtv.Muted)
+                if (on != null) {
+                    Spacer(Modifier.height(4.dp))
+                    ProgressBar(on.progress(nowS), Modifier.fillMaxWidth(), color = if (focused) Gtv.Navy else Gtv.Gold)
+                }
+            }
+        }
+    }
+}
+
+
+/** The voice search button: a microphone. */
+@Composable
+private fun MicButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(56.dp),
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(28.dp)),
+        colors = buttonColors(),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f),
+    ) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            val c = LocalContentColor.current
+            androidx.compose.foundation.Canvas(Modifier.size(26.dp)) {
+                val w = size.width
+                val h = size.height
+                val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = w * 0.09f)
+                drawRoundRect(c, topLeft = androidx.compose.ui.geometry.Offset(w * 0.33f, 0f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.34f, h * 0.6f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.17f))
+                drawArc(c, 0f, 180f, false, topLeft = androidx.compose.ui.geometry.Offset(w * 0.18f, h * 0.22f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.64f, h * 0.55f), style = stroke)
+                drawLine(c, androidx.compose.ui.geometry.Offset(w / 2, h * 0.77f), androidx.compose.ui.geometry.Offset(w / 2, h * 0.95f), w * 0.09f)
+                drawLine(c, androidx.compose.ui.geometry.Offset(w * 0.32f, h * 0.95f), androidx.compose.ui.geometry.Offset(w * 0.68f, h * 0.95f), w * 0.09f)
+            }
+        }
+    }
+}

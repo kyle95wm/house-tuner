@@ -1,0 +1,3 @@
+{% if src.last_refresh_at is none %}<span class="muted">never</span>
+{% elif src.last_refresh_ok %}<span class="ok-text">✓ {{ src.last_refresh_message }}</span> <span class="muted">{{ src.last_refresh_at|local_time }}</span>
+{% else %}<span class="error-text">✗ {{ src.last_refresh_message }}</span> <span class="muted">{{ src.last_refresh_at|local_time }}</span>{% endif %}

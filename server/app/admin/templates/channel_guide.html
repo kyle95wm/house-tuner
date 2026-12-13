@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{% block title %}{{ ch.name }}: guide{% endblock %}
+{% block content %}
+<div class="heading">
+  <h1>{% if ch.logo %}<img class="logo" src="{{ ch.logo }}" alt=""> {% endif %}{{ ch.name }}</h1>
+  <a class="button secondary" href="/admin/sources/{{ ch.source_id }}/channels?q={{ ch.name|urlencode }}">Back to channels</a>
+</div>
+<p class="muted">{{ ch.source.name }}{% if ch.tvg_id %} · the provider calls its guide channel <code>{{ ch.tvg_id }}</code>{% endif %}</p>
+
+<section class="card">
+  <h2>Guide in use</h2>
+  {% if current %}
+    <p><strong>{{ current.name }}</strong> <span class="muted">({{ current.id }}, from {{ current.source }}'s guide)</span>
+       {% if ch.epg_override %}<span class="tag">set by hand</span>{% else %}<span class="tag">automatic</span>{% endif %}</p>
+    {% for p in current.now_next %}
+      <p class="small">{{ 'Now' if loop.first else 'Next' }}: {{ p.title }} <span class="muted">{{ p.start|utc_time }}</span></p>
+    {% else %}<p class="small muted">Nothing on in the next few hours.</p>{% endfor %}
+  {% else %}
+    <p class="muted">No guide: the TVs show just the channel name.</p>
+  {% endif %}
+  {% if pending %}
+    <p class="flash">Waiting for <strong>{{ pending.name }}</strong> ({{ pending.id }}) from {{ pending.source }}'s guide. It's being fetched; reload in a minute or two. If it stays empty, that guide has no programmes for it.</p>
+  {% endif %}
+  {% if ch.epg_override %}
+  <form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="secondary" name="action" value="auto">Go back to automatic</button>
+  </form>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Pick a guide channel</h2>
+  <p class="muted small">Searches every source's guide, so a channel can borrow another provider's guide when its own has none.</p>
+  <form method="get" class="filters">
+    <input name="q" value="{{ q }}" placeholder="Guide channel name or id"><button class="secondary">Search</button>
+  </form>
+  {% for r in results %}
+    <h3>{{ r.source.name }}'s guide</h3>
+    {% if r.channels is none %}
+      <p class="muted small">This guide's channel list arrives with its next fetch.</p>
+      <form method="post" action="/admin/sources/{{ r.source.id }}/guide"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Fetch {{ r.source.name }}'s guide now</button></form>
+    {% elif not r.channels %}
+      <p class="muted small">No guide channels match.</p>
+    {% else %}
+      <table class="stack">
+        <tr><th>Guide channel</th><th>Id</th><th>Programmes</th><th></th></tr>
+        {% for gid, name, has in r.channels %}
+        <tr class="{{ 'on' if gid == ch.epg_id and r.source.id == ch.guide_source_id }}">
+          <td data-label="Guide channel">{{ name }}</td>
+          <td data-label="Id" class="small">{{ gid }}</td>
+          <td data-label="Programmes" class="small">{{ 'Stored' if has else 'Fetched when picked' }}</td>
+          <td>
+            {% if gid == ch.epg_id and r.source.id == ch.guide_source_id %}<span class="tag">in use</span>{% else %}
+            <form method="post">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <input type="hidden" name="source_id" value="{{ r.source.id }}">
+              <input type="hidden" name="guide_id" value="{{ gid }}">
+              <button name="action" value="use">Use this</button>
+            </form>{% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </table>
+    {% endif %}
+  {% endfor %}
+</section>
+{% endblock %}

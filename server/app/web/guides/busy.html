@@ -1,0 +1,20 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">Each TV provider lets the house watch only a few channels at once. When they're all being watched, a TV that wants another channel has to ask.</p>
+
+<h2>What happens first</h2>
+<p>If another provider has the same channel and a free stream, the TV quietly plays it from there instead, and says so: <em>Playing from … : … has no free stream</em>. Nothing for you to do.</p>
+
+<h2>When it asks</h2>
+<p>Otherwise the TV shows <strong>All streams are in use</strong>, with what every other TV is watching. You can choose:</p>
+<ul class="steps">
+  <li><strong>Take over</strong> a TV's stream. That TV stops, and shows a message saying which TV took over its stream. Someone there can press OK to watch again later.</li>
+  <li><strong>Cancel</strong>: stay on what you were watching.</li>
+</ul>
+<p>Some TVs show <em>(higher priority than this TV)</em> instead of a Take over button. Those can't be stopped from here: the main TVs are protected from the others.</p>
+
+<h2>“Another app or device is using this account”</h2>
+<p>Something outside House Tuner is using the provider (another app, or someone away from home). Try again later, or ask whoever looks after House Tuner.</p>
+
+<div class="tip"><strong>Be kind:</strong> before you take over, check who's watching. It might be the big match in the living room.</div>
+{% endblock %}

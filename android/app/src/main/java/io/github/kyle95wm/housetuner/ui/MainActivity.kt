@@ -1,0 +1,96 @@
+package io.github.kyle95wm.housetuner.ui
+
+import io.github.kyle95wm.housetuner.update.AppVisibility
+import io.github.kyle95wm.housetuner.update.UpdateJobService
+import android.hardware.display.DisplayManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Display
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.kyle95wm.housetuner.data.EventLog
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    private val vm: AppViewModel by viewModels()
+
+    // The TV's output mode changing (resolution or refresh rate) can interrupt playback:
+    // note it, so a hiccup at the same moment can be explained.
+    private val displays by lazy { getSystemService(DisplayManager::class.java) }
+    private var lastMode: String? = null
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) {}
+        override fun onDisplayRemoved(displayId: Int) {}
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId != Display.DEFAULT_DISPLAY) return
+            val d = displays.getDisplay(displayId) ?: return
+            val m = d.mode
+            val mode = String.format(Locale.US, "%dx%d %.2f Hz, %s", m.physicalWidth, m.physicalHeight, m.refreshRate,
+                if (d.state == Display.STATE_ON) "on" else "state ${d.state}")
+            if (lastMode != null && mode != lastMode) EventLog.add("TV output changed: $lastMode → $mode")
+            lastMode = mode
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        UpdateJobService.schedule(applicationContext) // update checks while the app is closed
+        displayListener.onDisplayChanged(Display.DEFAULT_DISPLAY) // the starting mode
+        displays.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        setContent {
+            GtvTheme {
+                val screen by vm.screen.collectAsStateWithLifecycle()
+                var intro by remember { mutableStateOf(!IntroState.shown) }
+                // The intro, only when the app first opens (not each time it comes back to the
+                // front). The app starts up behind it, but nothing is drawn under it: the video
+                // sits in its own layer and would show through. The sound waits for it too.
+                if (intro) {
+                    DisposableEffect(Unit) {
+                        vm.player.player.volume = 0f
+                        onDispose { vm.player.player.volume = 1f }
+                    }
+                    Intro(ready = { screen != Screen.Loading }) {
+                        IntroState.shown = true
+                        intro = false
+                    }
+                } else when (val s = screen) {
+                    Screen.Loading -> LoadingScreen()
+                    is Screen.Pairing -> PairingScreen(
+                        s, server = vm.serverAddress, checkCode = vm.checkCode,
+                        onChangeServer = if (io.github.kyle95wm.housetuner.data.Servers.findsItsOwn) vm::changeServer else null,
+                    )
+                    is Screen.Setup -> SetupScreen(s, vm)
+                    Screen.Main -> MainScreen(vm)
+                }
+            }
+        }
+    }
+
+    // Playback (and, from phase 4, the stream slot) only while the app is on screen.
+    override fun onStart() {
+        super.onStart()
+        AppVisibility.onScreen = true
+        vm.onForeground()
+    }
+
+    override fun onStop() {
+        AppVisibility.onScreen = false
+        vm.onBackground()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        displays.unregisterDisplayListener(displayListener)
+        super.onDestroy()
+    }
+}

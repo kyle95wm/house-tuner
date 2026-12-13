@@ -1,0 +1,30 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">The admin page is where TVs are let in, favourites are arranged, and you can see what's playing. It works on any phone or computer on the home Wi-Fi, and away from home with Tailscale (see <a href="/guides/watch">Watching on a phone or computer</a>).</p>
+
+<h2>Getting an account</h2>
+<p>Ask whoever looks after House Tuner (an <em>owner</em>). They make the account and tell you your username and a first password. There's no sign-up page.</p>
+
+<h2>Signing in</h2>
+<ol class="steps">
+  <li>On your phone, open this page's address with <strong>/admin</strong> on the end, or tap <a href="/admin">Sign in</a>.</li>
+  <li>The first time, the browser may warn that the connection isn't private. That's because the server made its own certificate instead of buying one. It's safe at home: choose <em>Advanced</em>, then <em>Proceed</em> (or <em>Show details › visit this website</em> on an iPhone).</li>
+  <li>Enter your username and password, and tap <strong>Sign in</strong>.</li>
+</ol>
+{{ shot("phone-login", "The sign-in page.", phone=True) }}
+<div class="tip"><strong>Tip:</strong> add it to your home screen (Share › Add to Home Screen, or ⋮ › Add to Home screen) so it opens like an app.</div>
+
+<h2>Finding your way</h2>
+<p>Tap ☰ at the top right for the menu. It only lists the pages your account can use. For most of the family that's the <strong>Overview</strong>, <strong>Viewing</strong> and <strong>Favourites</strong>. Your name is at the bottom of the menu, with <strong>Sign out</strong>.</p>
+
+<h2>Changing your password</h2>
+<ol class="steps">
+  <li>Open the menu and tap your name.</li>
+  <li>Enter your current password, then the new one twice (at least 8 characters).</li>
+  <li>Tap <strong>Change password</strong>. Other phones and computers signed in as you are signed out.</li>
+</ol>
+{{ shot("phone-account", "Changing your password.", phone=True) }}
+
+<h2>Forgotten it?</h2>
+<p>Ask an owner to set a new one for you.</p>
+{% endblock %}

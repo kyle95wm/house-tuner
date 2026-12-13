@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0e18">
+<meta name="robots" content="noindex">
+<title>{% block title %}House Tuner{% endblock %}</title>
+<link rel="stylesheet" href="/admin/static/style.css?v={{ static_v }}">
+<style>
+  main.page { max-width: 880px; }
+  .hero { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin: 8px 0 20px; }
+  .hero h1 { font-size: 34px; margin: 0; color: var(--gold); }
+  .hero p { margin: 4px 0 0; }
+  .steps { margin: 0; padding-left: 1.3em; } .steps li { margin: 8px 0; }
+  .keys td:first-child { white-space: nowrap; font-weight: 600; width: 1%; padding-right: 18px; }
+  .addr { font-size: 18px; }
+  nav.toc { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 18px; }
+  nav.toc a { color: var(--muted); }
+  .crumbs { margin: 4px 0 10px; } .crumbs a { color: var(--muted); }
+  /* Guides */
+  .guide-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 10px 0 4px; padding: 0; list-style: none; }
+  .guide-list a { display: block; height: 100%; padding: 14px 16px; border: 1px solid var(--line, #2a3348); border-radius: 12px; background: rgba(255,255,255,.02); color: inherit; text-decoration: none; }
+  .guide-list a:hover, .guide-list a:focus { border-color: var(--gold); }
+  .guide-list strong { display: block; color: var(--gold); margin-bottom: 4px; }
+  .guide-list span { color: var(--muted); font-size: 14px; }
+  article.guide { font-size: 17px; line-height: 1.55; }
+  article.guide h1 { color: var(--gold); font-size: 30px; margin: 0 0 6px; }
+  article.guide h2 { margin-top: 28px; }
+  article.guide .lead { color: var(--muted); font-size: 18px; margin-top: 0; }
+  figure.shot { margin: 16px 0 20px; }
+  figure.shot img { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line, #2a3348); }
+  figure.shot.phone img { max-width: 340px; }
+  figure.shot figcaption { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .key { display: inline-block; min-width: 1.6em; padding: 0 .45em; border: 1px solid var(--muted); border-radius: 6px; font-size: .9em; font-weight: 700; text-align: center; line-height: 1.5; white-space: nowrap; }
+  .tip { border-left: 4px solid var(--gold); background: rgba(252,163,17,.07); padding: 10px 14px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+  .tip strong:first-child { color: var(--gold); }
+  .next { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 28px; }
+</style>
+</head>
+<body>
+<header class="top"><a class="brand" href="/">House Tuner</a></header>
+<main class="page">
+{% block body %}{% endblock %}
+</main>
+<footer class="muted small" style="text-align:center;margin:24px 0">House Tuner · for this home's network only · <a href="/guides">Guides</a> · <a href="/admin">Sign in</a></footer>
+</body>
+</html>

@@ -1,0 +1,16 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">See which TVs are watching what right now, stop one if you need to, and look back at what's been watched.</p>
+
+<h2>Now playing</h2>
+<p>The <strong>Overview</strong> (the first page after signing in) shows every TV that's playing, what it's watching and for how long, grouped by provider with how many of its streams are in use. It updates by itself every few seconds.</p>
+{{ shot("phone-overview", "A TV watching Fieldside Sports, with the Stop button.", phone=True) }}
+
+<h2>Stopping a TV</h2>
+<p>If your account can stop streams, each TV has a <strong>Stop</strong> button. Type a message first if you like, such as <em>Bedtime!</em> or <em>Need the stream for the match</em>, and the TV shows it. Someone there can press {{ k("OK") }} on the remote to watch again.</p>
+<div class="tip"><strong>When to use it:</strong> a TV left on in an empty room is holding a stream someone else could use. TVs also stop on their own after a long time with nobody pressing anything.</div>
+
+<h2>What's been watched</h2>
+<p>☰ › <strong>Viewing</strong> shows the last day, week, month or year: hours watched, the most watched channels, each TV, and a list of recent viewing with times. Quick channel flicks of under 10 seconds aren't counted.</p>
+{{ shot("phone-viewing", "The Viewing page for the last 30 days.", phone=True) }}
+{% endblock %}

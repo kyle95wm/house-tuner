@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<h1>Overview</h1>
+<div id="live-overview" data-live>
+{% if pending and 'tvs' in perms %}
+<div class="card attention">
+  <h2>{{ pending|length }} TV{{ 's' if pending|length != 1 }} waiting for approval</h2>
+  <p>{% for d in pending %}<strong>{{ format_code(d.pairing_code) }}</strong> ({{ d.model or 'unknown model' }}){{ ', ' if not loop.last }}{% endfor %}</p>
+  <a class="button" href="/admin/devices">Review TVs</a>
+</div>
+{% endif %}
+{% if expiry and ('sources' in perms or 'lineup' in perms) %}
+<div class="card attention{{ ' danger' if expiry|selectattr('level', 'ne', 'soon')|list }}">
+  <h2>{{ 'Provider account' if expiry|length == 1 else 'Provider accounts' }}</h2>
+  {% for w in expiry %}<p>{{ w.text }}</p>{% endfor %}
+  <a class="button" href="/admin/sources">Sources</a>
+</div>
+{% endif %}
+<div class="stats">
+  <div class="stat"><span>{{ channels }}</span>channels shown on TVs</div>
+  <div class="stat"><span>{{ approved }}</span>approved TVs</div>
+  <div class="stat"><span>{{ sources|length }}</span>provider{{ "s" if sources|length != 1 }}</div>
+  {% if me.owner %}<div class="stat"><span>{{ lineup_version }}</span>lineup version</div>{% endif %}
+</div>
+{% if vpn_status and 'vpn' in perms %}
+<div class="card vpn-card">
+  <strong>VPN</strong>
+  {% if not vpn_status.configured %}<span class="error-text">✗ a source is set to use the VPN, but no VPN is set up on the server</span>
+  {% elif vpn_status.running %}<span class="ok-text">✓ connected</span>{% if vpn_status.country %} · {{ vpn_status.city ~ ', ' if vpn_status.city }}{{ vpn_status.country }}{% endif %}{% if vpn_status.ip %} <span class="muted">({{ vpn_status.ip }})</span>{% endif %}
+  {% else %}<span class="error-text">✗ not connected{% if vpn_status.error %}: {{ vpn_status.error }}{% endif %}</span> <span class="muted">· sources routed through it can't play or refresh until it's back</span>{% endif %}
+  <span class="muted small">· routed: {% for s in sources if s.vpn == 1 %}{{ s.name }}{{ ', ' if not loop.last }}{% else %}no sources yet{% endfor %}</span>
+  {% if vpn_status.configured %}
+  <div class="vpn-controls">
+    {% if vpn_locations %}
+    <form method="post" action="/admin/vpn/location" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <label class="muted small" for="vpn-location">Location</label>
+      <select id="vpn-location" name="location">
+        {% if not vpn_chosen[0] %}<option value="" selected disabled>As set on the server{% if vpn_status.country %} ({{ vpn_status.country }}){% endif %}</option>{% endif %}
+        {% for country, cities in vpn_locations %}
+        <optgroup label="{{ country }}">
+          <option value="{{ country }}|" {{ 'selected' if vpn_chosen[0] == country and not vpn_chosen[1] }}>{{ country }}, any city</option>
+          {% for city in cities %}<option value="{{ country }}|{{ city }}" {{ 'selected' if vpn_chosen == (country, city) }}>{{ city }}, {{ country }}</option>{% endfor %}
+        </optgroup>
+        {% endfor %}
+      </select>
+      <button type="submit" class="secondary">Change</button>
+    </form>
+    {% else %}
+    <span class="muted small">No location list yet: it appears once the VPN container has started, for providers that list their servers by country.</span>
+    {% endif %}
+    <form method="post" action="/admin/vpn/reconnect" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="slot" value="1">
+      <button type="submit" class="secondary">Reconnect</button>
+    </form>
+    <span class="muted small">TVs on VPN sources pause for a few seconds while it reconnects.</span>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+{% if vpn2_status and 'vpn' in perms %}
+<div class="card vpn-card">
+  <strong>Second VPN</strong>
+  {% if not vpn2_status.configured %}<span class="error-text">✗ a source is set to use the second VPN, but it isn't set up on the server</span>
+  {% elif vpn2_status.running %}<span class="ok-text">✓ connected</span>{% if vpn2_status.country %} · {{ vpn2_status.city ~ ', ' if vpn2_status.city }}{{ vpn2_status.country }}{% endif %}{% if vpn2_status.ip %} <span class="muted">({{ vpn2_status.ip }})</span>{% endif %}
+  {% else %}<span class="error-text">✗ not connected{% if vpn2_status.error %}: {{ vpn2_status.error }}{% endif %}</span> <span class="muted">· sources routed through it can't play or refresh until it's back</span>{% endif %}
+  <span class="muted small">· routed: {% for s in sources if s.vpn == 2 %}{{ s.name }}{{ ', ' if not loop.last }}{% else %}no sources yet{% endfor %} · country set in vpn2.env (SERVER_COUNTRIES)</span>
+  {% if vpn2_status.configured %}
+  <div class="vpn-controls">
+    <form method="post" action="/admin/vpn/reconnect" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="slot" value="2">
+      <button type="submit" class="secondary">Reconnect</button>
+    </form>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+{% if 'now_playing' in perms or 'stop_streams' in perms %}
+<h2>Now playing</h2>
+{% if not playing %}<p class="muted">No TV providers set up yet.</p>{% endif %}
+{# Sources with something to show get a full-width card; idle ones share one line below. #}
+{% set busy = playing|selectattr("leases")|list + playing|rejectattr("leases")|selectattr("external")|list %}
+<div class="slots">
+{% for p in playing if p in busy %}
+  <div class="card slot-card">
+    <h3>{{ p.source.name }} <span class="muted">· {{ p.connections }} / {{ p.capacity + p.external if p.external else p.source.max_streams }} streams in use{% if p.source.mode == "proxy" and me.owner %} · proxied{% endif %}</span></h3>
+    {% if p.external %}<p class="warn">{{ p.external }} stream{{ "s" if p.external != 1 }} in use outside House Tuner (another app or device on this account).</p>{% endif %}
+    {% if not p.leases %}<p class="muted">Nothing playing.</p>{% else %}
+    <table class="streams">
+      {% for x in p.leases %}
+      <tr>
+        <td class="tv"><strong>{{ x.device_name }}</strong></td>
+        <td class="what">{% if categories.get(x.channel_id) %}<span class="muted">{{ categories[x.channel_id] }}</span> · {% endif %}{{ x.channel_name }}{% with shift = timeshift_label(x.id) %}{% if shift %} <span class="tag" title="Recording this channel from where the TV paused">time-shift</span> <span class="small muted">{{ shift }}</span>{% endif %}{% endwith %}
+          {%- with device_id = x.device_id %}{% include "_tv_events.html" %}{% endwith %}</td>
+        <td class="small muted when">{{ x.started|for_how_long }}</td>
+        <td class="actions">{% if 'stop_streams' in perms %}<form method="post" action="/admin/streams/{{ x.id }}/stop">
+          <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/admin">
+          <input name="message" maxlength="120" placeholder="Message for the TV (optional)" class="stop-message"><button class="danger">Stop</button></form>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+  </div>
+{% endfor %}
+</div>
+{% set idle = playing|reject("in", busy)|list %}
+{% if idle %}
+<p class="idle-sources muted small">{% if busy %}Nothing playing on{% else %}Nothing playing.{% endif %}
+  {% for p in idle %}<span class="tag">{{ p.source.name }} · 0 / {{ p.source.max_streams }} streams in use</span>{% endfor %}</p>
+{% endif %}
+{% endif %}
+{% if 'sources' in perms or 'lineup' in perms %}
+<h2>Sources</h2>
+{% if not sources %}
+  <p>No sources yet.{% if 'sources' in perms %} <a href="/admin/sources/new">Add your first source</a>.{% endif %}</p>
+{% else %}
+<table>
+  <tr><th>Name</th><th>Type</th><th>Mode</th><th>Channels</th><th>Last refresh</th></tr>
+  {% for src in sources %}
+  <tr>
+    <td>{% if 'lineup' in perms %}<a href="/admin/sources/{{ src.id }}/categories">{{ src.name }}</a>{% else %}{{ src.name }}{% endif %}{% if not src.enabled %} <span class="tag">disabled</span>{% endif %}</td>
+    <td>{{ {'xtream': 'Xtream', 'pluto': 'Pluto TV'}.get(src.type, 'M3U') }}</td>
+    <td>{{ src.mode }}</td>
+    <td>{{ counts.get(src.id, 0) }}</td>
+    <td>{% include "_refresh_status.html" %}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endif %}
+</div>
+{% if audit %}
+<h2>Recent changes</h2>
+<table class="audit">
+  <tr><th>When</th><th>Who</th><th>What</th></tr>
+  {% for a in audit %}
+  <tr><td class="small muted" data-label="When">{{ a.at|ago_dt }}</td><td data-label="Who">{{ a.username or '—' }}</td><td data-label="What">{{ a.what }}</td></tr>
+  {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Sources{% endblock %}
+{% block content %}
+<div class="heading"><h1>Sources</h1>{% if 'sources' in perms %}<a class="button" href="/admin/sources/new">Add source</a>{% endif %}</div>
+<div id="live-sources" data-live>
+{% if not sources %}<p>No sources yet.</p>{% else %}
+<table>
+  <tr><th>Order</th><th>Name</th><th>Channel numbers</th><th>Type</th><th>Mode</th><th>Streams</th><th>User agent</th><th>Channels</th><th>Account</th><th>Last refresh</th><th>Guide</th><th></th></tr>
+  {% for src in sources %}
+  <tr>
+    <td>{{ src.sort }}</td>
+    <td><strong>{{ src.name }}</strong>{% if not src.enabled %} <span class="tag">disabled</span>{% endif %}{% if src.night_mode %} <span class="tag">Night Mode</span>{% endif %}</td>
+    <td>{% if src.id in ranges %}{{ ranges[src.id][0] }}–{{ ranges[src.id][1] }}{% else %}from {{ src.number_start }}{% endif %}
+      {% if src.id in overlaps %}<br><span class="error-text">Clashes with {{ overlaps[src.id]|join(', ') }}: change "Channel numbers start at"</span>{% endif %}</td>
+    <td>{{ {'xtream': 'Xtream', 'pluto': 'Pluto TV'}.get(src.type, 'M3U') }}</td>
+    <td>{{ src.mode }}</td>
+    <td>{{ src.max_streams }}</td>
+    <td>{{ ua_presets.get(src.user_agent_preset, src.user_agent_preset) }}</td>
+    <td>{% if 'lineup' in perms %}<a href="/admin/sources/{{ src.id }}/categories">{{ counts.get(src.id, 0) }}</a>{% else %}{{ counts.get(src.id, 0) }}{% endif %}</td>
+    <td class="small">{% if src.id in down %}<span class="error-text">✗ Not working since {{ down[src.id].since|local_time }}: {{ down[src.id].why }}</span><br>{% endif %}
+      {% if src.type == 'xtream' and src.account_info %}
+      {{ src.account_info.get('status', '') }}{% if src.account_info.get('max_connections') %}, max {{ src.account_info.get('max_connections') }}{% endif %}
+      {% set w = account_warning(src) %}
+      {% if w %}<br><span class="{{ 'warn-text' if w.level == 'soon' else 'error-text' }}">{{ 'expired' if w.level == 'expired' else ('expires in ' ~ w.days ~ ' days' if w.level == 'soon' else 'not active') }}{% if w.date %} ({{ w.date }}){% endif %}</span>
+      {% elif src.account_info.get('exp_date') %}<br><span class="muted">expires {{ src.account_info.get('exp_date')|int|timestamp }}</span>{% endif %}
+    {% elif src.type == 'pluto' and src.account_info.get('pluto_region') %}
+      {{ src.account_info.get('pluto_region') }} lineup
+    {% endif %}</td>
+    <td class="small">{% include "_refresh_status.html" %}</td>
+    <td class="small">{% if src.epg_refreshed_at is none %}<span class="muted">not fetched yet</span>
+      {% elif src.epg_ok %}<span class="ok-text">✓ {{ src.epg_message }}</span> <span class="muted">{{ src.epg_refreshed_at|local_time }}</span>
+      {% else %}<span class="{{ 'muted' if src.epg_ok is none else 'error-text' }}">{{ '✗ ' if src.epg_ok is not none }}{{ src.epg_message }}</span> <span class="muted">{{ src.epg_refreshed_at|local_time }}</span>{% endif %}</td>
+    <td class="actions">
+      {% if 'sources' in perms %}<form method="post" action="/admin/sources/{{ src.id }}/refresh"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Refresh</button></form>{% endif %}
+      <form method="post" action="/admin/sources/{{ src.id }}/guide"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="secondary">Refresh guide</button></form>
+      {% if 'lineup' in perms %}<a class="button secondary" href="/admin/sources/{{ src.id }}/categories">Categories</a>{% endif %}
+      {% if 'sources' in perms %}<a class="button secondary" href="/admin/sources/{{ src.id }}/edit">Edit</a>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+</div>
+{% endblock %}

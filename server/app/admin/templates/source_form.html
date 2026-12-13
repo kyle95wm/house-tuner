@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Add source' if is_new else 'Edit ' ~ source.name }}{% endblock %}
+{% block content %}
+<h1>{{ 'Add source' if is_new else 'Edit ' ~ source.name }}</h1>
+<form method="post" class="card form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Name <input name="name" value="{{ source.name if source else '' }}" required placeholder="e.g. Main provider"></label>
+  {% if is_new or 'owner' in perms %}
+  <fieldset>
+    <legend>Type</legend>
+    <label class="inline"><input type="radio" name="type" value="xtream" {{ 'checked' if not source or source.type == 'xtream' }}> Xtream Codes</label>
+    <label class="inline"><input type="radio" name="type" value="m3u" {{ 'checked' if source and source.type == 'm3u' }}> M3U playlist</label>
+    <label class="inline"><input type="radio" name="type" value="pluto" {{ 'checked' if source and source.type == 'pluto' }}> Pluto TV <span class="muted">(free, no account)</span></label>
+  </fieldset>
+  <p class="muted small" data-for="pluto">Nothing to enter: the server starts its own Pluto TV session, renews it before it runs out, and fills the guide. Pluto shows the channels for the country the request comes from: this house's lineup, or with <b>Route through VPN</b> and <b>Proxy</b> on, the lineup of that VPN's country (e.g. the second VPN set to the United States). Pluto plays its own ads inside the streams.</p>
+  <label data-not="pluto"><span data-for="xtream">Server address</span><span data-for="m3u">Playlist URL <span class="muted">(including any username and password in it)</span></span>
+    <input name="url" value="{{ source.url if source else '' }}" required placeholder="https://host:port">
+  </label>
+  <div class="row" data-for="xtream">
+    <label>Username <input name="username" value="{{ source.username if source else '' }}" autocomplete="off"></label>
+    <label>Password {% if not is_new %}<span class="muted">(leave blank to keep)</span>{% endif %}<input name="password" type="password" autocomplete="new-password"></label>
+  </div>
+  <label data-not="pluto">EPG / XMLTV URL <span class="muted">(optional; Xtream sources use the provider's own guide if blank)</span>
+    <input name="epg_url" value="{{ source.epg_url if source else '' }}">
+  </label>
+  {% else %}
+  <p class="muted">{{ {'xtream': 'Xtream Codes', 'pluto': 'Pluto TV'}.get(source.type, 'M3U playlist') }}. The provider's address, login and guide address are only shown to owners.</p>
+  {% endif %}
+  <fieldset>
+    <legend>Streaming</legend>
+    <label class="inline"><input type="radio" name="mode" value="direct" {{ 'checked' if not source or source.mode == 'direct' }}> Direct: each TV connects to the provider</label>
+    <label class="inline"><input type="radio" name="mode" value="proxy" {{ 'checked' if source and source.mode == 'proxy' }}> Proxy: streams go through this server, so the TVs never see the provider's address or login</label>
+    {% set cur = source.vpn if source else 0 %}
+    {% if vpn2_configured or cur == 2 %}
+    <label>Route through VPN
+      <select name="vpn">
+        <option value="" {{ 'selected' if cur == 0 }}>No VPN</option>
+        <option value="1" {{ 'selected' if cur == 1 }} {{ '' if vpn_configured or cur == 1 else 'disabled' }}>Main VPN (location picked on the dashboard)</option>
+        <option value="2" {{ 'selected' if cur == 2 }}>Second VPN (its own country, set in vpn2.env)</option>
+      </select>
+    </label>
+    {% else %}
+    <label class="inline"><input type="checkbox" name="vpn" value="1" {{ 'checked' if cur }} {{ '' if vpn_configured or cur else 'disabled' }}>
+      Route through VPN</label>
+    {% endif %}
+    <p class="muted small">The server sends this provider's channel list, account checks and (in proxy mode) streams through the VPN. If the VPN is down, this source stops rather than using your ISP. In direct mode, TVs still connect to the provider themselves.
+      {% if not vpn_configured %}<br>No VPN is set up on the server yet: see <code>vpn.env.example</code>.{% endif %}</p>
+  </fieldset>
+  <div class="row">
+    <label>Max simultaneous streams <input type="number" name="max_streams" min="1" value="{{ source.max_streams if source else 2 }}"></label>
+    <label>Refresh channel list every (hours) <input type="number" name="refresh_hours" min="1" value="{{ source.refresh_hours if source else 24 }}"></label>
+  </div>
+  <div class="row">
+    <label>User agent
+      <select name="user_agent_preset">
+        {% for key, label in ua_presets.items() %}
+        <option value="{{ key }}" {{ 'selected' if (source.user_agent_preset if source else 'vlc') == key }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Custom user agent <span class="muted">(only used with Custom)</span>
+      <input name="user_agent_custom" value="{{ source.user_agent_custom if source else '' }}">
+    </label>
+  </div>
+  <div class="row">
+    <label>Channel numbers start at <span class="muted">(the provider's own numbers are added to this)</span>
+      <input type="number" name="number_start" min="1" value="{{ source.number_start if source else '' }}" placeholder="automatic">
+    </label>
+    <label>Position on the TVs <span class="muted">(lower shows first)</span>
+      <input type="number" name="sort" value="{{ source.sort if source else '' }}" placeholder="automatic">
+    </label>
+  </div>
+  <fieldset>
+    <legend>Categories the provider adds later</legend>
+    <label class="inline"><input type="radio" name="new_categories" value="include" {{ 'checked' if not source or not source.new_categories_excluded }}> Show them on the TVs automatically</label>
+    <label class="inline"><input type="radio" name="new_categories" value="exclude" {{ 'checked' if source and source.new_categories_excluded }}> Keep them hidden until I include them</label>
+  </fieldset>
+  <label class="inline"><input type="checkbox" name="enabled" {{ 'checked' if not source or source.enabled }}> Enabled</label>
+  <div class="buttons">
+    <button>{{ 'Add and refresh' if is_new else 'Save' }}</button>
+    <a class="button secondary" href="/admin/sources">Cancel</a>
+  </div>
+</form>
+{% if not is_new %}
+<form method="post" action="/admin/sources/{{ source.id }}/delete" class="card danger">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>Delete source</h2>
+  <p>Removes its channels from every TV, along with its custom favourite groups.</p>
+  <label class="inline"><input type="checkbox" name="confirm"> Yes, delete {{ source.name }}</label>
+  <button class="danger">Delete</button>
+</form>
+{% endif %}
+<script>
+  // Show only the fields that apply to the chosen source type.
+  (function () {
+    const form = document.querySelector('form.form');
+    const url = form.querySelector('input[name=url]');
+    if (!url) return;
+    function update() {
+      const type = form.querySelector('input[name=type]:checked').value;
+      form.querySelectorAll('[data-for]').forEach(el => { el.hidden = el.dataset.for !== type; });
+      form.querySelectorAll('[data-not]').forEach(el => { el.hidden = el.dataset.not === type; });
+      url.required = type !== 'pluto';
+      url.placeholder = type === 'm3u' ? 'https://provider/get.php?username=…&password=…&type=m3u_plus' : 'https://host:port';
+    }
+    form.querySelectorAll('input[name=type]').forEach(r => r.addEventListener('change', update));
+    update();
+  })();
+</script>
+{% endblock %}

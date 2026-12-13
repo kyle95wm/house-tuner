@@ -1,0 +1,56 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import k %}
+<p class="lead">Watch live TV on your phone, tablet or computer: anywhere in the house on the home Wi-Fi, and away from home with Tailscale.</p>
+
+<h2>The first time on each device</h2>
+{% if backup_setup_url %}
+<p>There are two servers, the main one and a backup that takes over if the main one is down, and each has its own certificate. Install <strong>both</strong>: with only one, the player stops with a warning when it moves to the other server.</p>
+{% endif %}
+<ol class="steps">
+  <li>Open <a href="{{ watch_setup_url }}">{{ watch_setup_url }}</a> on the phone or computer.</li>
+  <li>Download the certificate called <strong>House Tuner Home{% if backup_setup_url %} (main server){% endif %}</strong> and follow the steps shown for your device (iPhone, Android, Mac or Windows). It tells the browser the server really is ours, so there are no warnings.</li>
+  {% if backup_setup_url %}
+  <li>Now open <a href="{{ backup_setup_url }}">{{ backup_setup_url }}</a> and do the same for the second certificate, <strong>House Tuner Home (backup server)</strong>. The steps are the same; on iPhone and iPad, turn on full trust for this one too.</li>
+  <li>Go back to the first address, tap <strong>Open House Tuner</strong> and sign in with your House Tuner username and password.</li>
+  {% else %}
+  <li>Tap <strong>Open House Tuner</strong> and sign in with your House Tuner username and password.</li>
+  {% endif %}
+</ol>
+<p>After that, the same address takes you straight to the player.</p>
+<div class="tip"><strong>Tip:</strong> add it to your home screen (Share › Add to Home Screen, or ⋮ › Add to Home screen) so it opens like an app.</div>
+
+<h2>Watching</h2>
+<p>Pick a list at the top (your favourites or a category), or type a channel's name or number in <strong>Find a channel</strong>. Tap a channel to play it. The player has the usual buttons for sound, full screen and picture-in-picture.</p>
+<ul>
+  <li><strong>CC</strong> turns captions on or off (when the channel has them).</li>
+  <li>When a channel has more than one soundtrack, a menu next to CC picks another language or described video.</li>
+  <li><strong>Guide</strong>, at the top (or the G key on a computer), shows what's on in the list you picked, three hours at a time, from three days back to three days ahead. Tap a programme for more about it and what's on after it on that channel (with <strong>Watch</strong> for the one on now), or a channel's logo to watch it straight away. Tap Guide again to go back to the channel list.</li>
+</ul>
+
+<h2>Away from home</h2>
+<p>Away from the house, the player works through <strong>Tailscale</strong>, a free app that connects your device back to the home network privately. Nothing else changes: same address, same bookmark, same sign-in.</p>
+<ol class="steps">
+  <li>Ask whoever runs House Tuner to invite you to the house's Tailscale network.</li>
+  <li>Install <strong>Tailscale</strong> (App Store, Google Play, or tailscale.com for a Mac or Windows computer) and sign in with the account you were invited with.</li>
+  <li>Turn Tailscale on, then open House Tuner as usual.</li>
+</ol>
+<p>Do the first-time setup above before you leave the house, or with Tailscale on.</p>
+<div class="tip"><strong>Tip:</strong> let Tailscale turn itself on so you never have to think about it. On iPhone and iPad, turn on <strong>VPN On Demand</strong> in the Tailscale app's settings. On Android, open Settings › Network › VPN, tap ⚙ next to Tailscale and turn on <strong>Always-on VPN</strong>. Leaving it on at home is fine.</div>
+<ul>
+  <li>The admin page works away from home the same way.</li>
+  <li>A phone runs only one VPN at a time: while another VPN app is on, Tailscale is off, and House Tuner won't load.</li>
+  <li>Live TV uses a lot of mobile data. On a weak signal the picture may stop to load; Wi-Fi is better.</li>
+  <li>If it won't load on someone else's Wi-Fi, try mobile data instead. A few networks use the same addresses as the house, and then the device can't tell the two apart.</li>
+</ul>
+
+<h2>Phones, computers and the TVs</h2>
+<p>A phone or computer counts like another TV: it uses one of the provider's streams, at home or away. If they're all in use you get the same choice as on a TV (see <a href="/guides/busy">“All streams in use”</a>), and a TV can take over your stream too.</p>
+<p>Each phone or computer appears on the admin page's Devices page, under Browsers (for example <em>Sam · Safari on iPhone</em>), where an owner can change its priority or remove it. Closing the page frees the stream straight away.</p>
+
+<h2>Good to know</h2>
+<ul>
+  {% if backup_setup_url %}<li>If the device still has an older certificate called just <strong>House Tuner Home</strong> (no “main” or “backup”), it can be removed once both new ones are installed.</li>{% endif %}
+  <li>Catch-up and reminders are on the TVs for now.</li>
+  <li>A channel takes a few seconds to start. One that a TV is already watching often starts almost straight away.</li>
+</ul>
+{% endblock %}

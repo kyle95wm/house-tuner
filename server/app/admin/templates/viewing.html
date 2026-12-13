@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Viewing{% endblock %}
+{% block content %}
+<div class="heading">
+  <h1>Viewing</h1>
+  <form method="get" class="inline">
+    <select name="days" onchange="this.form.submit()">
+      {% for d, label in [(1, 'Last 24 hours'), (7, 'Last 7 days'), (30, 'Last 30 days'), (90, 'Last 90 days'), (365, 'Last year')] %}
+      <option value="{{ d }}" {{ 'selected' if st.days == d }}>{{ label }}</option>{% endfor %}
+    </select>
+    <noscript><button class="secondary">Show</button></noscript>
+  </form>
+</div>
+<p class="muted small">Counted when a TV stops watching a channel, after 10 seconds or more (quick zaps don't count). Kept for a year.{% if playing %} {{ playing|length }} stream{{ 's' if playing|length != 1 }} playing now; they appear here when they stop.{% endif %}</p>
+
+{% if not st.sessions %}
+  <div class="card"><p class="muted">Nothing watched in this period yet.{% if not st.since_first %} Viewing has been recorded since the server update that added this page.{% endif %}</p></div>
+{% else %}
+<div class="stats">
+  <div class="stat"><span>{{ st.total_seconds|hours }}</span>watched</div>
+  <div class="stat"><span>{{ st.sessions }}</span>times a channel was watched</div>
+  <div class="stat"><span>{{ st.channel_count }}</span>different channels</div>
+  <div class="stat"><span>{{ st.tvs|length }}</span>TV{{ 's' if st.tvs|length != 1 }}</div>
+</div>
+
+<section class="card">
+  <h2>Providers</h2>
+  <p class="muted small">"Full" counts the times a TV had to choose whether to take over a stream, because the provider had none free and no other provider had the channel. If it's often full, a plan with more streams may be worth it, or link more channels to the other provider.</p>
+  <table class="stack">
+    <tr><th>Provider</th><th>Watched</th><th>Full</th><th>Played here because another was full</th><th>Takeovers</th></tr>
+    {% for p in st.providers %}
+    <tr>
+      <td data-label="Provider"><strong>{{ p.name }}</strong></td>
+      <td data-label="Watched">{{ p.seconds|hours }}</td>
+      <td data-label="Full">{% if p.full %}<span class="warn-text">{{ p.full }} time{{ 's' if p.full != 1 }}</span>{% else %}never{% endif %}</td>
+      <td data-label="Played here because another was full">{{ p.fallback_in or '–' }}</td>
+      <td data-label="Takeovers">{{ p.takeovers or '–' }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section class="card">
+  <h2>TVs</h2>
+  <table class="stack">
+    <tr><th>TV</th><th>Watched</th><th>Channels watched</th><th>Mostly</th></tr>
+    {% for t in st.tvs %}
+    <tr>
+      <td data-label="TV"><strong>{{ t.name }}</strong></td>
+      <td data-label="Watched">{{ t.seconds|hours }}</td>
+      <td data-label="Channels watched">{{ t.views }}</td>
+      <td data-label="Mostly" class="small">{{ t.top|join(', ') }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+
+<section class="card">
+  <h2>Most watched channels</h2>
+  <table class="stack">
+    <tr><th>Channel</th><th>Watched</th><th>Times</th><th>On</th></tr>
+    {% for c in st.channels %}
+    <tr>
+      <td data-label="Channel"><strong>{{ c.name }}</strong></td>
+      <td data-label="Watched">{{ c.seconds|hours }}</td>
+      <td data-label="Times">{{ c.views }}</td>
+      <td data-label="On" class="small">{{ c.tvs|join(', ') }}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+
+{% if st.recent %}
+<section class="card">
+  <h2>Recently watched</h2>
+  <table class="stack">
+    <tr><th>Started</th><th>TV</th><th>Channel</th><th>For</th><th></th></tr>
+    {% for r in st.recent %}
+    <tr>
+      <td data-label="Started" class="small"><time data-ts="{{ r.started|int }}">{{ r.started|utc_time }}</time></td>
+      <td data-label="TV">{{ r.device_name }}</td>
+      <td data-label="Channel">{{ r.channel_name }}</td>
+      <td data-label="For">{{ r.seconds|hours }}</td>
+      <td class="small muted">
+        {%- if r.catchup %}<span class="tag">catch-up</span> {% endif -%}
+        {%- if r.fallback_from %}from {{ r.source_name }} ({{ r.fallback_from }} was full) {% endif -%}
+        {%- if r.took_over %}took {{ r.took_over }}'s stream {% endif -%}
+        {%- if r.ended_reason == 'taken_over' %}ended: another TV took the stream{% elif r.ended_reason == 'stopped' %}ended from the admin page{% endif -%}
+      </td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+{% endblock %}

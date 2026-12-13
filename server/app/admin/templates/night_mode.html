@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}Night Mode{% endblock %}
+{% block content %}
+<div class="heading"><h1>Night Mode</h1><a class="button secondary" href="/admin/sources">Sources</a></div>
+<p class="muted">Night Mode evens out the sound: quiet speech comes up and loud bangs come down, so nobody reaches for the remote at night.
+  It's on for the categories and channels below, on every TV (not in the web player). On a source's
+  <strong>Categories</strong> page, turn it on for the whole source and set categories On, Off or "As source"; on its
+  <strong>Channels</strong> page, set single channels On, Off or "As category". The closest setting wins.</p>
+<p class="muted">On a channel with Dolby sound, a TV with Night Mode decodes the sound itself instead of sending Dolby to the receiver, so it can even it out.</p>
+
+<form method="post" class="card form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>Compressor and limiter</h2>
+  <p class="muted">The defaults suit most channels. Changes reach the TVs within a minute.</p>
+  {% for section in ["Compressor", "Limiter"] %}
+  <h3>{{ section }}</h3>
+  {% for c in controls if c.section == section %}
+  <label>{{ c.label }}
+    <select name="{{ c.key }}">
+      {% for choice in c.choices %}
+      <option value="{{ choice }}" {{ 'selected' if choice == values[c.key] }}>{{ c.format(choice) }}{{ ' (default)' if choice == defaults[c.key] }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  {% endfor %}
+  {% endfor %}
+  <div class="buttons">
+    <button name="action" value="save">Save</button>
+    <button name="action" value="reset" class="secondary">Back to defaults</button>
+  </div>
+</form>
+
+<div class="card">
+  <h2>Sources with Night Mode</h2>
+  {% if srcs %}
+  <table class="compact">
+    <tr><th>Source</th><th></th></tr>
+    {% for src in srcs %}
+    <tr class="{{ 'dim' if not src.enabled }}">
+      <td class="name">{{ src.name }}{% if not src.enabled %} <span class="tag">disabled</span>{% endif %}</td>
+      <td><a class="button secondary" href="/admin/sources/{{ src.id }}/categories">Categories</a></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted">None yet.</p>{% endif %}
+</div>
+
+<div class="card">
+  <h2>Categories set on their own</h2>
+  {% if cats %}
+  <table class="compact">
+    <tr><th>Source</th><th>Category</th><th>Night Mode</th><th></th></tr>
+    {% for cat in cats %}
+    <tr class="{{ 'dim' if cat.excluded }}">
+      <td>{{ cat.source.name }}</td>
+      <td class="name">{{ cat.name }}{% if cat.excluded %} <span class="tag">hidden</span>{% endif %}</td>
+      <td><strong>{{ 'On' if cat.night_mode else 'Off' }}</strong>{% if cat.source.night_mode %} <span class="tag">source on</span>{% endif %}</td>
+      <td><a class="button secondary" href="/admin/sources/{{ cat.source_id }}/channels?category={{ cat.id }}">Channels</a></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted">None: every category follows its source.</p>{% endif %}
+</div>
+
+<div class="card">
+  <h2>Channels set on their own</h2>
+  {% if chans %}
+  <table class="compact">
+    <tr><th>#</th><th>Channel</th><th>Category</th><th>Night Mode</th></tr>
+    {% for ch in chans %}
+    <tr class="{{ 'dim' if ch.excluded }}">
+      <td class="num">{{ ch.number }}</td>
+      <td class="name">{{ ch.name }} <span class="muted small">{{ ch.source.name }}</span></td>
+      <td class="small">{% if ch.category %}<a href="/admin/sources/{{ ch.source_id }}/channels?category={{ ch.category_id }}">{{ ch.category.name }}</a>{% if night_category_on(ch.category) %} <span class="tag">Night Mode</span>{% endif %}{% endif %}</td>
+      <td><strong>{{ 'On' if ch.night_mode else 'Off' }}</strong></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted">None: every channel follows its category.</p>{% endif %}
+</div>
+{% endblock %}

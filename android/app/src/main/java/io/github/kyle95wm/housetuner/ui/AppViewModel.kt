@@ -1,0 +1,1335 @@
+package io.github.kyle95wm.housetuner.ui
+
+import android.app.Application
+import android.content.Intent
+import android.os.SystemClock
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import coil.ImageLoader
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.jsonPrimitive
+import io.github.kyle95wm.housetuner.data.CaptionLook
+import io.github.kyle95wm.housetuner.data.EventLog
+import io.github.kyle95wm.housetuner.data.NowNextCache
+import io.github.kyle95wm.housetuner.data.Catchup
+import io.github.kyle95wm.housetuner.data.GridCache
+import io.github.kyle95wm.housetuner.data.Api
+import io.github.kyle95wm.housetuner.data.FoundServer
+import io.github.kyle95wm.housetuner.data.ServerFinder
+import io.github.kyle95wm.housetuner.data.Servers
+import io.github.kyle95wm.housetuner.data.AppRelease
+import io.github.kyle95wm.housetuner.data.ApiException
+import io.github.kyle95wm.housetuner.data.Channel
+import io.github.kyle95wm.housetuner.data.RemoteCommand
+import io.github.kyle95wm.housetuner.data.FavGroup
+import io.github.kyle95wm.housetuner.data.LineupCache
+import io.github.kyle95wm.housetuner.data.LineupIndex
+import io.github.kyle95wm.housetuner.data.WATCHING_KEY
+import io.github.kyle95wm.housetuner.data.Net
+import io.github.kyle95wm.housetuner.data.Prefs
+import io.github.kyle95wm.housetuner.data.Programme
+import io.github.kyle95wm.housetuner.data.Reminder
+import io.github.kyle95wm.housetuner.data.ServerClock
+import io.github.kyle95wm.housetuner.data.json
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.decodeFromString
+import io.github.kyle95wm.housetuner.data.SourceFull
+import io.github.kyle95wm.housetuner.player.AudioPref
+import io.github.kyle95wm.housetuner.player.PlayerController
+import io.github.kyle95wm.housetuner.update.ShizukuInstaller
+import io.github.kyle95wm.housetuner.update.UpdateAbility
+import io.github.kyle95wm.housetuner.update.Updater
+
+/** Every stream of a provider is in use: who has them, and who this TV may take over. */
+/** Why playback stopped, and an optional note sent from the admin page. */
+data class Stopped(val title: String, val note: String? = null)
+
+data class TakeoverPrompt(val channel: Channel, val listKey: String?, val full: SourceFull)
+
+sealed interface UpdateState {
+    data object None : UpdateState
+    data class Available(val release: AppRelease) : UpdateState
+    data class Downloading(val release: AppRelease, val percent: Int) : UpdateState
+    data class Installing(val release: AppRelease) : UpdateState
+    data class Failed(val release: AppRelease, val message: String) : UpdateState
+}
+
+sealed interface Screen {
+    data object Loading : Screen
+    data class Pairing(val code: String?, val message: String?) : Screen
+    /** Choosing the server (apps built without a server address; see [Servers]). */
+    data class Setup(val searching: Boolean, val found: List<FoundServer>, val message: String?) : Screen
+    data object Main : Screen
+}
+
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    val prefs = Prefs(app)
+    private val net = Net(app)
+    private val api = Api(net.server, prefs)
+    // Declared before init {}, which uses them (choosing the server and pairing).
+    private val finder by lazy { ServerFinder(net) }
+    private var findJob: Job? = null
+    private var pairJob: Job? = null
+    private val cache = LineupCache(app)
+    val player = PlayerController(app, net.public, net.server) { prefs.token }
+    /** What's on now and next (TV guide), fetched as screens need it. */
+    val nowNext = NowNextCache(api, viewModelScope)
+    /** Guide grid programmes, loaded as the grid scrolls. */
+    val gridCache = GridCache(api, viewModelScope)
+    val imageLoader: ImageLoader = ImageLoader.Builder(app).okHttpClient(net.public).build()
+
+    init {
+        // The audio track picked on this TV, picked again on every channel that has it.
+        player.audioPreference = AudioPref.decode(prefs.audioPreference)
+        player.onAudioPicked = { pref ->
+            prefs.audioPreference = pref.encode()
+            player.audioPreference = pref
+        }
+    }
+
+    private val _screen = MutableStateFlow<Screen>(Screen.Loading)
+    val screen: StateFlow<Screen> = _screen.asStateFlow()
+
+    private val _index = MutableStateFlow<LineupIndex?>(null)
+    val index: StateFlow<LineupIndex?> = _index.asStateFlow()
+
+    private val _current = MutableStateFlow<Channel?>(null)
+    val current: StateFlow<Channel?> = _current.asStateFlow()
+
+    /** The list picker's provider filter: a source id, or 0 for every provider. Only what
+     *  the picker shows; zapping still moves through the list in use. */
+    private val _providerFilter = MutableStateFlow(prefs.providerFilter)
+    val providerFilter: StateFlow<Int> = _providerFilter.asStateFlow()
+
+    /** OK on the filter row: every provider → the first → the next … → every provider. */
+    fun nextProviderFilter() {
+        val ids = _index.value?.lineup?.providers?.map { it.id }.orEmpty()
+        val at = ids.indexOf(_providerFilter.value)
+        val next = if (at < 0) ids.firstOrNull() ?: 0 else ids.getOrNull(at + 1) ?: 0
+        _providerFilter.value = next
+        prefs.providerFilter = next
+    }
+
+    /** The list Up/Down zaps through. */
+    private val _listKey = MutableStateFlow(prefs.lastListKey)
+    val listKey: StateFlow<String?> = _listKey.asStateFlow()
+
+    /** Recently watched channels, newest first (includes the one playing). */
+    private val _recent = MutableStateFlow(prefs.recentChannels)
+    val recent: StateFlow<List<Int>> = _recent.asStateFlow()
+
+    private val _captionsOn = MutableStateFlow(prefs.captionsOn)
+    val captionsOn: StateFlow<Boolean> = _captionsOn.asStateFlow()
+
+    private val _captionLook = MutableStateFlow(prefs.captionLook)
+    val captionLook: StateFlow<CaptionLook?> = _captionLook.asStateFlow()
+
+    private val _takeover = MutableStateFlow<TakeoverPrompt?>(null)
+    val takeover: StateFlow<TakeoverPrompt?> = _takeover.asStateFlow()
+
+    /** Playback was stopped (taken over, stopped from the admin page). OK resumes. */
+    private val _stopped = MutableStateFlow<Stopped?>(null)
+    val stopped: StateFlow<Stopped?> = _stopped.asStateFlow()
+
+    private val updater = Updater(app, net.server, prefs) { api.base }
+    private val shizuku = ShizukuInstaller(app.packageName)
+    private val _update = MutableStateFlow<UpdateState>(UpdateState.None)
+    val update: StateFlow<UpdateState> = _update.asStateFlow()
+
+    /** The centred "Update available" dialog, shown once per launch. */
+    private val _updateDialog = MutableStateFlow(false)
+    val updateDialog: StateFlow<Boolean> = _updateDialog.asStateFlow()
+    private var offeredThisLaunch = false
+    private var installAfterPermission = false
+    private var lastUpdateCheck = 0L
+    private val _catchup = MutableStateFlow<Catchup?>(null)
+    /** The past programme playing, or null when live. */
+    val catchup: StateFlow<Catchup?> = _catchup.asStateFlow()
+    private var catchupResumeMs = 0L
+    private var foregroundAt = SystemClock.elapsedRealtime()
+    private var autoInstallWaiting = false // an automatic update waits for playback to stop
+
+    /** Screens the activity must open for us (Android's "install unknown apps" switch). */
+    private val _launch = MutableSharedFlow<Intent>(extraBufferCapacity = 1)
+    val launch: SharedFlow<Intent> = _launch
+
+    private val _tuneError = MutableStateFlow<String?>(null)
+    val tuneError: StateFlow<String?> = _tuneError.asStateFlow()
+
+    // ---- programme reminders (set from the guide; this TV only)
+    private val _reminders = MutableStateFlow(
+        runCatching { json.decodeFromString<List<Reminder>>(prefs.remindersJson) }.getOrDefault(emptyList())
+    )
+    val reminders: StateFlow<List<Reminder>> = _reminders.asStateFlow()
+    /** A reminded programme that's starting: the "Starting now" dialog shows it. */
+    private val _dueReminder = MutableStateFlow<Reminder?>(null)
+    val dueReminder: StateFlow<Reminder?> = _dueReminder.asStateFlow()
+
+    private fun saveReminders(list: List<Reminder>) {
+        _reminders.value = list.sortedBy { it.start }
+        prefs.remindersJson = json.encodeToString(_reminders.value)
+    }
+
+    fun hasReminder(channelId: Int, start: Long) = _reminders.value.any { it.channelId == channelId && it.start == start }
+
+    /** OK on a future programme in the guide: set a reminder, or cancel the one set. */
+    fun toggleReminder(ch: Channel, p: Programme) {
+        if (hasReminder(ch.id, p.start)) {
+            saveReminders(_reminders.value.filterNot { it.channelId == ch.id && it.start == p.start })
+            showMessage("Reminder cancelled: ${p.title}")
+        } else {
+            saveReminders(_reminders.value + Reminder(ch.id, ch.name, p.title, p.start, p.stop))
+            showMessage("Reminder set: ${p.title} at ${clock(p.start)} on ${ch.name}")
+            EventLog.add("Reminder set: ${p.title} at ${p.start} on ${ch.name}")
+        }
+    }
+
+    fun dismissReminder() { _dueReminder.value = null }
+
+    /** Every 15 s: a reminder due within a minute is shown (once), unless that channel is
+     *  already on. One that started up to 30 min ago still shows (the TV was off); older
+     *  ones are dropped. */
+    private fun checkReminders() {
+        val now = ServerClock.nowS()
+        // A "Starting now" dialog nobody answered goes once the programme is over.
+        _dueReminder.value?.let { if (it.stop <= now) _dueReminder.value = null }
+        // Only while the app is on screen: in the background (the TV in standby) a reminder
+        // would be used up unseen, or shown hours later. Back on screen, one that started
+        // less than 30 minutes ago still shows.
+        if (!foreground) return
+        val list = _reminders.value
+        val keep = list.filter { it.start > now - 30 * 60 && it.stop > now }
+        val due = keep.firstOrNull { it.start <= now + 60 }
+        if (due != null && _dueReminder.value == null) {
+            if (_current.value?.id == due.channelId) {
+                showMessage("${due.title} is starting")
+            } else {
+                _dueReminder.value = due
+                EventLog.add("Reminder: ${due.title} on ${due.channelName}")
+            }
+            saveReminders(keep - due)
+        } else if (keep.size != list.size) {
+            saveReminders(keep)
+        }
+    }
+
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val messages: SharedFlow<String> = _messages
+    /** Send to TV: something was sent here, so the screen closes menus and shows the video. */
+    private val _showVideo = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val showVideo: SharedFlow<Unit> = _showVideo
+    fun showMessage(text: String) { _messages.tryEmit(text) }
+
+    init {
+        viewModelScope.launch {
+            while (true) { checkReminders(); delay(15_000) }
+        }
+    }
+
+    /** Recent zap times (key press to first frame), newest first, for the Info screen. */
+    private val _zapTimes = MutableStateFlow<List<Long>>(emptyList())
+    val zapTimes: StateFlow<List<Long>> = _zapTimes.asStateFlow()
+
+    private var previousChannelId: Int? = null
+    private var leaseId: String? = null
+    private var tuneJob: Job? = null
+    private var pollJob: Job? = null
+    private var watchingJob: Job? = null
+    private var listenJob: Job? = null
+    private var retryJob: Job? = null
+    private var retries = 0
+    private var foreground = false
+    private var heartbeatJob: Job? = null
+
+    init {
+        player.setCaptions(prefs.captionsOn)
+        player.onCatchupEnded = { catchupEnded() }
+        player.onShiftEnded = { shiftGone("The recording stopped: back to live", "the recording's playlist ended") }
+        player.onShiftTrimmed = { _messages.tryEmit("Paused too long: the oldest part of the recording is gone (it keeps ${maxShiftText()})") }
+        player.onFatalError = { e ->
+            // Time-shift: the server no longer has the recording (it ended, or restarted).
+            if (_shifted.value && player.playlistRefused(e) == 404) shiftGone("The recording is gone: back to live", "the server didn't have the recording")
+            else scheduleRetry(if (e.message == "stream ended") "the stream kept ending" else "a player error")
+        }
+        viewModelScope.launch {
+            player.state.collect { st ->
+                if (st.playing) retries = 0
+                st.lastZapMs?.let { ms ->
+                    if (_zapTimes.value.firstOrNull() != ms) _zapTimes.value = (listOf(ms) + _zapTimes.value).take(10)
+                }
+            }
+        }
+        api.onServerChanged = { backup -> viewModelScope.launch { serverChanged(backup) } }
+        api.onCertificateChanged = { viewModelScope.launch { certificateChanged() } }
+        when {
+            Servers.findsItsOwn && prefs.serverUrl == null -> showSetup(null)
+            prefs.token == null -> startPairing()
+            else -> viewModelScope.launch { enterMain() }
+        }
+    }
+
+    // ---- lifecycle -----------------------------------------------------------
+
+    fun onForeground() {
+        foreground = true
+        refreshUpdateAbility()
+        foregroundAt = SystemClock.elapsedRealtime()
+        if (_screen.value == Screen.Main) {
+            (_current.value ?: startupChannel())?.let { tune(it, _listKey.value, countZap = false, why = "app opened") }
+            startPolling()
+        }
+        if (_screen.value == Screen.Main) checkForUpdate()
+        // Back from the "install unknown apps" switch: carry on if it's now allowed.
+        if (installAfterPermission && updater.canInstall()) {
+            installAfterPermission = false
+            installUpdate()
+        }
+    }
+
+    fun onBackground() {
+        EventLog.add("App left the screen")
+        foreground = false
+        pollJob?.cancel()
+        watchingJob?.cancel()
+        listenJob?.cancel()
+        heartbeatJob?.cancel()
+        retryJob?.cancel()
+        tuneJob?.cancel()
+        pauseJob?.cancel()
+        player.stop()
+        releaseLease()
+        _shifted.value = false
+        shiftLeaseId = null
+    }
+
+    override fun onCleared() {
+        runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
+        player.release()
+    }
+
+    // ---- pairing and lineup ----------------------------------------------------
+
+    // ---- choosing the server (apps built without a server address) -------------------
+
+
+    /** The server in use, for the pairing screen. */
+    val serverAddress: String get() = api.base
+
+    /** The chosen server's certificate check code, for the pairing screen; null when the
+     *  certificate is built into the app. */
+    val checkCode: String? get() = if (Servers.findsItsOwn) Servers.checkCode(prefs) else null
+
+    private fun startPairing() {
+        pairJob?.cancel()
+        pairJob = viewModelScope.launch { pairLoop() }
+    }
+
+    private fun showSetup(message: String?) {
+        pairJob?.cancel()
+        _screen.value = Screen.Setup(searching = false, found = emptyList(), message = message)
+        findServers()
+    }
+
+    /** Look for servers on this TV's network. */
+    fun findServers() {
+        findJob?.cancel()
+        val cur = _screen.value as? Screen.Setup ?: return
+        _screen.value = cur.copy(searching = true)
+        findJob = viewModelScope.launch {
+            val found = finder.scan()
+            val now = _screen.value as? Screen.Setup ?: return@launch
+            _screen.value = now.copy(
+                searching = false, found = found,
+                message = if (found.isEmpty()) "No server found on this network. Type its address below." else now.message,
+            )
+        }
+    }
+
+    /** Someone typed the server's address. */
+    fun connectTo(address: String) {
+        val cur = _screen.value as? Screen.Setup ?: return
+        val url = Servers.normalise(address)
+        if (url == null) {
+            _screen.value = cur.copy(message = "Type the server's address, for example 192.168.1.20")
+            return
+        }
+        findJob?.cancel()
+        _screen.value = cur.copy(searching = true, message = null)
+        findJob = viewModelScope.launch {
+            val found = finder.hello(url)
+            if (found != null) chooseServer(found)
+            else (_screen.value as? Screen.Setup)?.let {
+                _screen.value = it.copy(searching = false, message = "No House Tuner server answered at ${url.removePrefix("https://")}. Check the address, and that the server is on." +
+                    (finder.lastProblem?.let { " ($it)" } ?: ""))
+            }
+        }
+    }
+
+    /** Use [server] from now on, trusting the certificate it gave, and pair with it. */
+    fun chooseServer(server: FoundServer) {
+        findJob?.cancel()
+        prefs.forgetServer()
+        prefs.serverUrl = server.url
+        prefs.serverCert = android.util.Base64.encodeToString(server.certDer, android.util.Base64.NO_WRAP)
+        api.useMainServer()
+        EventLog.add("Chose the server at ${server.url} (check code ${server.check})")
+        startPairing()
+    }
+
+    /** From the pairing screen: choose another server. */
+    fun changeServer() {
+        if (!Servers.findsItsOwn) return
+        prefs.forgetServer()
+        showSetup(null)
+    }
+
+    private fun certificateChanged() {
+        if (!Servers.findsItsOwn || _screen.value is Screen.Setup) return
+        EventLog.add("The server's certificate changed: choosing the server again")
+        clearPairedState()
+        prefs.forgetServer()
+        showSetup("The server's certificate has changed, so this TV stopped using it. If the server was set up again, choose it again here.")
+    }
+
+    private suspend fun pairLoop() {
+        _screen.value = Screen.Pairing(null, null)
+        while (true) {
+            try {
+                val r = api.register()
+                when (r.status) {
+                    "approved" -> if (r.token != null) {
+                        prefs.token = r.token
+                        prefs.deviceName = r.name.orEmpty()
+                        enterMain()
+                        return
+                    }
+                    "pending" -> _screen.value = Screen.Pairing(r.pairingCode, null)
+                    "revoked" -> _screen.value = Screen.Pairing(
+                        null,
+                        "This TV was revoked in the House Tuner admin page. Remove it from the Devices page there to pair it again.",
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val code = (_screen.value as? Screen.Pairing)?.code
+                _screen.value = Screen.Pairing(code, "Can't reach the House Tuner server. Retrying… (${e.message})")
+            }
+            delay(3_000)
+        }
+    }
+
+    private suspend fun enterMain() {
+        cache.load()?.let { _index.value = LineupIndex(it) }
+        _screen.value = Screen.Main
+        if (foreground && _index.value != null) startupChannel()?.let { tune(it, null, countZap = false, why = "start-up") }
+        refreshLineup()
+        if (foreground && _current.value == null) startupChannel()?.let { tune(it, null, countZap = false, why = "start-up") }
+        if (foreground) startPolling()
+        checkForUpdate()
+    }
+
+    private fun startupChannel(): Channel? {
+        val idx = _index.value ?: return null
+        return idx.channelsById[prefs.lastChannelId] ?: idx.lowestNumbered()
+    }
+
+    /** Night Mode's values if it's on for [channelId] (as the latest lineup says), else null. */
+    private fun nightModeFor(channelId: Int) = _index.value?.let { idx ->
+        idx.lineup.nightMode.takeIf { idx.channelsById[channelId]?.nightMode == true }
+    }
+
+    private suspend fun refreshLineup() {
+        try {
+            val (lineup, raw) = api.lineup()
+            cache.save(raw)
+            _index.value = LineupIndex(lineup, _index.value?.watching.orEmpty())
+            // Night Mode turned on or off (or retuned) for the channel playing: at once.
+            _current.value?.let { cur ->
+                if (leaseId == null) return@let
+                val night = nightModeFor(cur.id)
+                val wasOn = player.nightModeOn
+                player.setNightMode(night)
+                // Turned on or off from the admin page while this plays: the sound may drop
+                // for a moment, so say why.
+                if ((night != null) != wasOn) _messages.tryEmit(if (night != null) "Night Mode on" else "Night Mode off")
+            }
+            // Channels can appear after start-up (e.g. the first source was just added).
+            if (foreground && _current.value == null) startupChannel()?.let { tune(it, null, countZap = false, why = "first channels arrived") }
+        } catch (e: ApiException) {
+            if (e.code == 401) unpair() else _messages.tryEmit("Couldn't update the channel list (${e.message})")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (_index.value == null) _messages.tryEmit("Can't reach the House Tuner server")
+        }
+    }
+
+    /**
+     * Send to TV: while the app is open, keep a request waiting on the server, so /watch can
+     * send this TV a channel (with the phone's stream, whatever this TV's priority).
+     */
+    private fun startListening() {
+        listenJob?.cancel()
+        listenJob = viewModelScope.launch {
+            while (true) {
+                val cmd = try {
+                    api.listen()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: ApiException) {
+                    delay(if (e.code == 404) 300_000 else 10_000) // 404: a server without Send to TV
+                    null
+                } catch (e: Exception) {
+                    delay(3_000) // not answering: the other polls switch servers
+                    null
+                }
+                if (cmd != null) playSent(cmd)
+            }
+        }
+    }
+
+    private fun playSent(cmd: RemoteCommand) {
+        if (cmd.type != "play" || !foreground) return
+        val ch = _index.value?.lineup?.channels?.firstOrNull { it.id == cmd.channelId }
+        if (ch == null) {
+            _messages.tryEmit("${cmd.from} sent a channel this TV doesn't have")
+            return
+        }
+        EventLog.add("Sent here from ${cmd.from}: ${ch.name}")
+        _showVideo.tryEmit(Unit)
+        tune(ch, null, takeoverLeaseId = cmd.takeoverLeaseId, why = "sent from ${cmd.from}")
+        _messages.tryEmit("From ${cmd.from}")
+    }
+
+    /** Fetch what other devices are watching now, for the "On other TVs" group. */
+    fun refreshWatching() {
+        if (!foreground || _index.value == null) return
+        viewModelScope.launch { updateWatching() }
+    }
+
+    private suspend fun updateWatching() {
+        try {
+            val w = api.watching()
+            _index.value?.let { idx -> _index.value = idx.withWatching(w) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Keep what we had; the next poll tries again.
+        }
+    }
+
+    private fun startPolling() {
+        startListening()
+        watchingJob?.cancel()
+        watchingJob = viewModelScope.launch {
+            while (true) { updateWatching(); delay(15_000) }
+        }
+        pollJob?.cancel()
+        pollJob = viewModelScope.launch {
+            while (true) {
+                // Check often while there's nothing to watch, so a new source shows up quickly.
+                delay(if (_index.value?.lineup?.channels.isNullOrEmpty()) 10_000 else 60_000)
+                runCatching { api.lineupVersion() }.onSuccess { v ->
+                    if (v.version != _index.value?.lineup?.version) refreshLineup()
+                    if (v.offerUpdate) checkForUpdate(offered = true)
+                }
+                if (SystemClock.elapsedRealtime() - lastUpdateCheck > 6 * 3_600_000L) checkForUpdate()
+                // Nothing playing, so no heartbeat carries this TV's events.
+                if (leaseId == null) runCatching { api.sendEvents() }
+            }
+        }
+    }
+
+    private fun unpair() {
+        clearPairedState()
+        startPairing()
+    }
+
+    private fun clearPairedState() {
+        listenJob?.cancel()
+        watchingJob?.cancel()
+        prefs.token = null
+        nowNext.clear()
+        gridCache.clear()
+        cache.clear()
+        player.stop()
+        _current.value = null
+        _index.value = null
+    }
+
+    // ---- tuning ----------------------------------------------------------------
+
+    /**
+     * Play [ch]. [listKey] is the list it was picked from (Up/Down then moves through that
+     * list); null keeps the current list if it contains the channel.
+     */
+    // ---- search ----------------------------------------------------------------
+    private val _recentSearches = MutableStateFlow(prefs.recentSearches)
+    val recentSearches: StateFlow<List<String>> = _recentSearches.asStateFlow()
+
+    fun rememberSearch(q: String) {
+        val t = q.trim()
+        if (t.length < 2) return
+        _recentSearches.value = (listOf(t) + _recentSearches.value.filter { !it.equals(t, ignoreCase = true) }).take(10)
+        prefs.recentSearches = _recentSearches.value
+    }
+
+    fun clearSearches() {
+        _recentSearches.value = emptyList()
+        prefs.recentSearches = emptyList()
+    }
+
+    /** Programmes matching [q], or null if the server couldn't be asked. */
+    suspend fun searchProgrammes(q: String): List<io.github.kyle95wm.housetuner.data.SearchHit>? =
+        runCatching { api.searchProgrammes(q).results }.getOrNull()
+
+    /** Play a past programme on [ch] (catch-up), from [fromMs] into it. */
+    fun playCatchup(ch: Channel, p: io.github.kyle95wm.housetuner.data.Programme, listKey: String? = null, fromMs: Long = 0) {
+        catchupResumeMs = fromMs
+        tune(ch, listKey, why = "catch-up of ${p.title}", catchup = Catchup(ch.id, p.start, p.stop, p.title))
+    }
+
+    // ---- playback controls (HUD) -------------------------------------------------
+    private val _livePaused = MutableStateFlow(false)
+    /** A live channel paused from the HUD (resumes through catch-up where it can). */
+    val livePaused: StateFlow<Boolean> = _livePaused.asStateFlow()
+    private var livePausedAtS = 0L
+    private val LIVE_LAG_S = 8L // live plays a few seconds behind the provider's clock
+
+    private fun programmeAt(ch: Channel, atS: Long): io.github.kyle95wm.housetuner.data.Programme? =
+        nowNext.data.value[ch.id]?.lastOrNull { it.start <= atS } ?: nowNext.data.value[ch.id]?.firstOrNull()
+
+    /** The guide's title for what was on [ch] at [atS], if the guide still has it. */
+    fun programmeTitleAt(ch: Channel, atS: Long): String? =
+        nowNext.data.value[ch.id]?.lastOrNull { it.start <= atS }?.takeIf { it.stop > atS }?.title
+
+    /** Skip by [deltaMs]: within catch-up or the recording of a pause; on live, back means catch-up from that moment. */
+    fun skip(deltaMs: Long) {
+        if (_shifted.value) { skipInShift(deltaMs); return }
+        val cu = _catchup.value
+        if (cu != null) {
+            val ch = _current.value
+            val to = player.positionMs + deltaMs
+            // Before what was asked for (a rewind from live starts mid-programme): ask for earlier.
+            if (to < 0 && ch != null && cu.start > cu.programmeStart) {
+                rewindLiveTo(ch, maxOf(cu.programmeStart, cu.start + to / 1000))
+            } else {
+                player.seekBy(deltaMs)
+            }
+            return
+        }
+        if (deltaMs >= 0) return // already live
+        val ch = _current.value ?: return
+        rewindLiveTo(ch, ServerClock.nowS() - LIVE_LAG_S + deltaMs / 1000)
+    }
+
+    private fun rewindLiveTo(ch: Channel, atS: Long) {
+        if (ch.catchupDays <= 0) { _messages.tryEmit("${ch.name} doesn't keep past programmes, so it can't rewind"); return }
+        val p = programmeAt(ch, atS) ?: run { _messages.tryEmit("No guide for ${ch.name}, so it can't rewind"); return }
+        // Ask the provider for that very minute: seeking deep into a file over the VPN is slow.
+        val from = maxOf(p.start, atS - Math.floorMod(atS, 60L))
+        catchupResumeMs = ((atS - from) * 1000).coerceAtLeast(0)
+        tune(ch, _listKey.value, why = "rewind to ${clock(atS)}", catchup = Catchup(ch.id, from, p.stop, p.title, programmeStart = p.start))
+    }
+
+    fun togglePause() {
+        // Catch-up and the recording of a pause are files: they just pause (the server keeps
+        // recording meanwhile).
+        if (_catchup.value != null || _shifted.value) { player.togglePause(); return }
+        val ch = _current.value ?: return
+        val now = ServerClock.nowS()
+        if (!_livePaused.value) {
+            player.setPaused(true)
+            livePausedAtS = now
+            _livePaused.value = true
+            startRecording()
+            return
+        }
+        _livePaused.value = false
+        // The server is still being asked to record: give it a moment, so a quick pause
+        // resumes from the recording too.
+        val asking = pauseJob?.takeIf { it.isActive }
+        if (asking != null) {
+            val id = leaseId
+            viewModelScope.launch {
+                withTimeoutOrNull(3_000) { asking.join() }
+                if (leaseId == id && _current.value?.id == ch.id && !_livePaused.value && !_shifted.value && _catchup.value == null) resumeFromPause(ch)
+            }
+            return
+        }
+        resumeFromPause(ch)
+    }
+
+    private fun resumeFromPause(ch: Channel) {
+        val now = ServerClock.nowS()
+        val canCatchup = ch.catchupDays > 0 && programmeAt(ch, livePausedAtS) != null
+        val id = leaseId
+        val url = shiftUrl
+        if (id != null && id == shiftLeaseId && url != null) {
+            // The stream was restarted while paused (a retry, a server restart): the recording
+            // began then, not at the pause. Catch-up has the moment it paused, so use that.
+            val lateS = recordingFromMs / 1000 - livePausedAtS
+            if (lateS > 10 && canCatchup) {
+                rewindLiveTo(ch, livePausedAtS - LIVE_LAG_S)
+                return
+            }
+            // From the start of the recording. The server's start time is only used to tell
+            // whether that start has since been dropped (paused longer than it keeps).
+            startShift(ch, url, recordingStartedAtMs, fromStart = true)
+            if (lateS > 10) _messages.tryEmit("Playing from ${clock(recordingFromMs / 1000)}: the stream restarted while paused")
+            return
+        }
+        // Not recorded (an older server, direct mode, or it couldn't): a live stream can't
+        // wait, so pick up where it paused through catch-up, else rejoin live.
+        if (now - livePausedAtS > 5 && canCatchup) {
+            rewindLiveTo(ch, livePausedAtS - LIVE_LAG_S)
+        } else {
+            tune(ch, _listKey.value, countZap = false, why = "resumed after a pause")
+        }
+    }
+
+    // ---- time-shift: resume a paused live channel from the server's recording of it -----
+
+    private val _shifted = MutableStateFlow(false)
+    /** Playing the server's recording of this channel, from where it was paused: behind live. */
+    val shifted: StateFlow<Boolean> = _shifted.asStateFlow()
+    /** The lease the server is recording a pause for (null: none). Same lease, same recording. */
+    private var shiftLeaseId: String? = null
+    /** When that recording began (server clock, ms): the pause moment, unless restarted since. */
+    private var recordingFromMs = 0L
+    /** The same, as the server said (null: an estimate from this TV's clock, not to seek by). */
+    private var recordingStartedAtMs: Long? = null
+    private var recordingMaxS = 0
+    /** The current lease's recording playlist, if it's a stream the server could record. */
+    private var shiftUrl: String? = null
+    private var pauseJob: Job? = null
+
+    /** Paused live: ask the server to record the channel from now, so play carries on from here. */
+    private fun startRecording() {
+        val id = leaseId ?: return
+        if (shiftUrl == null || shiftLeaseId == id) return
+        pauseJob?.cancel()
+        pauseJob = viewModelScope.launch {
+            val r = try {
+                api.pause(id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiException) {
+                if (e.code == 401) unpair()
+                EventLog.add("Pause: couldn't ask the server to record (${e.message})")
+                return@launch
+            } catch (e: Exception) {
+                EventLog.add("Pause: couldn't ask the server to record (${e.javaClass.simpleName})")
+                return@launch
+            }
+            if (leaseId != id) return@launch // the stream changed meanwhile
+            if (r.recording) {
+                shiftLeaseId = id
+                recordingStartedAtMs = r.startedAtMs
+                recordingFromMs = r.startedAtMs ?: (ServerClock.nowS() * 1000)
+                recordingMaxS = r.maxS
+                EventLog.add("Pause: the server is recording ${_current.value?.name} (keeps up to ${r.maxS / 60} min)")
+            } else {
+                EventLog.add("Pause: the server can't record it (${r.why}): resuming the old way")
+            }
+        }
+    }
+
+    private fun startShift(ch: Channel, url: String, atMs: Long?, fromPositionMs: Long = 0, paused: Boolean = false, fromStart: Boolean = false) {
+        _shifted.value = true
+        EventLog.add("Time-shift: ${ch.name} from ${if (fromStart) "the pause" else atMs?.let { clock(it / 1000) } ?: "${fromPositionMs / 1000} s in"}")
+        player.playShift(url, atMs, fromPositionMs, night = nightModeFor(ch.id), fromStart = fromStart)
+        if (paused) player.setPaused(true)
+    }
+
+    /** Left/Right in the recording: within what's recorded; ahead past the end is live. */
+    private fun skipInShift(deltaMs: Long) {
+        val pos = player.shiftPosition() ?: return
+        val to = pos.positionMs + deltaMs
+        when {
+            deltaMs > 0 && to >= pos.durationMs - 3_000 -> { _messages.tryEmit("Caught up: back to live"); backToLive() }
+            to < 0 && pos.positionMs < 1_000 -> _messages.tryEmit(
+                pos.startMs?.let { "The recording starts at ${clock(it / 1000)}" } ?: "That's the start of the recording"
+            )
+            else -> player.seekBy(deltaMs)
+        }
+    }
+
+    /** The recording can't carry on (ended, gone from the server): back to live, saying why. */
+    private fun shiftGone(message: String, why: String) {
+        if (!_shifted.value) return
+        val ch = _current.value ?: return
+        _messages.tryEmit(message)
+        tune(ch, _listKey.value, countZap = false, why = "time-shift over: $why")
+    }
+
+    /** Reopen the recording where it was playing (after a player error or a network drop). */
+    private fun reopenShift(why: String): Boolean {
+        val ch = _current.value ?: return false
+        val url = shiftUrl ?: return false
+        if (leaseId == null || leaseId != shiftLeaseId) return false
+        val at = player.shiftPosition()
+        EventLog.add("Reopening the recording: $why")
+        startShift(ch, url, at?.atMs, at?.positionMs ?: 0, paused = player.paused)
+        return true
+    }
+
+    private fun maxShiftText(): String = when {
+        recordingMaxS <= 0 -> "a few hours"
+        recordingMaxS % 3600 == 0 -> "${recordingMaxS / 3600} h"
+        else -> "${recordingMaxS / 60} min"
+    }
+
+    /** The recording playlist of the lease in [r], or null if the server can't record it. */
+    private fun shiftUrlFor(r: io.github.kyle95wm.housetuner.data.TuneResponse, catchup: Catchup?): String? {
+        val id = r.leaseId ?: return null
+        // Only live through our server: catch-up and direct mode aren't recorded.
+        if (!r.proxied || r.catchup || catchup != null) return null
+        // Same server and address as the stream itself.
+        val marker = "/api/v1/streams/$id/"
+        val at = r.url.indexOf(marker)
+        val base = if (at >= 0) r.url.substring(0, at + marker.length) else api.base + marker
+        return base + "shift/index.m3u8"
+    }
+
+    /**
+     * The catch-up file ran out. A finished programme: back to live. One still on air: the
+     * provider's file only reached the moment it was asked for, so while this TV is well
+     * behind live, ask for the next part from here; close to live, just go live.
+     */
+    private fun catchupEnded() {
+        val cu = _catchup.value ?: return
+        val ch = _current.value ?: return
+        val now = ServerClock.nowS()
+        val at = cu.start + player.positionMs / 1000
+        when {
+            at >= cu.stop - 5 -> { _messages.tryEmit("End of ${cu.title}: back to live"); backToLive() }
+            now - at > 45 -> {
+                val from = at - Math.floorMod(at, 60L)
+                catchupResumeMs = (at - from) * 1000
+                tune(ch, _listKey.value, countZap = false, why = "catch-up continues",
+                    catchup = cu.copy(start = from))
+            }
+            else -> { _messages.tryEmit("Caught up: back to live"); backToLive() }
+        }
+    }
+
+    /** Leave catch-up or the recording of a pause: back to the channel live. */
+    fun backToLive() {
+        val ch = _current.value ?: return
+        tune(ch, _listKey.value, why = "back to live")
+    }
+
+    fun tune(
+        ch: Channel,
+        listKey: String?,
+        countZap: Boolean = true,
+        takeoverLeaseId: String? = null,
+        why: String = "channel change",
+        catchup: Catchup? = null,
+        keepPause: Boolean = false,
+    ) {
+        val idx = _index.value
+        // "On other TVs" changes as people come and go: Up/Down use the channel's usual list.
+        val key = listKey?.takeIf { it != WATCHING_KEY }
+            ?: _listKey.value?.takeIf { it != WATCHING_KEY }?.takeIf { k -> idx?.listsByKey?.get(k)?.channels?.any { it.id == ch.id } == true }
+            ?: idx?.defaultListFor(ch)?.key
+        // Remember what was playing: if the provider is full, the TV stays on it.
+        val before = _current.value
+        val beforeKey = _listKey.value
+        val beforePrevious = previousChannelId
+        val beforeCatchup = _catchup.value
+        val beforeLivePaused = _livePaused.value
+        val beforeShifted = _shifted.value
+        // Paused stays paused across a quiet re-tune (a retry, a lost slot): live or catch-up.
+        val pause = keepPause && (_livePaused.value || (_catchup.value != null && player.paused))
+        _listKey.value = key
+        prefs.lastListKey = key
+        before?.let { if (it.id != ch.id) previousChannelId = it.id }
+        _current.value = ch
+        _catchup.value = catchup
+        _livePaused.value = pause && catchup == null
+        // A new stream is live (or catch-up): the server ends the old lease and its recording.
+        _shifted.value = false
+        if (catchup == null) catchupResumeMs = 0
+        _tuneError.value = null
+        _stopped.value = null
+        _takeover.value = null
+        retryJob?.cancel()
+        if (countZap) retries = 0
+        if (!foreground) return
+        EventLog.add("Tuning ${ch.name}: $why")
+
+        // The old stream is still playing (the player wasn't touched), so put back everything
+        // about it: its list, catch-up (resuming where it is now) and live pause.
+        fun stayOnPrevious() {
+            _current.value = before
+            _listKey.value = beforeKey
+            prefs.lastListKey = beforeKey
+            previousChannelId = beforePrevious
+            _catchup.value = beforeCatchup
+            catchupResumeMs = if (beforeCatchup != null) player.positionMs.coerceAtLeast(0) else 0
+            _livePaused.value = beforeLivePaused
+            // The recording still plays where it was, on the old lease (which the server kept).
+            _shifted.value = beforeShifted
+        }
+
+        player.markZapStart()
+        tuneJob?.cancel()
+        tuneJob = viewModelScope.launch {
+            try {
+                val r = api.tune(ch.id, takeoverLeaseId, catchup)
+                leaseId = r.leaseId
+                // A new lease: the old one's recording is gone with it.
+                if (r.leaseId == null || r.leaseId != shiftLeaseId) {
+                    shiftLeaseId = null
+                    pauseJob?.cancel()
+                }
+                shiftUrl = shiftUrlFor(r, catchup)
+                prefs.lastChannelId = ch.id
+                _recent.value = (listOf(ch.id) + _recent.value.filter { it != ch.id }).take(11)
+                prefs.recentChannels = _recent.value
+                player.play(r.url, r.userAgent, r.proxied, catchup = catchup != null, night = nightModeFor(ch.id))
+                if (catchup != null && catchupResumeMs > 0) player.seekTo(catchupResumeMs)
+                if (pause) player.setPaused(true)
+                r.leaseId?.let { startHeartbeat(it, r.heartbeatS) }
+                // Still paused on a new stream (a retry, a lost slot): record from now, so
+                // play doesn't jump to live.
+                if (pause && catchup == null) startRecording()
+                r.tookOver?.let { _messages.tryEmit("Took over $it's stream") }
+                r.fallback?.let {
+                    val why = if (it.why == "down") "isn't working" else "was full"
+                    _messages.tryEmit("${it.fromSource} $why: playing from ${it.source}")
+                    EventLog.add("Fallback: ${it.fromSource} ${it.why}, playing ${it.channel} from ${it.source}")
+                }
+            } catch (e: ApiException) {
+                EventLog.add("Tune failed: ${e.message}")
+                when {
+                    e.code == 401 -> unpair()
+                    e.code == 409 && e.reason == "full" -> {
+                        stayOnPrevious()
+                        val full = api.fullDetail(e)
+                        if (full != null) _takeover.value = TakeoverPrompt(ch, key, full)
+                        else _tuneError.value = "Every stream is in use"
+                    }
+                    e.code == 403 && e.reason == "lower_priority" -> {
+                        stayOnPrevious()
+                        val who = e.detail?.get("device")?.jsonPrimitive?.content ?: "That TV"
+                        _messages.tryEmit("$who has priority over this TV")
+                    }
+                    e.code == 404 -> _tuneError.value = "${ch.name} is no longer available"
+                    else -> {
+                        _tuneError.value = "Can't start ${ch.name}: ${e.message}"
+                        // A server-side hiccup (restarting, provider not answering): try again.
+                        if (e.code >= 500) scheduleRetry("the server said ${e.code}")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _tuneError.value = "Can't reach the House Tuner server"
+                EventLog.add("Tune failed: can't reach the server (${e.javaClass.simpleName})")
+                scheduleRetry("couldn't reach the server")
+            }
+        }
+    }
+
+    // ---- main and backup server ------------------------------------------------
+
+    private var mainServerJob: Job? = null
+
+    /** The app moved to the backup server (main one unreachable), or back to the main one. */
+    private fun serverChanged(backup: Boolean) {
+        if (backup) {
+            _messages.tryEmit("The main server isn't answering: using the backup")
+            // Move back as soon as the main server answers again.
+            mainServerJob?.cancel()
+            mainServerJob = viewModelScope.launch {
+                while (api.onBackup) {
+                    delay(20_000)
+                    if (api.mainServerUp()) api.useMainServer()
+                }
+            }
+        } else {
+            mainServerJob?.cancel()
+            _messages.tryEmit("Back on the main server")
+            // Live TV moves back too, so the backup is free again (catch-up finishes where it is).
+            val ch = _current.value
+            // Not a paused or time-shifted channel either: its recording is on the backup.
+            val recording = _shifted.value || (_livePaused.value && shiftLeaseId != null && shiftLeaseId == leaseId)
+            if (ch != null && leaseId != null && _catchup.value == null && _stopped.value == null && !recording) {
+                leaseId = null
+                tune(ch, _listKey.value, countZap = false, why = "main server is back")
+            }
+        }
+    }
+
+    // ---- stream slots ----------------------------------------------------------
+
+    private fun startHeartbeat(id: String, everyS: Int) {
+        heartbeatJob?.cancel()
+        if (everyS <= 0) return
+        heartbeatJob = viewModelScope.launch {
+            while (true) {
+                delay(everyS * 1_000L)
+                if (leaseId != id) return@launch
+                try {
+                    if (api.heartbeat(id).offerUpdate) checkForUpdate(offered = true)
+                } catch (e: ApiException) {
+                    // A tune finished while this was in flight: the answer is about a stream
+                    // this TV already left.
+                    if (leaseId != id) return@launch
+                    if (e.code == 410 && e.reason == "replaced") {
+                        // The server ended it because this TV got a new one: that tune may
+                        // still be on its way, so leave it be. None on its way: the new one was
+                        // a tune this TV gave up on (the server granted it anyway), so this
+                        // stream plays with no slot. Get one again, quietly.
+                        if (tuneJob?.isActive == true) return@launch
+                        leaseId = null
+                        retuneCurrent("stream replaced by an abandoned tune")
+                        return@launch
+                    }
+                    when (e.code) {
+                        401 -> { unpair(); return@launch }
+                        // Ended on the server: taken over, stopped from the admin page, or expired.
+                        410 -> { onLeaseEnded(e); return@launch }
+                        // The server doesn't know the lease (it restarted): get a new one quietly.
+                        404 -> { leaseId = null; retuneCurrent("server didn't know the stream (restarted?)"); return@launch }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Server unreachable: the stream itself may be fine, so keep playing and retry.
+                    EventLog.add("Heartbeat didn't reach the server")
+                }
+            }
+        }
+    }
+
+    private fun onLeaseEnded(e: ApiException) {
+        val by = e.detail?.get("by")?.jsonPrimitive?.content.orEmpty()
+        val note = e.detail?.get("message")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+        EventLog.add("Stream ended by the server: ${e.reason}${if (by.isNotBlank()) " by $by" else ""}")
+        if (e.reason == "expired") {
+            // We lost touch with the server for a while; ask again (the slot may still be free).
+            leaseId = null
+            retuneCurrent("stream expired (lost touch with the server)")
+            return
+        }
+        stopPlayback(
+            when (e.reason) {
+                "taken_over" -> "${by.ifBlank { "Another TV" }} took over this stream"
+                "stopped" -> "Stopped from ${by.ifBlank { "the admin page" }}"
+                else -> "Playback stopped"
+            },
+            release = false,
+            note = note,
+        )
+    }
+
+    private fun stopPlayback(reason: String, release: Boolean, note: String? = null) {
+        tuneJob?.cancel()
+        retryJob?.cancel()
+        heartbeatJob?.cancel()
+        pauseJob?.cancel()
+        player.stop()
+        if (release) releaseLease() else leaseId = null
+        _shifted.value = false
+        shiftLeaseId = null
+        _stopped.value = Stopped(reason, note)
+        if (autoInstallWaiting) checkForUpdate()
+    }
+
+    /** OK on the "stopped" screen: watch the same channel again. */
+    fun resume() {
+        _current.value?.let { tune(it, _listKey.value, why = "OK on the stopped screen") }
+    }
+
+    fun takeOver(holderLeaseId: String) {
+        val p = _takeover.value ?: return
+        _messages.tryEmit("Taking over the stream…")
+        tune(p.channel, p.listKey, takeoverLeaseId = holderLeaseId, why = "taking over a stream")
+    }
+
+
+    fun cancelTakeover() {
+        val p = _takeover.value ?: return
+        _takeover.value = null
+        if (leaseId == null) _stopped.value = Stopped("Every ${p.full.source} stream is in use")
+    }
+
+    // ---- app updates -------------------------------------------------------------
+
+    /** [offered]: the admin pushed it, so show the dialog even if "Later" was pressed. */
+    /** What this TV can do about updates, for the server's Devices page (sent with every call). */
+    private fun refreshUpdateAbility() {
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { UpdateAbility.check(getApplication(), shizuku, updater) }
+        }
+    }
+
+    private fun checkForUpdate(offered: Boolean = false) {
+        if (offered) offeredThisLaunch = false
+        refreshUpdateAbility()
+        lastUpdateCheck = SystemClock.elapsedRealtime()
+        viewModelScope.launch {
+            val r = runCatching { api.latestRelease() }.getOrNull() ?: return@launch
+            if (!updater.isNewer(r)) return@launch
+            if (_update.value !is UpdateState.Downloading && _update.value !is UpdateState.Installing) {
+                _update.value = UpdateState.Available(r)
+            }
+            // Silent where possible: Shizuku (Android 11 Shield), or Android 12+ updating itself.
+            if (r.autoInstall && (shizuku.granted() || updater.canUpdateSilently())) {
+                // Hands-off TV: install by itself, but never in the middle of a show.
+                if (quietMoment()) {
+                    autoInstallWaiting = false
+                    EventLog.add("Installing ${r.versionName} automatically")
+                    installUpdate()
+                } else if (!autoInstallWaiting) {
+                    autoInstallWaiting = true
+                    EventLog.add("Update ${r.versionName} will install when playback stops")
+                }
+                return@launch
+            }
+            if (!offeredThisLaunch) {
+                offeredThisLaunch = true
+                _updateDialog.value = true
+            }
+        }
+    }
+
+    /** Nothing is being watched: the stopped screen, or the first minute after the app opened. */
+    private fun quietMoment(): Boolean =
+        _stopped.value != null || _current.value == null || SystemClock.elapsedRealtime() - foregroundAt < 60_000
+
+    fun showUpdateDialog() { _updateDialog.value = true }
+
+    fun dismissUpdate() {
+        if (_update.value is UpdateState.Downloading || _update.value is UpdateState.Installing) return
+        _updateDialog.value = false
+    }
+
+    fun installUpdate() {
+        val r = when (val u = _update.value) {
+            is UpdateState.Available -> u.release
+            is UpdateState.Failed -> u.release
+            else -> return
+        }
+        _updateDialog.value = true
+        Updater.installError.value = null
+        prefs.reopenAfterUpdate = true // started here, so come back here afterwards
+        viewModelScope.launch {
+            // Shizuku (if the TV runs it) installs silently and needs no "install unknown apps".
+            val viaShizuku = shizuku.ensurePermission()
+            if (!viaShizuku && !updater.canInstall()) {
+                // Android asks once: allow House Tuner to install apps. We continue when the TV comes back.
+                installAfterPermission = true
+                _launch.tryEmit(updater.permissionIntent())
+                return@launch
+            }
+            try {
+                _update.value = UpdateState.Downloading(r, 0)
+                val apk = updater.download(r) { pct -> _update.value = UpdateState.Downloading(r, pct) }
+                _update.value = UpdateState.Installing(r)
+                if (viaShizuku) {
+                    // Success replaces (and restarts) the app before this returns.
+                    val problem = runCatching { shizuku.install(apk) }.getOrElse { it.message ?: "Shizuku failed" }
+                    if (problem == null) return@launch
+                    android.util.Log.w("GTV", "Shizuku install failed ($problem); using the normal installer")
+                    if (!updater.canInstall()) {
+                        installAfterPermission = true
+                        _launch.tryEmit(updater.permissionIntent())
+                        return@launch
+                    }
+                }
+                updater.install(apk)
+                // Android now confirms (first time) or installs silently; the app restarts after.
+                Updater.installError.first { it != null }?.let { _update.value = UpdateState.Failed(r, it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _update.value = UpdateState.Failed(r, e.message ?: "The update failed")
+            }
+        }
+    }
+
+    /**
+     * Three quick retries (1, 2, 4 s), then one every 30 s for as long as the app is on screen
+     * and the error shows: a TV left on the error screen (the server or the internet down
+     * for a while) comes back by itself. The network coming back retries at once.
+     */
+    private fun scheduleRetry(after: String) {
+        if (_current.value == null || !foreground) return
+        val wait = if (retries < 3) 1_000L shl retries else 30_000L
+        if (retries == 3) EventLog.add("3 quick retries failed ($after): trying every 30 s")
+        retries++
+        retryJob?.cancel()
+        retryJob = viewModelScope.launch {
+            delay(wait)
+            retuneCurrent("retry $retries after $after")
+        }
+    }
+
+    /**
+     * A new stream for what's on, quietly: catch-up resumes where it was, a pause stays.
+     * For retries and a slot lost on the server, not for the viewer's own channel changes.
+     */
+    private fun retuneCurrent(why: String) {
+        val ch = _current.value ?: return
+        if (_shifted.value) {
+            // The same lease still holds the recording: reopen it where it was.
+            if (reopenShift(why)) return
+            // A new lease (server restarted, stream expired or replaced): the recording went
+            // with the old one.
+            _messages.tryEmit("The recording was lost: back to live")
+            tune(ch, _listKey.value, countZap = false, why = "$why (recording lost)")
+            return
+        }
+        val cu = _catchup.value
+        if (cu != null) catchupResumeMs = player.positionMs.takeIf { it > 0 } ?: catchupResumeMs
+        tune(ch, _listKey.value, countZap = false, why = why, catchup = cu, keepPause = true)
+    }
+
+    /** Something is wrong with playback (not stopped on purpose): the error screen shows. */
+    private fun inError(): Boolean =
+        _current.value != null && _stopped.value == null && (_tuneError.value != null || player.state.value.error != null)
+
+    /** The TV's network came back: if the error screen is up, try again now. */
+    private fun networkBack() {
+        if (!foreground || !inError()) return
+        EventLog.add("Network back: retrying")
+        retries = 0
+        retuneCurrent("network came back")
+    }
+
+    private val connectivity = app.getSystemService(android.net.ConnectivityManager::class.java)
+    private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
+        // Called on a system thread: the rest happens on the main one.
+        override fun onAvailable(network: android.net.Network) {
+            viewModelScope.launch { networkBack() }
+        }
+    }
+
+    init {
+        runCatching { connectivity?.registerDefaultNetworkCallback(networkCallback) }
+    }
+
+    private fun releaseLease() {
+        val id = leaseId ?: return
+        leaseId = null
+        viewModelScope.launch { runCatching { api.release(id) } }
+    }
+
+    fun zap(delta: Int) {
+        val idx = _index.value ?: return
+        val cur = _current.value ?: return
+        val list = _listKey.value?.let { idx.listsByKey[it] }?.takeIf { it.channels.isNotEmpty() }
+            ?: idx.defaultListFor(cur) ?: return
+        if (list.channels.isEmpty()) return
+        val i = list.channels.indexOfFirst { it.id == cur.id }
+        val next = if (i < 0) list.channels.first() else list.channels[(i + delta).mod(list.channels.size)]
+        // A one-channel list: Up/Down would only restart what's playing. From catch-up it
+        // still goes back to live, and from the error or stopped screen it tries again.
+        if (next.id == cur.id && _catchup.value == null && !_shifted.value && !inError() && _stopped.value == null) return
+        tune(next, list.key)
+    }
+
+    fun previousChannel() {
+        val id = previousChannelId ?: return
+        _index.value?.channelsById?.get(id)?.let { tune(it, null) }
+    }
+
+
+    /** OK on the error screen: try again now (catch-up where it was). */
+    fun retryNow() {
+        retries = 0
+        retuneCurrent("OK on the error screen")
+    }
+
+    // ---- captions and audio ----------------------------------------------------
+
+    /** Saved on this TV; null goes back to Google TV's own caption settings. */
+    fun setCaptionLook(look: CaptionLook?) {
+        _captionLook.value = look
+        prefs.captionLook = look
+    }
+
+    fun toggleCaptions() {
+        val on = !_captionsOn.value
+        _captionsOn.value = on
+        prefs.captionsOn = on
+        player.setCaptions(on)
+        _messages.tryEmit(if (on) "Captions on for every channel" else "Captions off")
+    }
+
+    fun selectAudio(id: String) = player.selectAudio(id)
+
+    // ---- favourites ------------------------------------------------------------
+
+    fun setFavourite(group: FavGroup, ch: Channel, on: Boolean) {
+        viewModelScope.launch {
+            try {
+                api.setFavourite(group.id, ch.id, on)
+                refreshLineup()
+                _messages.tryEmit(if (on) "Added to ${group.label}" else "Removed from ${group.label}")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _messages.tryEmit("Couldn't change favourites (${e.message})")
+            }
+        }
+    }
+
+    /** Runs a favourites change on the server, then reloads the lineup so every list updates. */
+    private fun favouritesChange(failure: String, success: String? = null, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+                refreshLineup()
+                success?.let { _messages.tryEmit(it) }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _messages.tryEmit("$failure (${e.message})")
+            }
+        }
+    }
+
+    fun renameGroup(group: FavGroup, name: String) =
+        favouritesChange("Couldn't rename the group", "Renamed to ${name.trim()}") { api.renameFavouriteGroup(group.id, name.trim()) }
+
+    fun deleteGroup(group: FavGroup) =
+        favouritesChange("Couldn't delete the group", "Deleted ${group.label}") { api.deleteFavouriteGroup(group.id) }
+
+    fun moveGroup(group: FavGroup, delta: Int) =
+        favouritesChange("Couldn't move the group") { api.moveFavouriteGroup(group.id, delta) }
+
+    fun moveChannelInGroup(group: FavGroup, ch: Channel, delta: Int) =
+        favouritesChange("Couldn't move the channel") { api.moveFavouriteChannel(group.id, ch.id, delta) }
+
+    fun removeFromGroup(group: FavGroup, ch: Channel) =
+        favouritesChange("Couldn't remove the channel", "Removed ${ch.name}") { api.setFavourite(group.id, ch.id, false) }
+
+    fun createGroupAndAdd(name: String, ch: Channel) {
+        viewModelScope.launch {
+            try {
+                val id = api.createFavouriteGroup(name.trim(), ch.sourceId)
+                api.setFavourite(id, ch.id, true)
+                refreshLineup()
+                _messages.tryEmit("Created ${name.trim()} and added ${ch.name}")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                _messages.tryEmit("Couldn't create the group (${e.message})")
+            }
+        }
+    }
+}

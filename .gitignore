@@ -1,0 +1,34 @@
+# secrets and local data
+.env
+server/data/
+*.keystore
+*.jks
+keystore.properties
+local.properties
+
+# build outputs
+dist/
+android/.gradle/
+android/build/
+android/app/build/
+android/.kotlin/
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# os / ide
+.DS_Store
+.idea/
+*.iml
+backups/
+.claude/launch.json
+
+# VPN logins (House Tuner)
+vpn.env
+vpn2.env
+
+# demo provider renders (publish/demo/demo.py media)
+publish/demo/media/

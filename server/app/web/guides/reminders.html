@@ -1,0 +1,18 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">Ask to be reminded about a programme, and the TV offers to switch to it just before it starts.</p>
+
+<h2>Setting a reminder</h2>
+<ol class="steps">
+  <li>Find the programme in the <a href="/guides/tv-guide">TV guide</a> or in <a href="/guides/search">Search</a>.</li>
+  <li>Press {{ k("OK") }} on it. The TV says <em>Reminder set</em>, and a 🔔 appears on the programme.</li>
+</ol>
+{{ shot("tv-grid_reminder", "A reminder set for Summer at Pine Lake at 8:00. Pressing OK again cancels it.") }}
+
+<h2>When it's time</h2>
+<p>About a minute before the programme starts, a <strong>Starting soon</strong> message appears with two choices: <strong>Watch</strong> switches to the channel, <strong>Not now</strong> leaves things as they are. If you're already on that channel, it just lets you know.</p>
+
+<h2>Cancelling</h2>
+<p>Press {{ k("OK") }} on the programme again (it says <em>🔔 Reminder set · OK cancels it</em>).</p>
+<div class="tip"><strong>Good to know:</strong> reminders belong to the TV you set them on, and only work while that TV is on with House Tuner open. If the TV was off when the programme started, it still reminds you when you turn it on, for up to half an hour.</div>
+{% endblock %}

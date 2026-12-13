@@ -1,0 +1,20 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">House Tuner works on Android TV and Google TV: Google TV Streamer, Chromecast with Google TV, NVIDIA Shield, and Sony, TCL and Hisense Google TVs. The TV needs to be on the home network.</p>
+
+<h2>1. Install Downloader</h2>
+<p>On the TV, open the Play Store, search for <strong>Downloader</strong> (by AFTVnews) and install it. When it asks for permission to install apps, allow it (on Google TV: Settings › Apps › Security &amp; restrictions › Unknown sources › Downloader).</p>
+
+<h2>2. Get House Tuner</h2>
+<p>Open Downloader and type this address in its box:</p>
+<p><code class="addr">{{ install_url }}</code></p>
+<p>Press Go. It downloads House Tuner and asks to install it: choose <strong>Install</strong>, then <strong>Open</strong>.</p>
+
+<h2>3. Pairing</h2>
+<p>The first time it opens, House Tuner shows a <strong>pairing code</strong>, like <code>K4R-D34</code>. Someone whose account can approve TVs then lets it in from their phone (see <a href="/guides/approve-tv">Approving a new TV</a>). A few seconds later, the TV starts playing by itself.</p>
+{{ shot("phone-approve", "What the person approving sees: the same code as on the TV.", phone=True) }}
+
+<h2>Updates</h2>
+<p>When there's a new version, the TV offers to install it, or installs it by itself while nothing is playing. You can also choose the update button in the OK menu when it appears.</p>
+<div class="tip"><strong>Tip:</strong> you can delete Downloader afterwards. House Tuner updates itself.</div>
+{% endblock %}

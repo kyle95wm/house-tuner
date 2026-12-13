@@ -1,0 +1,80 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<h1>Settings</h1>
+<form method="post" class="card form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>VLC user agent <span class="muted">(used by every source set to the VLC preset)</span>
+    <input name="ua_vlc" value="{{ ua_vlc }}" required>
+  </label>
+  <div class="buttons"><button>Save</button></div>
+</form>
+{% if backup %}
+<div class="card">
+  <h2>Backup server</h2>
+  {% if backup.up %}
+  <p>Running at <code>{{ backup.url }}</code>.
+    {% if backup.synced_at %}Last copy of this server's data: {{ backup.synced_at|local_time }}.{% else %}It hasn't had a copy of this server's data yet.{% endif %}
+    {% if backup.streams %}<strong>{{ backup.streams }} TV{{ "s" if backup.streams != 1 }} on it right now.</strong>{% endif %}</p>
+  {% else %}
+  <p class="error">The backup at <code>{{ backup.url }}</code> isn't answering. TVs can't switch to it if this server goes down.</p>
+  {% endif %}
+  <p class="muted">While this server is down (a restart, say), TVs switch to the backup within about 10 seconds and come back on their own afterwards. It gets a copy of this server's data every 5 minutes. Changes made on it while this server is down aren't copied back.</p>
+</div>
+{% elif synced is not none %}
+<div class="card">
+  <h2>Backup server</h2>
+  <p>This is the backup. {% if synced.synced_at %}Last copy of the main server's data: {{ synced.synced_at|local_time }}.{% else %}No copy of the main server's data yet.{% endif %}</p>
+</div>
+{% endif %}
+<div class="card">
+  <h2>Server</h2>
+  <p>Data folder: <code>{{ data_dir }}</code> (database, guide cache, APKs). </p>
+  <p>Sign-ins are managed on the <a href="/admin/users">Accounts</a> page. <code>ADMIN_PASSWORD</code> in the server's <code>.env</code> only matters if no owner can sign in: then the server turns the <strong>admin</strong> account back into an owner with that password when it restarts.</p>
+</div>
+{% if restart is not none %}
+<div class="card" id="restart">
+  <h2>Restart</h2>
+  {% if restart.restarting %}
+  <p><strong>Restarting…</strong> <span id="restart-wait">This page comes back by itself when the server is up again.</span></p>
+  <script>
+    // Reload once the server has gone down and come back up.
+    (function () {
+      var wentDown = false;
+      function check() {
+        fetch("/healthz", { cache: "no-store" }).then(function (r) {
+          if (!r.ok) throw 0;
+          return r.json();
+        }).then(function (h) {
+          if (wentDown || h.uptime_s < 20) { location.href = "/admin/settings"; return; }
+          setTimeout(check, 2000);
+        }).catch(function () { wentDown = true; setTimeout(check, 2000); });
+      }
+      setTimeout(check, 2000);
+    })();
+  </script>
+  {% elif restart.waiting_since %}
+  <p><strong>Waiting to restart</strong> until nobody is watching ({{ playing }} playing right now). Asked for {{ restart.waiting_since|local_time }}. It gives up after {{ max_wait_h }} hours.</p>
+  <form method="post" action="/admin/restart/cancel" class="buttons">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="secondary">Cancel</button>
+  </form>
+  <form method="post" action="/admin/restart" class="buttons"{% if playing %} onsubmit="return confirm('Restart now? {{ playing }} playing will stop.')"{% endif %}>
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="when" value="now">
+    <button class="danger">Restart now</button>
+  </form>
+  {% else %}
+  {% if restart.gave_up_at %}<p class="error">A restart waited {{ max_wait_h }} hours for everyone to stop watching and gave up at {{ restart.gave_up_at|local_time }}.</p>{% endif %}
+  <p>Restarts this {{ "backup " if synced is not none }}server. It's back in about 20 seconds.
+    {% if synced is none %}TVs switch to the backup while it's down and come back on their own.{% endif %}
+    {% if playing %}<strong>{{ playing }} playing right now.</strong>{% else %}Nothing is playing right now.{% endif %}</p>
+  <form method="post" action="/admin/restart" class="buttons">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button name="when" value="idle">Restart when nobody is watching</button>
+    <button name="when" value="now" class="danger"{% if playing %} onclick="return confirm('Restart now? {{ playing }} playing will stop.')"{% endif %}>Restart now</button>
+  </form>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

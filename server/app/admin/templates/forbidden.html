@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Not allowed{% endblock %}
+{% block content %}
+<div class="card narrow">
+  <h1>Not allowed</h1>
+  <p>Your account can't do this. It needs the <strong>{{ needed|join(' or ') }}</strong> permission{{ 's' if needed|length > 1 }}.</p>
+  <p class="muted">Ask an owner to add it on the Accounts page.</p>
+  <a class="button secondary" href="/admin">Back to the overview</a>
+</div>
+{% endblock %}
