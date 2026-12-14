@@ -678,6 +678,29 @@ def started(lease_id: str, body: StartedIn, v: Viewer = Depends(viewer)):
     return _json({"ok": True}, v)
 
 
+class StallsIn(BaseModel):
+    seconds: int = Field(ge=0, le=3600)  # how long it played for (a minute, or less after a channel change)
+    count: int = Field(ge=0, le=1000)
+    ms: int = Field(ge=0, le=3_600_000)  # stalled in all
+    longest_ms: int = Field(ge=0, le=3_600_000)
+
+
+@router.post("/api/streams/{lease_id}/stalls")
+def stalls(lease_id: str, body: StallsIn, v: Viewer = Depends(viewer)):
+    """How the first minute after the picture went: log the stalls (or that there were none)."""
+    lease = slots.get(lease_id, v.device.id)
+    if lease is None:
+        return _json({"ok": False}, v, 404)
+    if body.count:
+        times = "once" if body.count == 1 else f"{body.count} times"
+        what = (f"stalled {times} in its first {body.seconds}s: {body.ms / 1000:.1f}s in all"
+                + (f", longest {body.longest_ms / 1000:.1f}s" if body.count > 1 else ""))
+    else:
+        what = f"no stalls in its first {body.seconds}s"
+    log.info("web stream for %s (%s): %s", v.device.name, lease.channel_name, what)
+    return _json({"ok": True}, v)
+
+
 # ---- Send to TV ----------------------------------------------------------------------
 
 WEB_MODEL = "Web browser"
@@ -747,7 +770,7 @@ def stop(lease_id: str, request: Request, csrf: str = "", v: Viewer = Depends(vi
 
 @router.get("/api/streams/{lease_id}/index.m3u8")
 async def playlist(lease_id: str, v: Viewer = Depends(viewer)):
-    """The rolling playlist, once two segments are ready (so playback starts smoothly).
+    """The rolling playlist, once a few segments are ready (so playback starts smoothly).
     For a relayed channel: the provider's playlist, its links pointing at hls/ below."""
     lease = slots.get_active(lease_id, v.device.id)
     if lease is not None and _relayed(lease):
@@ -762,7 +785,7 @@ async def playlist(lease_id: str, v: Viewer = Depends(viewer)):
         ready = ws.segments_ready()
         if ready >= 1:
             ws.mark("segment 1")
-        if ready >= 2:
+        if ws.ready_to_start():
             ws.mark("playlist")
             break
         if ws.task.done() or ws.error:
@@ -771,7 +794,7 @@ async def playlist(lease_id: str, v: Viewer = Depends(viewer)):
             log.warning("web stream for %s (%s): no video after 25 s", v.device.name, ws.lease.channel_name)
             raise HTTPException(504, {"reason": "slow", "message": "The channel didn't start in time"})
         await asyncio.sleep(0.1)
-    text = ws.master() if ws.direct else ws.playlist().read_text()
+    text = ws.master() if ws.direct else ws.start_playlist()
     return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 
 

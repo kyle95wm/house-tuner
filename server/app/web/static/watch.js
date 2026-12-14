@@ -24,6 +24,7 @@
 
   let playerTracks = false, prefApplied = null;  // a relayed channel: the menu lists the player's tracks
   let tunedAt = 0, reported = null;  // when the channel was picked; the lease whose start time was sent
+  let stalls = null;  // the first minute's stalls: {lease, since, count, ms, longest, at (stalled since)}
   let beatTimer = null, guideTimer = null, captionsOn = store.getItem("gtv.cc") === "1";
 
   async function api(path, opts = {}) {
@@ -591,8 +592,24 @@
     if (lease && reported !== lease) {
       reported = lease;
       api(`/watch/api/streams/${lease}/started`, { method: "POST", body: JSON.stringify({ ms: Math.round(performance.now() - tunedAt) }) }).catch(() => {});
+      sendStalls();
+      stalls = { lease, since: performance.now(), count: 0, ms: 0, longest: 0, at: null, timer: setTimeout(sendStalls, 60000) };
+    } else if (stalls && stalls.at !== null) {
+      const d = performance.now() - stalls.at;
+      stalls.ms += d; stalls.longest = Math.max(stalls.longest, d); stalls.at = null;
     }
   });
+  // Stalls in the first minute after the picture, for the server's log.
+  function sendStalls() {
+    const s = stalls;
+    stalls = null;
+    if (!s) return;
+    clearTimeout(s.timer);
+    if (s.at !== null) { const d = performance.now() - s.at; s.ms += d; s.longest = Math.max(s.longest, d); }
+    const body = { seconds: Math.round((performance.now() - s.since) / 1000), count: s.count,
+                   ms: Math.round(s.ms), longest_ms: Math.round(s.longest) };
+    api(`/watch/api/streams/${s.lease}/stalls`, { method: "POST", body: JSON.stringify(body) }).catch(() => {});
+  }
   // Safari plays the stream itself: say so when it gives up, instead of spinning forever.
   video.addEventListener("error", () => { if (nativeHls && lease && video.getAttribute("src")) explainFailure(); });
 
@@ -611,6 +628,7 @@
   let stallTimer = null;
   video.addEventListener("waiting", () => {
     if (!lease) return;
+    if (stalls && stalls.lease === lease && stalls.at === null && !video.seeking) { stalls.at = performance.now(); stalls.count++; }
     loading("Loading…");
     clearTimeout(stallTimer);
     stallTimer = setTimeout(checkFailover, 6000); // stuck: is the server still there?
@@ -620,6 +638,7 @@
   video.textTracks.addEventListener("addtrack", applyCaptions);
 
   function stopPlayer() {
+    sendStalls();
     clearInterval(beatTimer);
     beatTimer = null;
     if (hls) { hls.destroy(); hls = null; }

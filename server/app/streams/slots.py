@@ -281,6 +281,12 @@ class SlotManager:
             return None
         return lease
 
+    def get(self, lease_id: str, device_id: str) -> Lease | None:
+        """[device_id]'s lease, still running or recently ended."""
+        with self._lock:
+            lease = self._active.get(lease_id) or self._ended.get(lease_id)
+        return lease if lease is not None and lease.device_id == device_id else None
+
     def is_active(self, lease_id: str) -> bool:
         return lease_id in self._active  # a dict lookup; fine without the lock
 

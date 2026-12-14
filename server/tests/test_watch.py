@@ -284,16 +284,17 @@ def test_hevc_channels_get_fmp4_segments_for_safari(tmp_path):
 
 
 def test_ffmpeg_makes_playable_fmp4_from_hevc(tmp_path):
-    """The real ffmpeg, fed HEVC in MPEG-TS (with silent sound): init.mp4, .m4s segments, an
-    fMP4 playlist that names them, tagged hvc1."""
+    """The real ffmpeg, fed HEVC in MPEG-TS (with silent sound) with a keyframe only every
+    10 s, like some 24/7 channels: init.mp4, .m4s segments of about 2 s anyway, an fMP4
+    playlist that names them, tagged hvc1, that decodes from the first segment on."""
     import shutil
     import subprocess
     if not shutil.which("ffmpeg"):
         pytest.skip("no ffmpeg")
     src = subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25",
-         "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "6", "-c:v", "libx265", "-preset", "ultrafast",
-         "-x265-params", "keyint=25:log-level=error", "-c:a", "aac", "-f", "mpegts", "pipe:1"],
+         "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "12", "-c:v", "libx265", "-preset", "ultrafast",
+         "-x265-params", "keyint=250:min-keyint=250:scenecut=0:log-level=error", "-c:a", "aac", "-f", "mpegts", "pipe:1"],
         capture_output=True)
     if src.returncode != 0:
         pytest.skip("ffmpeg can't make HEVC here")
@@ -306,6 +307,15 @@ def test_ffmpeg_makes_playable_fmp4_from_hevc(tmp_path):
     playlist = ws.playlist().read_text()
     assert '#EXT-X-MAP:URI="init.mp4"' in playlist and ws.segments_ready() >= 2
     assert (tmp_path / "init.mp4").is_file() and b"hvc1" in (tmp_path / "init.mp4").read_bytes()
+    lengths = ws.durations()
+    assert len(lengths) >= 5 and max(lengths) < 2.5, lengths
+    assert "TIME-OFFSET=-%.3f," % sum(lengths) in ws.start_playlist()  # from the first segment
+    # The segments, from the first, decode without errors.
+    whole = tmp_path / "whole.mp4"
+    whole.write_bytes(b"".join((tmp_path / n).read_bytes()
+                               for n in ["init.mp4"] + [x for x in playlist.splitlines() if x.endswith(".m4s")]))
+    dec = subprocess.run(["ffmpeg", "-v", "error", "-i", str(whole), "-f", "null", "-"], capture_output=True)
+    assert dec.returncode == 0 and not dec.stderr.strip(), dec.stderr.decode()[-500:]
 
 
 def _page_token(c) -> str:
@@ -531,3 +541,66 @@ def test_the_star_follows_who_may_change_the_lists(web):
     assert set_star(web, own, False).status_code == 404  # an owner too: it's not a list this page shows
     assert star(mum).json()["lists"][0]["on"] is True  # the household's still has it
     assert star(kid).json()["lists"][0]["on"] is True
+
+
+def _growing_playlist(web, started, tmp_path, lengths):
+    """Ask for the playlist while the stream's segments arrive one by one ([lengths]);
+    returns the playlist and how many segments there were when it came."""
+    from types import SimpleNamespace
+    lease = wtune(web).json()["lease_id"]
+    ws = started[0]
+    ws.dir, ws.direct, ws.split, ws.error = tmp_path, False, False, ""
+    ws.task = SimpleNamespace(done=lambda: False)
+    ws.mark = lambda step: None
+    ws.playlist = lambda: tmp_path / "index.m3u8"
+    for name in ("start_playlist", "ready_to_start", "segments_ready"):
+        setattr(ws, name, getattr(webplay.WebStream, name).__get__(ws))
+    calls = []
+
+    def durations():
+        n = min(len(calls) // 2 + 1, len(lengths))
+        calls.append(n)
+        (tmp_path / "index.m3u8").write_text(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:8\n"
+            + "".join(f"#EXTINF:{d},\ns{i:06d}.ts\n" for i, d in enumerate(lengths[:n])))
+        return lengths[:n]
+    ws.durations = durations
+    text = web.get(f"/watch/api/streams/{lease}/index.m3u8").text
+    return text, text.count("#EXTINF:")
+
+
+def test_the_page_starts_three_segments_back(web, started, tmp_path):
+    """The playlist waits for three segments, and tells the player to start at the oldest,
+    so a phone has a few seconds in hand instead of sitting at the newest segment."""
+    text, n = _growing_playlist(web, started, tmp_path, [1.7, 0.4, 1.4, 2.0, 2.0])
+    assert n == 3 and text.startswith("#EXTM3U\n#EXT-X-START:TIME-OFFSET=-3.500,PRECISE=YES\n")
+    # Later in the stream it's still three back from the newest, not from the oldest kept.
+    many = "#EXTM3U\n" + "".join(f"#EXTINF:2.000,\ns{i:06d}.ts\n" for i in range(8))
+    assert "TIME-OFFSET=-6.000," in webplay.with_start(many)
+    assert webplay.with_start("#EXTM3U\n") == "#EXTM3U\n"
+
+
+def test_keyframes_far_apart_start_after_one_segment(web, started, tmp_path):
+    """Some 24/7 channels have a keyframe every 10 s, so each segment is 10 s long: one is
+    enough, or the page waited over 20 s for a second one and gave up."""
+    text, n = _growing_playlist(web, started, tmp_path, [10.427, 10.427, 4.17])
+    assert n == 1 and "TIME-OFFSET=-10.427," in text
+
+
+def test_the_page_reports_its_first_minutes_stalls(web, started, caplog):
+    lease = wtune(web).json()["lease_id"]
+    caplog.set_level("INFO", logger="app.web.watch")
+    url = f"/watch/api/streams/{lease}/stalls"
+    h = {"X-CSRF": web.csrf}
+    assert web.post(url, json={"seconds": 60, "count": 3, "ms": 7400, "longest_ms": 4100}, headers=h).status_code == 200
+    assert web.post(url, json={"seconds": 60, "count": 1, "ms": 2500, "longest_ms": 2500}, headers=h).status_code == 200
+    assert web.post(url, json={"seconds": 60, "count": 0, "ms": 0, "longest_ms": 0}, headers=h).status_code == 200
+    lines = [r.getMessage() for r in caplog.records if "web stream" in r.getMessage()]
+    assert lines[-3].endswith("stalled 3 times in its first 60s: 7.4s in all, longest 4.1s")
+    assert lines[-2].endswith("stalled once in its first 60s: 2.5s in all")
+    assert lines[-1].endswith("no stalls in its first 60s")
+    # A channel change ends the lease first; the report for it still counts.
+    assert wtune(web, "102").status_code == 200
+    assert web.post(url, json={"seconds": 12, "count": 0, "ms": 0, "longest_ms": 0}, headers=h).status_code == 200
+    assert web.post("/watch/api/streams/nope/stalls", json={"seconds": 1, "count": 0, "ms": 0, "longest_ms": 0},
+                    headers=h).status_code == 404
