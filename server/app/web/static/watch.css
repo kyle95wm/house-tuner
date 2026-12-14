@@ -59,14 +59,14 @@ select, input { background: var(--input); border: 1px solid var(--line); border-
 .pickers select, .pickers input { width: 100%; }
 .pickers select[hidden] { display: none; }
 .chanlist { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; flex: 1; }
-.chanlist li { display: grid; grid-template-columns: 44px 64px minmax(0, 1fr); gap: 10px; align-items: center;
+.chanlist li { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: center;
   padding: 8px 12px; cursor: pointer; border-left: 3px solid transparent; }
 .chanlist li:hover, .chanlist li:focus { background: var(--card); outline: none; }
 .chanlist li.playing { border-left-color: var(--gold); background: var(--card-2); }
-.chanlist .num { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
-.chanlist .logo { width: 64px; height: 36px; object-fit: contain; }
+.chanlist .logo { width: 72px; height: 40px; object-fit: contain; }
 .chanlist .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chanlist .prog { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chanlist .where { color: #b8c0d0; font-size: 13px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chanlist .who { color: var(--gold); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chanlist .empty { color: var(--muted); cursor: default; display: block; padding: 16px; }
 

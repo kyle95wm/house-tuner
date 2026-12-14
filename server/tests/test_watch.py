@@ -75,6 +75,8 @@ def test_page_lists_and_channels(web):
     assert chans and {"id", "number", "name", "logo"} <= set(chans[0])
     found = web.get("/watch/api/find?q=news").json()["channels"]
     assert [c["name"] for c in found] == ["News One", "News Two"]
+    # Each says where it is: its category and provider, as on the TVs.
+    assert found[0]["provider"] == "Main" and found[0]["category"] == cat["name"]
     # With a provider picked, searches stay within it.
     src = lists["providers"][0]["id"]
     assert [c["name"] for c in web.get(f"/watch/api/find?q=news&source={src}").json()["channels"]] == ["News One", "News Two"]

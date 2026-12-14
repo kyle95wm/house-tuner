@@ -151,7 +151,10 @@
     findTimer = setTimeout(async () => {
       const only = providerSel.value;  // the provider filter covers searches too
       const { data } = await api(`/watch/api/find?q=${encodeURIComponent(q)}${only ? `&source=${only}` : ""}`);
-      if (search.value.trim() === q) renderList(data.channels || [], "No channels found.");
+      if (search.value.trim() !== q) return;
+      // Which category and provider each one is in (the provider only when not picked already).
+      const found = (data.channels || []).map((c) => ({ ...c, where: [c.category, only ? "" : c.provider].filter(Boolean).join(" · ") }));
+      renderList(found, "No channels found.");
     }, 250);
   });
   listSel.addEventListener("change", () => { search.value = ""; loadChannels(); });
@@ -165,9 +168,10 @@
       const li = document.createElement("li");
       li.tabIndex = 0;
       li.dataset.id = c.id;
-      li.innerHTML = `<span class="num">${c.number}</span>` +
+      li.innerHTML =
         (c.logo ? `<img class="logo" loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(c.logo)}">` : `<span></span>`) +
         `<span><div class="name">${esc(c.name)}</div>` +
+        (c.where ? `<div class="where">${esc(c.where)}</div>` : "") +
         (c.devices ? `<div class="who">${esc(c.devices.join(", "))}</div>` : "") +
         `<div class="prog"></div></span>`;
       const img = li.querySelector("img");
@@ -275,7 +279,7 @@
     if (!channels.length) html += '<div class="g-none" style="position:static;padding:16px">No channels in this list.</div>';
     for (const c of channels) {
       // Just the logo; the name when there's none (or it doesn't load).
-      html += `<div class="g-row" data-id="${c.id}" style="${colourStyle(c)}"><div class="g-ch${current && current.id === c.id ? " playing" : ""}" tabindex="0" title="${esc(c.number + " " + c.name)}" aria-label="Watch ${esc(c.name)}"><div class="g-tile">` +
+      html += `<div class="g-row" data-id="${c.id}" style="${colourStyle(c)}"><div class="g-ch${current && current.id === c.id ? " playing" : ""}" tabindex="0" title="${esc(c.name)}" aria-label="Watch ${esc(c.name)}"><div class="g-tile">` +
         (c.logo ? `<img loading="lazy" referrerpolicy="no-referrer" alt="${esc(c.name)}" src="${esc(c.logo)}">`
           : `<span class="name">${esc(c.name)}</span>`) +
         `</div></div><div class="g-line"></div></div>`;
@@ -788,7 +792,7 @@
     ul.innerHTML = "";
     for (const x of data.in_use || []) {
       const li = document.createElement("li");
-      li.innerHTML = `<span>${esc(x.device)}<br><span class="muted">${esc(x.channel_number ?? "")} ${esc(x.channel)}</span></span>`;
+      li.innerHTML = `<span>${esc(x.device)}<br><span class="muted">${esc(x.channel)}</span></span>`;
       if (x.can_take_over) {
         const b = document.createElement("button");
         b.className = "primary";

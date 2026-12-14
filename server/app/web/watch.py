@@ -482,8 +482,13 @@ def find(q: str = Query(..., min_length=1, max_length=60), source: int | None = 
         for word in q.lower().split()[:5]:
             esc = word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             stmt = stmt.where(func.lower(SourceChannel.name).like(f"%{esc}%", escape="\\"))
-    chans = sorted(s.scalars(stmt.options(selectinload(SourceChannel.source)).limit(200)).all(), key=lambda c: c.number)[:100]
-    return _json({"channels": [_channel_json(c) for c in chans]}, v)
+    chans = sorted(s.scalars(stmt.options(selectinload(SourceChannel.source), selectinload(SourceChannel.category))
+                             .limit(200)).all(), key=lambda c: c.number)[:100]
+    # Where each one is, as the TVs' search shows it: a name can be in several categories
+    # and providers.
+    return _json({"channels": [
+        {**_channel_json(c), "category": c.category.name if c.category else c.group_title, "provider": c.source.name}
+        for c in chans]}, v)
 
 
 @router.get("/api/now-next")
