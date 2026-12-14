@@ -4,17 +4,12 @@
 
 <h2>The first time on each device</h2>
 {% if backup_setup_url %}
-<p>There are two servers, the main one and a backup that takes over if the main one is down, and each has its own certificate. Install <strong>both</strong>: with only one, the player stops with a warning when it moves to the other server.</p>
+<p>There are two servers, the main one and a backup that takes over if the main one is down, and each has its own certificate. The setup page gives you <strong>both</strong>: with only one, the player stops with a warning when it moves to the other server.</p>
 {% endif %}
 <ol class="steps">
-  <li>Open <a href="{{ watch_setup_url }}">{{ watch_setup_url }}</a> on the phone or computer.</li>
-  <li>Download the certificate called <strong>House Tuner Home{% if backup_setup_url %} (main server){% endif %}</strong> and follow the steps shown for your device (iPhone, Android, Mac or Windows). It tells the browser the server really is ours, so there are no warnings.</li>
-  {% if backup_setup_url %}
-  <li>Now open <a href="{{ backup_setup_url }}">{{ backup_setup_url }}</a> and do the same for the second certificate, <strong>House Tuner Home (backup server)</strong>. The steps are the same; on iPhone and iPad, turn on full trust for this one too.</li>
-  <li>Go back to the first address, tap <strong>Open House Tuner</strong> and sign in with your House Tuner username and password.</li>
-  {% else %}
+  <li>Open <a href="{{ watch_setup_url }}">{{ watch_setup_url }}</a> on the phone or computer (on an iPhone or iPad, in Safari).</li>
+  <li>Follow the steps it shows for your device. They tell the browser the server really is ours, so there are no warnings.{% if backup_setup_url %} On an iPhone or iPad it's one download with both certificates in it; then turn on both, <strong>House Tuner Home (main server)</strong> and <strong>House Tuner Home (backup server)</strong>, in Certificate Trust Settings. On other devices, download both files from that page and install each one.{% endif %}</li>
   <li>Tap <strong>Open House Tuner</strong> and sign in with your House Tuner username and password.</li>
-  {% endif %}
 </ol>
 <p>After that, the same address takes you straight to the player.</p>
 <div class="tip"><strong>Tip:</strong> add it to your home screen (Share › Add to Home Screen, or ⋮ › Add to Home screen) so it opens like an app.</div>

@@ -3,6 +3,8 @@
     http://<server>:8788/install  ->  the latest House Tuner APK
     http://<server>:8788/watch    ->  how to trust this server's House Tuner Home certificate, then on to /watch
     http://<server>:8788/watch/housetuner-home.crt  ->  that certificate (public, no key)
+    http://<server>:8788/watch/other-home.crt  ->  the other server's (main <-> backup), fetched from it
+    http://<server>:8788/watch/home.mobileconfig  ->  both, as one profile for iPhone and iPad
 
 Apps like Downloader reject the main server's self-signed certificate, so this port
 serves only the APK, over HTTP, and nothing else: no API, no admin, no logins. The APK
@@ -17,6 +19,9 @@ from __future__ import annotations
 import hashlib
 import html
 import os
+import plistlib
+import time
+import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -85,14 +90,102 @@ def _other_host() -> str:
     return urlparse(os.environ.get("PRIMARY_URL" if standby else "STANDBY_URL", "")).hostname or ""
 
 
-@app.get("/watch/housetuner-home.crt")
-def home_certificate():
-    found = _ca()
+def _fetch_other_ca(host: str) -> bytes | None:
+    """The other server's home certificate (DER), from its own setup port."""
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"http://{host}:8788/watch/housetuner-home.crt", timeout=1.5) as r:
+            return r.read(16384)
+    except Exception:  # noqa: BLE001 - down or unreachable: the page says so
+        return None
+
+
+_other_cache: dict = {"host": "", "at": 0.0, "der": None}
+
+
+def _other_ca() -> tuple[bytes, str] | None:
+    """The other server's home certificate and name, so one page can offer both. Checked
+    against the name it must have; kept for 10 minutes (a minute when it didn't answer,
+    still offering the last good one)."""
+    from cryptography import x509
+
+    host = _other_host()
+    if not host:
+        return None
+    standby = os.environ.get("ROLE") == "standby"
+    name = home_ca_name("primary" if standby else "standby")
+    c = _other_cache
+    if c["host"] != host:
+        c.update(host=host, at=0.0, der=None)
+    if time.monotonic() - c["at"] > (600 if c["der"] else 60):
+        c["at"] = time.monotonic()
+        der = _fetch_other_ca(host)
+        try:
+            cert = x509.load_der_x509_certificate(der) if der else None
+            ok = cert is not None and cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+            ok = ok and [a.value for a in cert.subject.get_attributes_for_oid(x509.oid.NameOID.COMMON_NAME)] == [name]
+        except (ValueError, x509.ExtensionNotFound):
+            ok = False
+        if ok:
+            c["der"] = der
+    return (c["der"], name) if c["der"] else None
+
+
+def _cert_response(found: tuple[bytes, str] | None) -> Response:
     if found is None:
         raise HTTPException(404, "No certificate yet.")
     der, name = found
     return Response(der, media_type="application/x-x509-ca-cert",
                     headers={"Content-Disposition": f'attachment; filename="{name}.crt"'})
+
+
+@app.get("/watch/housetuner-home.crt")
+def home_certificate():
+    return _cert_response(_ca())
+
+
+@app.get("/watch/other-home.crt")
+def other_home_certificate():
+    """The other server's certificate, so both downloads are on one page."""
+    return _cert_response(_other_ca())
+
+
+PROFILE_ID = "home-tv.certificates"
+
+
+@app.get("/watch/home.mobileconfig")
+def home_profile():
+    """For iPhone and iPad: one profile with both servers' certificates, so it's one
+    download and one install (then a switch for each in Certificate Trust Settings)."""
+    certs = [c for c in (_ca(), _other_ca()) if c]
+    if not certs:
+        raise HTTPException(404, "No certificate yet.")
+    payloads = []
+    for der, name in certs:
+        fp = hashlib.sha256(der).hexdigest()
+        payloads.append({
+            "PayloadType": "com.apple.security.root",
+            "PayloadVersion": 1,
+            "PayloadIdentifier": f"{PROFILE_ID}.{fp[:16]}",
+            "PayloadUUID": str(uuid.uuid5(uuid.NAMESPACE_URL, f"{PROFILE_ID}/{fp}")).upper(),
+            "PayloadDisplayName": name,
+            "PayloadCertificateFileName": f"{name}.cer",
+            "PayloadContent": der,
+        })
+    title = "House Tuner Home certificates" if len(certs) > 1 else certs[0][1]
+    profile = {
+        "PayloadType": "Configuration",
+        "PayloadVersion": 1,
+        "PayloadIdentifier": PROFILE_ID,
+        "PayloadUUID": str(uuid.uuid5(uuid.NAMESPACE_URL, PROFILE_ID)).upper(),
+        "PayloadDisplayName": title,
+        "PayloadDescription": "Lets this device's browser know the house's TV server really is ours.",
+        "PayloadOrganization": "House Tuner",
+        "PayloadRemovalDisallowed": False,
+        "PayloadContent": payloads,
+    }
+    return Response(plistlib.dumps(profile), media_type="application/x-apple-aspen-config",
+                    headers={"Content-Disposition": f'attachment; filename="{title}.mobileconfig"'})
 
 
 @app.get("/watch", response_class=HTMLResponse)
@@ -104,16 +197,30 @@ def watch_setup(request: Request):
     fp = " ".join(fp[i:i + 4] for i in range(0, len(fp), 4))
     target = f"https://{host}:8789/watch"
     other = html.escape(_other_host())
-    if other:
-        standby = os.environ.get("ROLE") == "standby"
-        other_name = home_ca_name("primary" if standby else "standby")
-        page = (WATCH_SETUP.replace("{intro}", BOTH_INTRO).replace("{second}", BOTH_SECOND)
-                .replace("{open_n}", "4").replace("{other_name}", html.escape(other_name))
-                .replace("{other_host}", other).replace("{this_server}", "the backup server" if standby else "the main server")
-                .replace("{other_server}", "the main server" if standby else "the backup server"))
-    else:
-        page = WATCH_SETUP.replace("{intro}", ONE_INTRO).replace("{second}", "").replace("{open_n}", "3").replace("{other_host}", "")
-    page = page.replace("{target}", target).replace("{host}", host).replace("{fp}", fp).replace("{name}", html.escape(name))
+    standby = os.environ.get("ROLE") == "standby"
+    other_name = html.escape(home_ca_name("primary" if standby else "standby"))
+    have_other = bool(other) and _other_ca() is not None
+    sub = {
+        "{target}": target, "{host}": host, "{fp}": fp, "{name}": html.escape(name),
+        "{other_host}": other, "{other_name}": other_name,
+        "{this_server}": "the backup server" if standby else "the main server",
+        "{other_server}": "the main server" if standby else "the backup server",
+        "{old}": OLD if other else "",
+    }
+    if not other:
+        parts = {"{intro}": ONE_INTRO, "{ios_turn_on}": "<b>{name}</b>", "{downloads}": ONE_DOWNLOAD,
+                 "{each}": "", "{later}": "", "{ios_btn}": "Download the certificate"}
+    elif have_other:
+        parts = {"{intro}": BOTH_INTRO, "{ios_turn_on}": "both <b>{name}</b> and <b>{other_name}</b>",
+                 "{downloads}": BOTH_DOWNLOADS, "{each}": EACH, "{later}": "", "{ios_btn}": "Download both certificates"}
+    else:  # the other server isn't answering: this one now, that one from its own page later
+        parts = {"{intro}": BOTH_INTRO, "{ios_turn_on}": "<b>{name}</b>", "{downloads}": ONE_DOWNLOAD,
+                 "{each}": "", "{later}": LATER, "{ios_btn}": "Download the certificate"}
+    page = WATCH_SETUP
+    for k, v in parts.items():
+        page = page.replace(k, v)
+    for k, v in sub.items():
+        page = page.replace(k, v)
     return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 
 
@@ -122,18 +229,24 @@ needs to trust the house's own certificate, <b>{name}</b>, so the browser knows 
 really our server. You only do this once per phone or computer.</p>"""
 
 BOTH_INTRO = """<p>House Tuner works in your browser at home on the house Wi-Fi, and away from home with Tailscale. The first time, this device
-needs to trust the house's own certificates, so the browser knows it's really our server.
-You only do this once per phone or computer.</p>
-<div class="both"><b>Install both certificates.</b> There are two servers, the main one and a backup that
-takes over when the main one is down, and each has its own certificate:
-<ul><li><b>{name}</b>, for {this_server} (this page)</li>
-<li><b>{other_name}</b>, for {other_server} (step 3)</li></ul>
-With only one of them, the player stops with a warning whenever it moves to the other server.</div>"""
+needs to trust the house's two certificates, so the browser knows it's really our server.
+There's a main server and a backup that takes over when the main one is down, and each has its own:
+<b>{name}</b> for {this_server} (this page) and <b>{other_name}</b> for {other_server}.
+You only do this once per phone or computer.</p>"""
 
-BOTH_SECOND = """<p>3. <b>Now the second certificate.</b> On this same device, open
-<a class="btn" href="http://{other_host}:8788/watch">{other_host}:8788/watch</a> and do steps 1 and 2 again there for
-<b>{other_name}</b>. Then come back to this page.</p>
-<p class="muted">An older certificate called just “House Tuner Home” (without “main” or “backup”) can be removed once both are installed.</p>"""
+ONE_DOWNLOAD = """<a class="btn" href="/watch/housetuner-home.crt">Download {name}</a>"""
+
+BOTH_DOWNLOADS = """<a class="btn" href="/watch/housetuner-home.crt">Download {name}</a>
+<a class="btn" href="/watch/other-home.crt">Download {other_name}</a>"""
+
+EACH = " Do this for both files."
+
+OLD = """
+An older certificate called just “House Tuner Home” (without “main” or “backup”) can be removed."""
+
+LATER = """<div class="both"><b>{other_server} isn't answering right now</b>, so only this server's certificate
+is here. Set this one up now, then later open <a href="http://{other_host}:8788/watch">{other_host}:8788/watch</a>
+on this device for <b>{other_name}</b>. Until then, the player stops with a warning if it moves to {other_server}.</div>"""
 
 
 WATCH_SETUP = """<!doctype html><html lang="en"><meta charset="utf-8">
@@ -141,55 +254,70 @@ WATCH_SETUP = """<!doctype html><html lang="en"><meta charset="utf-8">
 <title>Watch House Tuner on this device</title>
 <style>
 body{background:#0e1320;color:#e6e9ef;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:42em;margin:0 auto;padding:1.5em 1em 3em}
-h1{color:#fca311;font-size:1.6em;margin:.2em 0 .4em}h2{font-size:1.15em;margin:1.6em 0 .4em}
-a{color:#fca311}.btn{display:inline-block;background:#fca311;color:#10131c;font-weight:700;padding:.6em 1.1em;border-radius:8px;text-decoration:none;margin:.3em 0}
+h1{color:#fca311;font-size:1.6em;margin:.2em 0 .4em}h2{font-size:1.15em;margin:1.6em 0 .4em}h3{margin:.6em 0 .2em;font-size:1.05em}
+a{color:#fca311}.btn{display:inline-block;background:#fca311;color:#10131c;font-weight:700;padding:.6em 1.1em;border-radius:8px;text-decoration:none;margin:.3em .3em .3em 0}
 .card{background:#161d2e;border:1px solid #263049;border-radius:10px;padding:.4em 1.1em;margin:1em 0}
-details summary{cursor:pointer;font-weight:600;padding:.5em 0}ol{padding-left:1.3em}li{margin:.25em 0}
+details summary{cursor:pointer;font-weight:600;padding:.5em 0}ol{padding-left:1.3em}li{margin:.5em 0}
 code{font-size:.85em;color:#8b94a7;word-break:break-all}.muted{color:#8b94a7}#checking{color:#8b94a7}
-.both{background:#2a2110;border:1px solid #fca311;border-radius:10px;padding:.7em 1.1em;margin:1em 0}.both ul{margin:.4em 0}
+.both{background:#2a2110;border:1px solid #fca311;border-radius:10px;padding:.7em 1.1em;margin:1em 0}
 </style>
 <h1>Watch TV on this phone or computer</h1>
 <p id="checking">Checking whether this device is set up…</p>
 {intro}
-<p><a class="btn" href="/watch/housetuner-home.crt">1. Download {name}</a></p>
-<p>2. Then follow the steps for your device:</p>
-<div class="card">
-<details><summary>iPhone or iPad</summary><ol>
-<li>Tap the download button above in <b>Safari</b>, then <b>Allow</b>.</li>
-<li>Open <b>Settings</b>: tap <b>Profile Downloaded</b> near the top (or General → VPN &amp; Device Management), then <b>Install</b> and enter your passcode.</li>
-<li>Go to <b>Settings → General → About → Certificate Trust Settings</b> and turn on <b>{name}</b>.</li>
-</ol></details>
-<details><summary>Android phone or tablet</summary><ol>
-<li>Tap the download button above.</li>
-<li>Open <b>Settings</b> and search for <b>CA certificate</b> (usually Security → Encryption &amp; credentials → Install a certificate → CA certificate).</li>
-<li>Tap <b>Install anyway</b>, then pick <b>{name}.crt</b> from Downloads.</li>
-</ol></details>
-<details><summary>Mac</summary><ol>
-<li>Click the download button above, then open the downloaded file. Keychain Access adds it to the <b>login</b> keychain.</li>
-<li>In Keychain Access, double-click <b>{name}</b>, open <b>Trust</b>, set <b>When using this certificate</b> to <b>Always Trust</b>, and close the window (it asks for your password).</li>
-<li>Quit and reopen your browser. (Firefox: Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import.)</li>
-</ol></details>
-<details><summary>Windows PC</summary><ol>
-<li>Click the download button above, then open the downloaded file and click <b>Install Certificate…</b></li>
-<li>Choose <b>Current User</b>, then <b>Place all certificates in the following store</b> → <b>Browse</b> → <b>Trusted Root Certification Authorities</b>, and finish. Say <b>Yes</b> to the warning.</li>
-<li>Quit and reopen your browser.</li>
-</ol></details>
+{later}
+<div id="devices">
+<div class="card" data-device="ios"><h3>iPhone or iPad</h3><ol>
+<li>In <b>Safari</b>, tap <a class="btn" href="/watch/home.mobileconfig">{ios_btn}</a> then <b>Allow</b>, then <b>Close</b>.</li>
+<li>Open <b>Settings</b> and tap <b>Profile Downloaded</b> near the top (or General → VPN &amp; Device Management).
+Tap <b>Install</b>, enter your passcode, then <b>Install</b> again and <b>Done</b>.</li>
+<li>Still in Settings, go to <b>General → About → Certificate Trust Settings</b> (at the very bottom) and turn on {ios_turn_on}.</li>
+<li>Come back to this page and tap <b>Open House Tuner</b> below.</li>
+</ol></div>
+<div class="card" data-device="android"><h3>Android phone or tablet</h3><ol>
+<li>Tap {downloads}</li>
+<li>Open <b>Settings</b> and search for <b>CA certificate</b> (usually Security → Encryption &amp; credentials → Install a certificate → CA certificate).
+Tap <b>Install anyway</b>, then pick the file from Downloads.{each}</li>
+<li>Come back to this page and tap <b>Open House Tuner</b> below.</li>
+</ol></div>
+<div class="card" data-device="mac"><h3>Mac</h3><ol>
+<li>Click {downloads}</li>
+<li>Open the downloaded file: Keychain Access adds it to the <b>login</b> keychain. Double-click it there, open <b>Trust</b>, set
+<b>When using this certificate</b> to <b>Always Trust</b>, and close the window (it asks for your password).{each}
+(Firefox: Settings → Privacy &amp; Security → Certificates → View Certificates → Authorities → Import.)</li>
+<li>Quit and reopen your browser, come back to this page and click <b>Open House Tuner</b> below.</li>
+</ol></div>
+<div class="card" data-device="windows"><h3>Windows PC</h3><ol>
+<li>Click {downloads}</li>
+<li>Open the downloaded file and click <b>Install Certificate…</b> Choose <b>Current User</b>, then <b>Place all certificates in the following store</b>
+→ <b>Browse</b> → <b>Trusted Root Certification Authorities</b>, and finish. Say <b>Yes</b> to the warning.{each}</li>
+<li>Quit and reopen your browser, come back to this page and click <b>Open House Tuner</b> below.</li>
+</ol></div>
 </div>
-{second}
-<p>{open_n}. <a class="btn" href="{target}">Open House Tuner</a> and sign in with your House Tuner username and password.</p>
+<p><a class="btn" href="{target}">Open House Tuner</a> and sign in with your House Tuner username and password.</p>
 <h2>Is this safe?</h2>
-<p class="muted">The certificate can only vouch for this server's own address, so it can't be used to pretend to be any
-other website. Its fingerprint (SHA-256) is <code>{fp}</code>.</p>
-<p class="muted">Once set up, go straight to <a href="{target}">{target}</a>. Away from home, turn on Tailscale first (see <a href="https://{host}:8789/guides/watch">the guide</a>).</p>
+<p class="muted">The certificate can only vouch for the server's own address, so it can't be used to pretend to be any
+other website. This server's fingerprint (SHA-256) is <code>{fp}</code>.</p>
+<p class="muted">Once set up, go straight to <a href="{target}">{target}</a>. Away from home, turn on Tailscale first (see <a href="https://{host}:8789/guides/watch">the guide</a>).{old}</p>
 <script>
+// Only this device's steps; the others fold away under "Another device?".
+const ua = navigator.userAgent;
+const device = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "ios"
+  : /Android/.test(ua) ? "android" : /Macintosh/.test(ua) ? "mac" : /Windows/.test(ua) ? "windows" : "";
+const devices = document.getElementById("devices");
+if (device) {
+  const more = document.createElement("details");
+  more.innerHTML = "<summary>Another device?</summary>";
+  for (const card of [...devices.children]) if (card.dataset.device !== device) more.append(card);
+  devices.append(more);
+}
 // Already trusted? Then go straight to the player. With a backup server, only once both
 // certificates are in: otherwise say which one is still missing.
 const trusted = (h) => h ? fetch(`https://${h}:8789/healthz`, {mode: "no-cors", cache: "no-store"}).then(() => true, () => false) : Promise.resolve(true);
 Promise.all([trusted("{host}"), trusted("{other_host}")]).then(([here, there]) => {
   const say = (t) => { document.getElementById("checking").innerHTML = t; };
   if (here && there) location.replace("{target}");
-  else if (here) say("<b>This server's certificate is installed, but the other one isn't yet:</b> do step 3.");
-  else if (there) say("<b>The other server's certificate is installed, but this one isn't yet:</b> do steps 1 and 2.");
+  else if (here) say("<b>This server's certificate is installed, but {other_name} isn't yet.</b>");
+  else if (there) say("<b>{other_name} is installed, but this server's certificate isn't yet.</b>");
   else say("This device isn't set up yet:");
 });
 </script>

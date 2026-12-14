@@ -29,6 +29,15 @@ def _no_guide_after_add(monkeypatch):
     monkeypatch.setattr(routes, "_guide_after_add", lambda source_id: None)
 
 
+@pytest.fixture(autouse=True)
+def _no_other_server(monkeypatch):
+    """The setup page fetches the other server's certificate over the network: not in tests
+    (they set it up themselves where it matters)."""
+    from app import install
+    monkeypatch.setattr(install, "_fetch_other_ca", lambda host: None)
+    install._other_cache.update(host="", at=0.0, der=None)
+
+
 @pytest.fixture
 def provider():
     app, state = create_provider()

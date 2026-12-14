@@ -79,7 +79,7 @@ def test_phone_guide_asks_for_both_certificates_when_there_is_a_backup(client, m
     monkeypatch.setenv("STANDBY_URL", "https://192.168.1.30:8787")
     get_settings.cache_clear()
     both = client.get("/guides/watch").text
-    assert "Install <strong>both</strong>" in both
-    assert 'href="http://testserver:8788/watch"' in both and 'href="http://192.168.1.30:8788/watch"' in both
+    assert "gives you <strong>both</strong>" in both and "one download with both certificates" in both
+    assert 'href="http://testserver:8788/watch"' in both and "192.168.1.30:8788" not in both  # one page
     assert "House Tuner Home (main server)" in both and "House Tuner Home (backup server)" in both
     get_settings.cache_clear()

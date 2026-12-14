@@ -230,7 +230,8 @@ def test_setup_page_and_certificate_download(tmp_path, monkeypatch):
     monkeypatch.setenv("STANDBY_URL", "https://192.168.1.30:8787")
     page = c.get("http://192.168.1.20:8788/watch").text
     assert "https://192.168.1.20:8789/watch" in page and "Certificate Trust Settings" in page
-    assert "<b>House Tuner Home (main server)</b>" in page and "192.168.1.30:8788/watch" in page
+    assert "<b>House Tuner Home (main server)</b>" in page
+    assert "192.168.1.30:8788/watch" in page  # the backup isn't answering here: its own page, later
 
 
 def test_browsers_get_the_aac_track_when_there_is_one():
