@@ -178,3 +178,13 @@ body.guide-open .channels { display: none; }
   .g-prog { padding: 6px 10px; }
   .g-prog b { font-size: 15px; }
 }
+
+/* A phone turned sideways while a channel is on: the picture fills the screen (Safari on an
+   iPhone won't go full screen by itself, only from its own button; this needs no tap). Turn
+   it back upright for the channels. */
+@media (orientation: landscape) and (pointer: coarse) and (max-height: 540px) {
+  body.tuned { overflow: hidden; }
+  body.tuned .screen { position: fixed; inset: 0; z-index: 50; width: 100vw; height: 100dvh;
+    aspect-ratio: auto; border-radius: 0; }
+  body.tuned video { object-fit: contain; }
+}

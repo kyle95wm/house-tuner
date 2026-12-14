@@ -536,6 +536,7 @@
       store.setItem("gtv.previous", JSON.stringify(previous));
     }
     current = ch;
+    document.body.classList.add("tuned");  // a phone turned sideways fills the screen (watch.css)
     showLast();
     tunedAt = performance.now();
     store.setItem("gtv.channel", JSON.stringify(ch));
