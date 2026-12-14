@@ -9,7 +9,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
-SECRETS="${GTV_SECRETS:-$HOME/HouseTuner-secrets}"
+SECRETS="${HOUSETUNER_SECRETS:-$HOME/HouseTuner-secrets}"
 IMAGE="housetuner-android-builder:latest"
 BUMP=0
 PUBLISH=0

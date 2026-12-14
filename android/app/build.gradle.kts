@@ -14,7 +14,7 @@ val versionProps = Properties().apply {
 // Release signing: keystore.properties lives outside the repo (~/HouseTuner-secrets),
 // mounted into the build container at /secrets. Every release MUST use the same key,
 // or updates fail on the TVs.
-val keystorePropsFile = file(System.getenv("GTV_KEYSTORE_PROPS") ?: "/secrets/keystore.properties")
+val keystorePropsFile = file(System.getenv("HOUSETUNER_KEYSTORE_PROPS") ?: "/secrets/keystore.properties")
 val keystoreProps = Properties().apply {
     if (keystorePropsFile.exists()) keystorePropsFile.inputStream().use { load(it) }
 }

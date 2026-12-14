@@ -48,7 +48,7 @@ Tell the person what you found: the server (`housetuner`), the VPN containers if
 checkout themselves (`git status` lists them; step 4 deletes them with the folder).
 
 If they built their own app, their signing key is in a folder outside the checkout
-(`~/HouseTuner-secrets` unless `GTV_SECRETS` says otherwise). Leave it alone unless they ask:
+(`~/HouseTuner-secrets` unless `HOUSETUNER_SECRETS` says otherwise). Leave it alone unless they ask:
 without it they can never update TVs that have their app.
 
 ## Step 2: offer a backup

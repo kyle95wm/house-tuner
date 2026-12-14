@@ -326,7 +326,7 @@ The released app is signed with the project's key. Android only installs an upda
 signed with the same key, so if you build your own:
 
 1. Make a signing key and a `keystore.properties` next to it, with `storeFile`, `storePassword`,
-   `keyAlias` and `keyPassword`, in a folder outside the repository. Point `GTV_SECRETS` at
+   `keyAlias` and `keyPassword`, in a folder outside the repository. Point `HOUSETUNER_SECRETS` at
    that folder (it defaults to `~/HouseTuner-secrets`). Back the folder up: without it, your TVs
    can't install your next update.
 2. `build/build-apk.sh` builds `dist/HouseTuner-<version>-<code>.apk` in Docker; no Android SDK
