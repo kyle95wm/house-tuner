@@ -65,7 +65,7 @@ def _watch_version() -> str:
 templates.env.globals["watch_v"] = _watch_version()
 
 TV_PORT = int(os.environ.get("TV_PORT", "8787"))
-COOKIE = "gtv_watch"
+COOKIE = "housetuner_watch"
 MAX_LIST = 2000
 
 log = logging.getLogger(__name__)
@@ -183,7 +183,7 @@ def _handoff_signer(s: Session) -> URLSafeTimedSerializer | None:
     if not key and not standby.is_standby():
         key = secrets.token_urlsafe(32)
         set_setting(s, HANDOFF_KEY, key)
-    return URLSafeTimedSerializer(key, salt="gtv-watch-handoff") if key else None
+    return URLSafeTimedSerializer(key, salt="housetuner-watch-handoff") if key else None
 
 
 def other_server(request: Request) -> str:

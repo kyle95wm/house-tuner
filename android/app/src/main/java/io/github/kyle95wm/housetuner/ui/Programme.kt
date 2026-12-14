@@ -71,7 +71,7 @@ fun clock(s: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format
 fun timeRange(p: Programme): String = "${clock(p.start)} – ${clock(p.stop)}"
 
 @Composable
-fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, color: Color = Gtv.Gold) {
+fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, color: Color = Tuner.Gold) {
     Box(modifier.height(5.dp).background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(3.dp))) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(color, RoundedCornerShape(3.dp)))
     }
@@ -82,43 +82,43 @@ fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, color: Color = G
 fun NowNextDetails(now: Programme?, next: Programme?, nowS: Long, descriptionLines: Int, modifier: Modifier = Modifier, titleLines: Int = 2, compact: Boolean = false) {
     Column(modifier) {
         if (now == null && next == null) {
-            Text("No programme information", color = Gtv.Muted, fontSize = 16.sp)
+            Text("No programme information", color = Tuner.Muted, fontSize = 16.sp)
             return@Column
         }
         if (now != null) {
-            Text("NOW", color = Gtv.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("NOW", color = Tuner.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             if (titleLines == 1) {
-                OneLine(now.title, scroll = true, color = Gtv.Text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+                OneLine(now.title, scroll = true, color = Tuner.Text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
             } else {
-                Text(now.title, color = Gtv.Text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
+                Text(now.title, color = Tuner.Text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = titleLines, overflow = TextOverflow.Ellipsis)
             }
-            if (now.detail.isNotBlank()) OneLine(now.detail, scroll = true, color = Gtv.Text, fontSize = 15.sp)
+            if (now.detail.isNotBlank()) OneLine(now.detail, scroll = true, color = Tuner.Text, fontSize = 15.sp)
             Spacer(Modifier.height(6.dp))
             Row {
-                Text(timeRange(now), color = Gtv.Muted, fontSize = 14.sp)
+                Text(timeRange(now), color = Tuner.Muted, fontSize = 14.sp)
                 Spacer(Modifier.width(12.dp))
-                Text("${((now.stop - nowS) / 60).coerceAtLeast(0)} min left", color = Gtv.Muted, fontSize = 14.sp)
+                Text("${((now.stop - nowS) / 60).coerceAtLeast(0)} min left", color = Tuner.Muted, fontSize = 14.sp)
             }
             Spacer(Modifier.height(4.dp))
             ProgressBar(now.progress(nowS), Modifier.fillMaxWidth())
             if (descriptionLines > 0 && now.description.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
-                Text(now.description, color = Gtv.Muted, fontSize = 15.sp, maxLines = descriptionLines, overflow = TextOverflow.Ellipsis)
+                Text(now.description, color = Tuner.Muted, fontSize = 15.sp, maxLines = descriptionLines, overflow = TextOverflow.Ellipsis)
             }
         }
         if (next != null && compact) {
             Spacer(Modifier.height(8.dp))
             Row {
-                Text("NEXT  ", color = Gtv.Gold, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                OneLine("${clock(next.start)} · ${next.title}", scroll = true, color = Gtv.Text, fontSize = 15.sp)
+                Text("NEXT  ", color = Tuner.Gold, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                OneLine("${clock(next.start)} · ${next.title}", scroll = true, color = Tuner.Text, fontSize = 15.sp)
             }
         } else if (next != null) {
             Spacer(Modifier.height(12.dp))
-            Text("NEXT", color = Gtv.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("NEXT", color = Tuner.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Row {
-                Text(clock(next.start), color = Gtv.Muted, fontSize = 16.sp)
+                Text(clock(next.start), color = Tuner.Muted, fontSize = 16.sp)
                 Spacer(Modifier.width(10.dp))
-                OneLine(next.title + (if (next.detail.isNotBlank()) " · ${next.detail}" else ""), scroll = true, color = Gtv.Text, fontSize = 16.sp)
+                OneLine(next.title + (if (next.detail.isNotBlank()) " · ${next.detail}" else ""), scroll = true, color = Tuner.Text, fontSize = 16.sp)
             }
         }
     }

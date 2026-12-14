@@ -33,7 +33,7 @@ import kotlinx.coroutines.delay
 @Composable
 private fun Dialog(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
-        Box(Modifier.widthIn(max = 720.dp).background(Gtv.PanelSolid, RoundedCornerShape(16.dp)).padding(36.dp)) {
+        Box(Modifier.widthIn(max = 720.dp).background(Tuner.PanelSolid, RoundedCornerShape(16.dp)).padding(36.dp)) {
             content()
         }
     }
@@ -49,29 +49,29 @@ fun TakeoverDialog(prompt: TakeoverPrompt, onTakeOver: (String) -> Unit, onCance
     val allowed = full.inUse.filter { it.canTakeOver }
     Dialog {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("All ${full.maxStreams} ${full.source} streams are in use", color = Gtv.Gold, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("All ${full.maxStreams} ${full.source} streams are in use", color = Tuner.Gold, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             if (full.inUse.isEmpty() && full.external > 0) {
                 Text("Another app or device is using this ${full.source} account. Try again when it stops.",
-                    color = Gtv.Text, fontSize = 17.sp)
+                    color = Tuner.Text, fontSize = 17.sp)
             } else {
-                Text("To watch ${prompt.channel.name}, one of these has to stop:", color = Gtv.Text, fontSize = 17.sp)
+                Text("To watch ${prompt.channel.name}, one of these has to stop:", color = Tuner.Text, fontSize = 17.sp)
             }
             Spacer(Modifier.height(4.dp))
             for (h in full.inUse) {
                 val what = "${h.device} · ${h.channel}"
                 if (h.canTakeOver) {
-                    GtvButton(
+                    TunerButton(
                         "Take over $what",
                         { onTakeOver(h.leaseId) },
                         if (h == allowed.firstOrNull()) Modifier.focusRequester(first) else Modifier,
                     )
                 } else {
-                    Text("$what  (higher priority than this TV)", color = Gtv.Muted, fontSize = 16.sp,
+                    Text("$what  (higher priority than this TV)", color = Tuner.Muted, fontSize = 16.sp,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
                 }
             }
             Spacer(Modifier.height(4.dp))
-            GtvButton("Cancel", onCancel, if (allowed.isEmpty()) Modifier.focusRequester(first) else Modifier)
+            TunerButton("Cancel", onCancel, if (allowed.isEmpty()) Modifier.focusRequester(first) else Modifier)
         }
     }
 }
@@ -98,14 +98,14 @@ fun ReminderDialog(r: io.github.kyle95wm.housetuner.data.Reminder, onWatch: () -
     Dialog {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (r.start > now + 30) "Starting soon" else if (r.start < now - 120) "Started ${(now - r.start) / 60} min ago" else "Starting now",
-                color = Gtv.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            Text(r.title, color = Gtv.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            Text("${clock(r.start)} – ${clock(r.stop)} on ${r.channelName}", color = Gtv.Muted, fontSize = 17.sp)
-            Text("Switching to ${r.channelName} in ${left / 60}:${"%02d".format(left % 60)}", color = Gtv.Text, fontSize = 19.sp)
+                color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(r.title, color = Tuner.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("${clock(r.start)} – ${clock(r.stop)} on ${r.channelName}", color = Tuner.Muted, fontSize = 17.sp)
+            Text("Switching to ${r.channelName} in ${left / 60}:${"%02d".format(left % 60)}", color = Tuner.Text, fontSize = 19.sp)
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GtvButton("Watch now", onWatch, Modifier.focusRequester(first))
-                GtvButton("Not now", onDismiss)
+                TunerButton("Watch now", onWatch, Modifier.focusRequester(first))
+                TunerButton("Not now", onDismiss)
             }
         }
     }
@@ -129,22 +129,22 @@ fun UpdateDialog(state: UpdateState, onInstall: () -> Unit, onLater: () -> Unit)
     }
     Dialog {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Update available", color = Gtv.Gold, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("Update available", color = Tuner.Gold, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text(
                 "House Tuner ${release.versionName} (${release.versionCode}) is ready. " +
                     "This TV has ${io.github.kyle95wm.housetuner.BuildConfig.VERSION_NAME} (${io.github.kyle95wm.housetuner.BuildConfig.VERSION_CODE}).",
-                color = Gtv.Text, fontSize = 17.sp,
+                color = Tuner.Text, fontSize = 17.sp,
             )
             when (state) {
-                is UpdateState.Downloading -> Text("Downloading… ${state.percent}%", color = Gtv.Text, fontSize = 18.sp)
-                is UpdateState.Installing -> Text("Installing… the app restarts when it's done.", color = Gtv.Text, fontSize = 18.sp)
-                is UpdateState.Failed -> Text(state.message, color = Gtv.Error, fontSize = 17.sp)
+                is UpdateState.Downloading -> Text("Downloading… ${state.percent}%", color = Tuner.Text, fontSize = 18.sp)
+                is UpdateState.Installing -> Text("Installing… the app restarts when it's done.", color = Tuner.Text, fontSize = 18.sp)
+                is UpdateState.Failed -> Text(state.message, color = Tuner.Error, fontSize = 17.sp)
                 else -> Unit
             }
             if (!busy) {
                 androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    GtvButton(if (state is UpdateState.Failed) "Try again" else "Install now", onInstall, Modifier.focusRequester(first))
-                    GtvButton("Later", onLater)
+                    TunerButton(if (state is UpdateState.Failed) "Try again" else "Install now", onInstall, Modifier.focusRequester(first))
+                    TunerButton("Later", onLater)
                 }
             }
         }

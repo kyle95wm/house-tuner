@@ -23,7 +23,7 @@ import httpx
 from . import __version__, releases
 from .config import get_settings
 
-log = logging.getLogger("gtv.github")
+log = logging.getLogger("housetuner.github")
 
 EVERY_S = 6 * 3600
 FIRST_AFTER_S = 60

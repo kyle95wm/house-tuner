@@ -92,7 +92,7 @@
 </div>
 
 <script>
-window.GTV = { csrf: "{{ csrf }}", heartbeatS: {{ heartbeat_s }}, isStandby: {{ "true" if is_standby else "false" }},
+window.HouseTuner = { csrf: "{{ csrf }}", heartbeatS: {{ heartbeat_s }}, isStandby: {{ "true" if is_standby else "false" }},
   other: {{ other|tojson }}, handoff: {{ handoff|tojson }} };
 </script>
 <script src="/watch/static/hls.min.js?v={{ watch_v }}"></script>

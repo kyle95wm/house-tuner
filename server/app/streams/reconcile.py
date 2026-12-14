@@ -42,7 +42,7 @@ from ..useragents import user_agent_for
 from .proxy import hub
 from .slots import slots
 
-log = logging.getLogger("gtv.reconcile")
+log = logging.getLogger("housetuner.reconcile")
 
 ACTIVE_EVERY_S = 600
 EXTERNAL_EVERY_S = 90

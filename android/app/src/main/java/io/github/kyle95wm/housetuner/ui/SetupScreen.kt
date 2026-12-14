@@ -64,14 +64,14 @@ fun SetupScreen(state: Screen.Setup, vm: AppViewModel) {
 
     if (state.fromMain) androidx.activity.compose.BackHandler { vm.leaveSetup() }
 
-    Box(Modifier.fillMaxSize().background(Gtv.PanelSolid), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(Tuner.PanelSolid), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.widthIn(max = 820.dp),
         ) {
-            Text(appName, color = Gtv.Gold, fontSize = 40.sp, fontWeight = FontWeight.Bold)
-            Text("Find your server", color = Gtv.Text, fontSize = 26.sp)
+            Text(appName, color = Tuner.Gold, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+            Text("Find your server", color = Tuner.Text, fontSize = 26.sp)
             Text(
                 if (state.fromMain)
                     "Pick this TV's server below, or type its new address, and it carries on as before. " +
@@ -79,13 +79,13 @@ fun SetupScreen(state: Screen.Setup, vm: AppViewModel) {
                 else
                     "The server is the computer that runs $appName for your home. " +
                         "Pick it below, or type its address: the same numbers you typed in Downloader.",
-                color = Gtv.Muted, fontSize = 18.sp, textAlign = TextAlign.Center,
+                color = Tuner.Muted, fontSize = 18.sp, textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(4.dp))
 
-            if (state.searching) Text("Looking on this network…", color = Gtv.Text, fontSize = 18.sp)
+            if (state.searching) Text("Looking on this network…", color = Tuner.Text, fontSize = 18.sp)
             state.found.forEachIndexed { i, s ->
-                GtvButton(
+                TunerButton(
                     s.url.removePrefix("https://").removeSuffix(":${io.github.kyle95wm.housetuner.data.Servers.PORT}") +
                         (if (state.fromMain && vm.isThisTvsServer(s)) "  ·  this TV's server" else "") +
                         (if (s.backup) "  (backup server)" else "") + (if (s.version.isNotEmpty()) "  ·  server ${s.version}" else ""),
@@ -93,7 +93,7 @@ fun SetupScreen(state: Screen.Setup, vm: AppViewModel) {
                     modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
                 )
             }
-            if (!state.searching) GtvButton("Look again", onClick = { vm.findServers() })
+            if (!state.searching) TunerButton("Look again", onClick = { vm.findServers() })
 
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -101,8 +101,8 @@ fun SetupScreen(state: Screen.Setup, vm: AppViewModel) {
                     value = address,
                     onValueChange = { address = it.take(60) },
                     singleLine = true,
-                    textStyle = TextStyle(color = Gtv.Text, fontSize = 22.sp),
-                    cursorBrush = SolidColor(Gtv.Gold),
+                    textStyle = TextStyle(color = Tuner.Text, fontSize = 22.sp),
+                    cursorBrush = SolidColor(Tuner.Gold),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { keyboard?.hide(); vm.connectTo(address) }),
                     modifier = Modifier.width(420.dp).focusRequester(field)
@@ -113,17 +113,17 @@ fun SetupScreen(state: Screen.Setup, vm: AppViewModel) {
                                 true
                             } else false
                         }
-                        .background(Gtv.Row, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
+                        .background(Tuner.Row, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 12.dp),
                     decorationBox = { inner ->
-                        if (address.isEmpty()) Text("Address, e.g. 192.168.1.20", color = Gtv.Muted, fontSize = 22.sp)
+                        if (address.isEmpty()) Text("Address, e.g. 192.168.1.20", color = Tuner.Muted, fontSize = 22.sp)
                         inner()
                     },
                 )
                 Spacer(Modifier.width(12.dp))
-                GtvButton("Connect", onClick = { keyboard?.hide(); vm.connectTo(address) }, Modifier.focusRequester(connect))
+                TunerButton("Connect", onClick = { keyboard?.hide(); vm.connectTo(address) }, Modifier.focusRequester(connect))
             }
 
-            state.message?.let { Text(it, color = Gtv.Error, fontSize = 16.sp, textAlign = TextAlign.Center) }
+            state.message?.let { Text(it, color = Tuner.Error, fontSize = 16.sp, textAlign = TextAlign.Center) }
         }
     }
 }

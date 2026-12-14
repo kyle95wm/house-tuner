@@ -18,7 +18,7 @@ from typing import Callable
 
 from .streams.slots import slots
 
-log = logging.getLogger("gtv.restart")
+log = logging.getLogger("housetuner.restart")
 
 EXIT_CODE = 3  # anything Docker restarts on; not 0, so the logs show it was on purpose
 CHECK_EVERY_S = 5.0

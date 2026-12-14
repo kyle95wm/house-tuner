@@ -22,29 +22,29 @@ import androidx.tv.material3.Text
 
 @Composable
 fun LoadingScreen() {
-    Box(Modifier.fillMaxSize().background(Gtv.PanelSolid), contentAlignment = Alignment.Center) {
-        Text("House Tuner", color = Gtv.Gold, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+    Box(Modifier.fillMaxSize().background(Tuner.PanelSolid), contentAlignment = Alignment.Center) {
+        Text("House Tuner", color = Tuner.Gold, fontSize = 40.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 @Composable
 fun PairingScreen(state: Screen.Pairing, server: String, checkCode: String?, onChangeServer: (() -> Unit)?) {
-    Box(Modifier.fillMaxSize().background(Gtv.PanelSolid), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().background(Tuner.PanelSolid), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.widthIn(max = 760.dp),
         ) {
-            Text("House Tuner", color = Gtv.Gold, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+            Text("House Tuner", color = Tuner.Gold, fontSize = 40.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(24.dp))
-            Text("Pair this TV", color = Gtv.Text, fontSize = 26.sp)
+            Text("Pair this TV", color = Tuner.Text, fontSize = 26.sp)
             Spacer(Modifier.height(28.dp))
             Box(
-                Modifier.background(Gtv.Row, RoundedCornerShape(16.dp)).padding(horizontal = 48.dp, vertical = 20.dp),
+                Modifier.background(Tuner.Row, RoundedCornerShape(16.dp)).padding(horizontal = 48.dp, vertical = 20.dp),
             ) {
                 Text(
                     state.code ?: "· · ·",
-                    color = Gtv.Gold,
+                    color = Tuner.Gold,
                     fontSize = 72.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,
@@ -55,7 +55,7 @@ fun PairingScreen(state: Screen.Pairing, server: String, checkCode: String?, onC
             Text(
                 "On a computer, open $server/admin, go to TVs, " +
                     "and approve this code. This screen moves on by itself.",
-                color = Gtv.Muted,
+                color = Tuner.Muted,
                 fontSize = 18.sp,
                 textAlign = TextAlign.Center,
             )
@@ -63,16 +63,16 @@ fun PairingScreen(state: Screen.Pairing, server: String, checkCode: String?, onC
                 Spacer(Modifier.height(16.dp))
                 Text(
                     "Check code $it: the admin page should show the same check code next to this TV.",
-                    color = Gtv.Muted, fontSize = 18.sp, textAlign = TextAlign.Center,
+                    color = Tuner.Muted, fontSize = 18.sp, textAlign = TextAlign.Center,
                 )
             }
             onChangeServer?.let {
                 Spacer(Modifier.height(20.dp))
-                GtvButton("Choose another server", onClick = it)
+                TunerButton("Choose another server", onClick = it)
             }
             state.message?.let {
                 Spacer(Modifier.height(20.dp))
-                Text(it, color = Gtv.Error, fontSize = 16.sp, textAlign = TextAlign.Center)
+                Text(it, color = Tuner.Error, fontSize = 16.sp, textAlign = TextAlign.Center)
             }
         }
     }

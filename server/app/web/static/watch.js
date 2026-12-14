@@ -25,13 +25,13 @@
   let playerTracks = false, prefApplied = null;  // a relayed channel: the menu lists the player's tracks
   let tunedAt = 0, reported = null;  // when the channel was picked; the lease whose start time was sent
   let stalls = null;  // the first minute's stalls: {lease, since, count, ms, longest, at (stalled since)}
-  let beatTimer = null, guideTimer = null, captionsOn = store.getItem("gtv.cc") === "1";
+  let beatTimer = null, guideTimer = null, captionsOn = store.getItem("housetuner.cc") === "1";
 
   async function api(path, opts = {}) {
     const r = await fetch(path, {
       credentials: "same-origin",
       ...opts,
-      headers: { "X-CSRF": GTV.csrf, ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
+      headers: { "X-CSRF": HouseTuner.csrf, ...(opts.body ? { "Content-Type": "application/json" } : {}), ...(opts.headers || {}) },
     });
     if (r.status === 401) { location.href = "/admin/login"; throw new Error("signed out"); }
     let data = null;
@@ -57,11 +57,11 @@
     providerSel.append(new Option("All providers", ""));
     for (const p of data.providers) providerSel.append(new Option(p.name, String(p.id)));
     providerSel.hidden = data.providers.length < 2;
-    const savedProvider = store.getItem("gtv.provider") || "";
+    const savedProvider = store.getItem("housetuner.provider") || "";
     providerSel.value = [...providerSel.options].some((o) => o.value === savedProvider) ? savedProvider : "";
     buildLists();
     await fetchWatching(false);
-    const saved = store.getItem("gtv.list");
+    const saved = store.getItem("housetuner.list");
     if (saved && [...listSel.options].some((o) => o.value === saved)) listSel.value = saved;
     await loadChannels();
   }
@@ -84,7 +84,7 @@
   }
 
   providerSel.addEventListener("change", async () => {
-    store.setItem("gtv.provider", providerSel.value);
+    store.setItem("housetuner.provider", providerSel.value);
     const was = listSel.value;
     buildLists();
     await fetchWatching(false);
@@ -102,7 +102,7 @@
   async function loadChannels() {
     const v = listSel.value;
     if (!v) { renderList([], "No channels yet."); return; }
-    store.setItem("gtv.list", v);
+    store.setItem("housetuner.list", v);
     if (v === "watching") {
       channels = watching;
       renderList(channels, "Nobody else is watching anything.");
@@ -250,7 +250,7 @@
   }
   // ---- last channel ---------------------------------------------------------------
   const lastBtn = $("last");
-  let previous = JSON.parse(store.getItem("gtv.previous") || "null");
+  let previous = JSON.parse(store.getItem("housetuner.previous") || "null");
   function showLast() {
     lastBtn.hidden = !previous || !current || previous.id === current.id;
     if (!lastBtn.hidden) lastBtn.title = `Back to ${previous.name} (L)`;
@@ -337,7 +337,7 @@
   }
 
   // ---- channel colours: from the logo where its host allows reading it, else from the name.
-  const logoColours = JSON.parse(store.getItem("gtv.logoColours") || "{}");
+  const logoColours = JSON.parse(store.getItem("housetuner.logoColours") || "{}");
   function hashHue(s) {
     let h = 0;
     for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -352,7 +352,7 @@
     return new Promise((done) => {
       const save = (v) => {
         logoColours[url] = v;
-        try { store.setItem("gtv.logoColours", JSON.stringify(logoColours)); } catch (_) { /* full: keep in memory */ }
+        try { store.setItem("housetuner.logoColours", JSON.stringify(logoColours)); } catch (_) { /* full: keep in memory */ }
         done();
       };
       const img = new Image();
@@ -533,13 +533,13 @@
     // Another channel (not a retry or a takeover of this one): the one before is "last".
     if (current && current.id !== ch.id) {
       previous = current;
-      store.setItem("gtv.previous", JSON.stringify(previous));
+      store.setItem("housetuner.previous", JSON.stringify(previous));
     }
     current = ch;
     document.body.classList.add("tuned");  // a phone turned sideways fills the screen (watch.css)
     showLast();
     tunedAt = performance.now();
-    store.setItem("gtv.channel", JSON.stringify(ch));
+    store.setItem("housetuner.channel", JSON.stringify(ch));
     $("now-channel").textContent = ch.name;
     document.title = `${ch.name} · House Tuner`;
     for (const li of chanlist.querySelectorAll("li.playing")) li.classList.remove("playing");
@@ -560,7 +560,7 @@
       return;
     }
     if (current !== ch) return;
-    if (code === 503 && data.reason === "standby" && GTV.other) { moveTo("back"); return; }
+    if (code === 503 && data.reason === "standby" && HouseTuner.other) { moveTo("back"); return; }
     if (code === 409) { hide(); busy(ch, data); return; }
     if (code === 403 && data.reason === "lower_priority") { show(`${esc(data.device)} has a higher priority, so its stream can't be taken over.`); return; }
     if (code === 403 && data.reason === "revoked") { show("This browser was removed on the Devices page, so it can't play."); return; }
@@ -575,7 +575,7 @@
     status(note);
     loading("Starting…");
     play(data.playlist);
-    beatTimer = setInterval(beat, (data.heartbeat_s || GTV.heartbeatS) * 1000);
+    beatTimer = setInterval(beat, (data.heartbeat_s || HouseTuner.heartbeatS) * 1000);
     loadInfo(lease);
   }
 
@@ -754,7 +754,7 @@
     if (!playerTracks) return;
     const tracks = playerTrackList();
     // The sound picked last time (by its name), once per channel, when this one has it.
-    const wanted = store.getItem("gtv.audio");
+    const wanted = store.getItem("housetuner.audio");
     if (prefApplied !== lease && tracks.length > 1) {
       prefApplied = lease;
       // As on the TVs: audio description only when that's what was picked, and then any.
@@ -774,7 +774,7 @@
 
   audioSel.addEventListener("change", async () => {
     if (!lease) return;
-    store.setItem("gtv.audio", audioSel.selectedOptions[0]?.textContent || "");
+    store.setItem("housetuner.audio", audioSel.selectedOptions[0]?.textContent || "");
     if (audioSel.value.startsWith("p")) { pickPlayerTrack(parseInt(audioSel.value.slice(1), 10)); return; }
     const pid = parseInt(audioSel.value, 10);
     loading("Changing the sound…");
@@ -798,7 +798,7 @@
   }
   ccBtn.addEventListener("click", () => {
     captionsOn = !captionsOn;
-    store.setItem("gtv.cc", captionsOn ? "1" : "0");
+    store.setItem("housetuner.cc", captionsOn ? "1" : "0");
     applyCaptions();
     status(captionsOn ? "Captions on (when the channel has them)" : "Captions off");
   });
@@ -994,7 +994,7 @@
   // The main page moves to the backup when the main server stops answering, and the backup
   // page moves back once the main server answers again. A signed handoff (refreshed every
   // few hours) signs in on the other server as the same person and browser.
-  let handoffToken = GTV.handoff, switching = false, checking = false, mainSeen = 0;
+  let handoffToken = HouseTuner.handoff, switching = false, checking = false, mainSeen = 0;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   async function reachable(url, sameOrigin = false) {
@@ -1011,14 +1011,14 @@
   }
 
   function moveTo(why) {
-    if (switching || !GTV.other || !handoffToken) return;
+    if (switching || !HouseTuner.other || !handoffToken) return;
     switching = true;
-    if (lease) navigator.sendBeacon(`/watch/api/streams/${lease}/stop?csrf=${encodeURIComponent(GTV.csrf)}`);
+    if (lease) navigator.sendBeacon(`/watch/api/streams/${lease}/stop?csrf=${encodeURIComponent(HouseTuner.csrf)}`);
     stopPlayer();
     loading(why === "failover" ? "The main server isn't answering: moving to the backup…" : "The main server is back: moving to it…");
     const f = document.createElement("form");
     f.method = "POST";
-    f.action = `${GTV.other}/watch/handoff`;
+    f.action = `${HouseTuner.other}/watch/handoff`;
     const add = (k, v) => { const i = document.createElement("input"); i.type = "hidden"; i.name = k; i.value = v; f.append(i); };
     add("token", handoffToken);
     add("why", why);
@@ -1028,23 +1028,23 @@
   }
 
   async function checkFailover() {
-    if (GTV.isStandby || !GTV.other || !handoffToken || switching || checking) return;
+    if (HouseTuner.isStandby || !HouseTuner.other || !handoffToken || switching || checking) return;
     checking = true;
     try {
       for (let i = 0; i < 2; i++) {
         if (await reachable("/healthz", true)) return; // still here: just a hiccup
         await sleep(1500);
       }
-      if (await reachable(`${GTV.other}/healthz`)) moveTo("failover");
+      if (await reachable(`${HouseTuner.other}/healthz`)) moveTo("failover");
       else status("The server isn't answering, and neither is the backup.");
     } finally {
       checking = false;
     }
   }
 
-  if (GTV.isStandby && GTV.other) {
+  if (HouseTuner.isStandby && HouseTuner.other) {
     setInterval(async () => {
-      mainSeen = (await reachable(`${GTV.other}/healthz`)) ? mainSeen + 1 : 0;
+      mainSeen = (await reachable(`${HouseTuner.other}/healthz`)) ? mainSeen + 1 : 0;
       if (mainSeen >= 2) moveTo("back");
     }, 15000);
   }
@@ -1057,7 +1057,7 @@
 
   // ---- leaving ------------------------------------------------------------------------
   window.addEventListener("pagehide", () => {
-    if (lease) navigator.sendBeacon(`/watch/api/streams/${lease}/stop?csrf=${encodeURIComponent(GTV.csrf)}`);
+    if (lease) navigator.sendBeacon(`/watch/api/streams/${lease}/stop?csrf=${encodeURIComponent(HouseTuner.csrf)}`);
   });
 
   guideTimer = setInterval(() => {
@@ -1077,7 +1077,7 @@
       if (code === 200) { tune(data); return; }
     }
     try {
-      const last = JSON.parse(store.getItem("gtv.channel") || "null");
+      const last = JSON.parse(store.getItem("housetuner.channel") || "null");
       if (last && last.id) {
         current = last;
         $("now-channel").textContent = last.name;

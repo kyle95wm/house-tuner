@@ -9,7 +9,7 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
-log = logging.getLogger("gtv.tv")
+log = logging.getLogger("housetuner.tv")
 
 KEEP = 40        # events kept per TV
 MAX_TEXT = 300

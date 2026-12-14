@@ -44,7 +44,7 @@ from ..streams.catchup import CatchupError, catchup_url
 from ..streams.urls import live_url
 from ..useragents import user_agent_for
 
-log = logging.getLogger("gtv.streams")
+log = logging.getLogger("housetuner.streams")
 router = APIRouter(prefix="/api/v1/streams", tags=["streams"])
 
 

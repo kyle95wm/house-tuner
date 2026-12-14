@@ -1230,7 +1230,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // Success replaces (and restarts) the app before this returns.
                     val problem = runCatching { shizuku.install(apk) }.getOrElse { it.message ?: "Shizuku failed" }
                     if (problem == null) return@launch
-                    android.util.Log.w("GTV", "Shizuku install failed ($problem); using the normal installer")
+                    android.util.Log.w("HouseTuner", "Shizuku install failed ($problem); using the normal installer")
                     if (!updater.canInstall()) {
                         installAfterPermission = true
                         _launch.tryEmit(updater.permissionIntent())

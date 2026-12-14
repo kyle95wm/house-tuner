@@ -101,7 +101,7 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
                     }
                 }
                 .focusable()
-                .then(if (seekFocused) Modifier.border(2.dp, Gtv.Gold, RoundedCornerShape(8.dp)) else Modifier)
+                .then(if (seekFocused) Modifier.border(2.dp, Tuner.Gold, RoundedCornerShape(8.dp)) else Modifier)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
             val (fraction, left, right) = when {
@@ -129,7 +129,7 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
                         on != null -> on.title
                         else -> ch.name
                     },
-                    color = Gtv.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    color = Tuner.Text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
                 Text(
@@ -139,17 +139,17 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
                         cu != null -> "Catch-up"
                         else -> "● LIVE"
                     },
-                    color = if (cu == null && !paused) Color(0xFFE5484D) else Gtv.Gold,
+                    color = if (cu == null && !paused) Color(0xFFE5484D) else Tuner.Gold,
                     fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 )
             }
             Spacer(Modifier.height(6.dp))
             Box(Modifier.fillMaxWidth().height(if (seekFocused) 8.dp else 5.dp).background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(4.dp))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(Gtv.Gold, RoundedCornerShape(4.dp)))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(Tuner.Gold, RoundedCornerShape(4.dp)))
             }
             Spacer(Modifier.height(4.dp))
             Row {
-                Text(left, color = Gtv.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Text(left, color = Tuner.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 if (seekFocused) {
                     Text(
                         when {
@@ -157,10 +157,10 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
                             canRewind -> "◀ 10 s   ·   30 s ▶"
                             else -> "${ch.name} can't rewind (no catch-up)"
                         },
-                        color = Gtv.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f),
+                        color = Tuner.Muted, fontSize = 12.sp, modifier = Modifier.weight(1f),
                     )
                 }
-                Text(right, color = Gtv.Muted, fontSize = 12.sp)
+                Text(right, color = Tuner.Muted, fontSize = 12.sp)
             }
         }
         // ---- icons

@@ -3,9 +3,9 @@ import re
 import tempfile
 
 # app.main builds the app at import time, so these must be set before any import.
-os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="gtv-test-"))
+os.environ.setdefault("DATA_DIR", tempfile.mkdtemp(prefix="housetuner-test-"))
 # Pause-buffer recordings (and the startup clean-up of their folder) stay out of /var/tmp.
-os.environ.setdefault("TIMESHIFT_DIR", tempfile.mkdtemp(prefix="gtv-timeshift-test-"))
+os.environ.setdefault("TIMESHIFT_DIR", tempfile.mkdtemp(prefix="housetuner-timeshift-test-"))
 os.environ["ADMIN_PASSWORD"] = "test-admin-pw"
 
 import httpx  # noqa: E402

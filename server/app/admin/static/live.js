@@ -31,7 +31,7 @@
         const fresh = doc.getElementById(section.id);
         // Dress the fresh copy as the page dressed its own (phone labels, local times), so an
         // unchanged section compares equal and isn't rebuilt under your finger.
-        if (fresh) { window.gtvLabelTables?.(fresh); window.gtvLocalTimes?.(fresh); }
+        if (fresh) { window.housetunerLabelTables?.(fresh); window.housetunerLocalTimes?.(fresh); }
         if (fresh && fresh.innerHTML !== section.innerHTML) {
           // Keep expanded parts (a TV's event list) expanded.
           const open = [...section.querySelectorAll("details[open][id]")].map((d) => d.id);

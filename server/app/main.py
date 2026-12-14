@@ -38,7 +38,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 # httpx logs every request URL at INFO, and provider URLs contain the login: keep them out.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
-log = logging.getLogger("gtv.main")
+log = logging.getLogger("housetuner.main")
 _started_at = time.time()
 
 
@@ -96,7 +96,7 @@ def create_app(run_scheduler: bool = True) -> FastAPI:
     app.add_middleware(
         SessionMiddleware,
         secret_key=_session_secret(),
-        session_cookie="gtv_admin",
+        session_cookie="housetuner_admin",
         max_age=30 * 24 * 3600,
         same_site="lax",
         https_only=False,  # the server is HTTPS-only; False keeps the test client (plain http) working

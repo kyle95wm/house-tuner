@@ -16,7 +16,7 @@ from .db import session_scope
 from .models import ProviderFullEvent, ViewingSession
 from .streams.slots import slots
 
-log = logging.getLogger("gtv.stats")
+log = logging.getLogger("housetuner.stats")
 
 MIN_SECONDS = 10  # shorter is zapping past a channel, not watching it
 KEEP_DAYS = 365

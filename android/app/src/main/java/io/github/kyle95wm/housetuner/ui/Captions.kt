@@ -158,14 +158,14 @@ fun CaptionStyleOverlay(vm: AppViewModel, onClose: () -> Unit) {
     LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
     SidePanel(460) {
         Column(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Caption style", color = Gtv.Gold, fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            Text("Caption style", color = Tuner.Gold, fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
             Text(
                 if (saved == null) "Now: Google TV's caption settings" else "Saved on this TV, for every channel",
-                color = Gtv.Muted, fontSize = 14.sp,
+                color = Tuner.Muted, fontSize = 14.sp,
             )
             Spacer(Modifier.height(6.dp))
             CaptionPreview(saved, Modifier.size(396.dp, 130.dp))
-            if (!captionsOn) Text("Captions are off: press OK on CC to turn them on", color = Gtv.Muted, fontSize = 13.sp)
+            if (!captionsOn) Text("Captions are off: press OK on CC to turn them on", color = Tuner.Muted, fontSize = 13.sp)
             Spacer(Modifier.height(6.dp))
             ROWS.forEachIndexed { i, row ->
                 val cur = row.get(look).coerceIn(row.options.indices)
@@ -188,8 +188,8 @@ fun CaptionStyleOverlay(vm: AppViewModel, onClose: () -> Unit) {
             }
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GtvButton("Done", onClose)
-                if (saved != null) GtvButton("Use Google TV's", { vm.setCaptionLook(null) })
+                TunerButton("Done", onClose)
+                if (saved != null) TunerButton("Use Google TV's", { vm.setCaptionLook(null) })
             }
         }
     }
@@ -202,7 +202,7 @@ private fun CaptionPreview(look: CaptionLook?, modifier: Modifier) {
     Box(
         modifier.clip(RoundedCornerShape(10.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF3A6EA5), Color(0xFF8BB8D8), Color(0xFF4E7D3A))))
-            .border(1.dp, Gtv.Gold.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
+            .border(1.dp, Tuner.Gold.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center,
     ) {
         AndroidView(

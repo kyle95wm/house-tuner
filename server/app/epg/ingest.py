@@ -20,7 +20,7 @@ from ..useragents import user_agent_for
 from . import store
 from .xmltv import GuideChannel, Programme, name_key, parse
 
-log = logging.getLogger("gtv.epg")
+log = logging.getLogger("housetuner.epg")
 
 REFRESH_HOURS = 12
 RETRY_MINUTES = 30  # after a failed fetch

@@ -18,7 +18,7 @@ class CertificateChanged : CertificateException("The server's certificate has ch
 /**
  * HTTP clients:
  *  - [server]: talks only to the House Tuner server and trusts ONLY its certificate: the
- *    ones built into the app (res/raw/gtv_server.pem and gtv_standby.pem, copied from the
+ *    ones built into the app (res/raw/housetuner_server.pem and housetuner_standby.pem, copied from the
  *    servers by deploy/fetch-cert.sh), or, for an app that finds its own server, the one
  *    that server gave when it was chosen (see [Servers]).
  *  - [public]: providers' streams and channel logos, with normal certificate checks.
@@ -74,7 +74,7 @@ class Net(context: Context, private val prefs: Prefs = Prefs(context)) {
 private fun builtInTrust(context: Context): X509TrustManager {
     val keyStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
         load(null, null)
-        for (name in listOf("gtv_server", "gtv_standby")) {
+        for (name in listOf("housetuner_server", "housetuner_standby")) {
             val id = context.resources.getIdentifier(name, "raw", context.packageName)
             if (id == 0) continue
             val cert = context.resources.openRawResource(id).use { CertificateFactory.getInstance("X.509").generateCertificate(it) }

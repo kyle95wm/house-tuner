@@ -94,9 +94,9 @@ fun Intro(ready: () -> Boolean, onDone: () -> Unit) {
                     Text(
                         buildAnnotatedString {
                             append(Brand.LEAD)
-                            withStyle(SpanStyle(color = Gtv.Gold)) { append(Brand.TAIL) }
+                            withStyle(SpanStyle(color = Tuner.Gold)) { append(Brand.TAIL) }
                         },
-                        color = Gtv.Text, fontSize = 64.sp, fontWeight = FontWeight.Bold, softWrap = false,
+                        color = Tuner.Text, fontSize = 64.sp, fontWeight = FontWeight.Bold, softWrap = false,
                     )
                 }
             }
@@ -115,11 +115,11 @@ private fun DrawScope.drawMark(t: Float) {
     val g = part(t, 0.2f, 0.6f)
     val play = part(t, 0.5f, 0.68f)
     scale(size.width / 100f, size.height / 100f, pivot = Offset.Zero) {
-        trace(ROOF, roof, Gtv.Gold)
-        trace(G, g, Gtv.Muted)
+        trace(ROOF, roof, Tuner.Gold)
+        trace(G, g, Tuner.Muted)
         if (play > 0f) scale(play, play, pivot = Offset(48f, 64f)) {
-            drawPath(PLAY, Gtv.Gold)
-            drawPath(PLAY, Gtv.Gold, style = Stroke(2f, join = StrokeJoin.Round))
+            drawPath(PLAY, Tuner.Gold)
+            drawPath(PLAY, Tuner.Gold, style = Stroke(2f, join = StrokeJoin.Round))
         }
     }
 }

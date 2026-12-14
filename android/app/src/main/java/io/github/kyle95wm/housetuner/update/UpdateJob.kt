@@ -76,7 +76,7 @@ class UpdateJobService : JobService() {
             try {
                 runOnce(applicationContext)
             } catch (e: Exception) {
-                Log.w("GTV", "Background update check failed: ${e.message}")
+                Log.w("HouseTuner", "Background update check failed: ${e.message}")
             } finally {
                 jobFinished(params, false)
             }
@@ -102,7 +102,7 @@ class UpdateJobService : JobService() {
                 .setPeriodic(EVERY_MS)
                 .setPersisted(true)
                 .build()
-            runCatching { js.schedule(job) }.onFailure { Log.w("GTV", "Couldn't schedule update checks: ${it.message}") }
+            runCatching { js.schedule(job) }.onFailure { Log.w("HouseTuner", "Couldn't schedule update checks: ${it.message}") }
         }
 
         suspend fun runOnce(context: Context) {
@@ -121,7 +121,7 @@ class UpdateJobService : JobService() {
             if (!updater.isNewer(r) || !r.autoInstall) return
             val viaShizuku = shizuku.granted()
             if (!viaShizuku && !updater.canUpdateSilently()) return // would need someone to press Install
-            Log.i("GTV", "Installing ${r.versionName} in the background")
+            Log.i("HouseTuner", "Installing ${r.versionName} in the background")
             val apk = updater.download(r) {}
             if (AppVisibility.onScreen) return // opened meanwhile: it takes over from here
             prefs.reopenAfterUpdate = false

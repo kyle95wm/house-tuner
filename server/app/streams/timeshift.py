@@ -45,10 +45,10 @@ from urllib.parse import urljoin
 from .hls_relay import HlsRelay, RelayError, _is_m3u, _m3u_body, lacks_sound
 from .proxy import Segmenter, Upstream
 
-log = logging.getLogger("gtv.timeshift")
+log = logging.getLogger("housetuner.timeshift")
 
 # Where recordings go: TIMESHIFT_DIR, else a folder inside the container.
-ROOT = Path(os.environ.get("TIMESHIFT_DIR") or "/var/tmp/gtv-timeshift")
+ROOT = Path(os.environ.get("TIMESHIFT_DIR") or "/var/tmp/housetuner-timeshift")
 MAX_SHIFT_S = 3 * 3600
 MAX_TOTAL_BYTES = 20 * 1024 ** 3
 MIN_FREE_BYTES = 5 * 1024 ** 3

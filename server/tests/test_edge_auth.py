@@ -79,7 +79,7 @@ def test_revoking_a_browser_signs_its_person_out_so_a_new_cookie_cant_undo_it(we
     r = web.post_form(f"/admin/devices/{device_id}", {"action": "revoke"})
     assert r.status_code == 303
     assert "signed out on every browser" in web.get(r.headers["location"]).text
-    bob.cookies.delete("gtv_watch")
+    bob.cookies.delete("housetuner_watch")
     assert wtune(bob).status_code == 401  # must sign in again (or be disabled to stay out)
 
 
@@ -247,7 +247,7 @@ def test_a_handoff_from_the_other_server_goes_straight_in(web, monkeypatch):
 def test_upgrade_rebuilds_users_with_autoincrement_and_keeps_everything(tmp_path):
     from app.db import init_db
 
-    path = tmp_path / "gtv.db"
+    path = tmp_path / "housetuner.db"
     init_db(f"sqlite:///{path}")
     con = sqlite3.connect(path)
     con.execute("PRAGMA foreign_keys=OFF")

@@ -71,7 +71,7 @@ fun HudIconButton(
                 Canvas(Modifier.size(24.dp)) { drawHudIcon(icon, c, active) }
                 if (badge) Box(
                     Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp).size(9.dp)
-                        .background(if (focused) Gtv.Navy else Gtv.Gold, RoundedCornerShape(5.dp)),
+                        .background(if (focused) Tuner.Navy else Tuner.Gold, RoundedCornerShape(5.dp)),
                 )
             }
         }
@@ -91,10 +91,10 @@ private fun Tooltip(text: String) {
         Box(
             Modifier
                 .background(Color(0xFF0B1220), RoundedCornerShape(6.dp))
-                .border(1.dp, Gtv.Gold.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                .border(1.dp, Tuner.Gold.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
         ) {
-            Text(text, color = Gtv.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(text, color = Tuner.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
     }
 }
@@ -124,7 +124,7 @@ private fun DrawScope.drawHudIcon(icon: HudIcon, c: Color, active: Boolean) {
             if (active) drawRoundRect(c, tl, sz, CornerRadius(w * 0.12f))
             else drawRoundRect(c, tl, sz, CornerRadius(w * 0.12f), style = line)
             // On a filled screen the lines take the button's own colour (gold when focused).
-            val ink = if (!active) c else if (c == Gtv.Navy) Gtv.Gold else Gtv.Row
+            val ink = if (!active) c else if (c == Tuner.Navy) Tuner.Gold else Tuner.Row
             drawLine(ink, Offset(w * 0.2f, h * 0.45f), Offset(w * 0.42f, h * 0.45f), sw, StrokeCap.Round)
             drawLine(ink, Offset(w * 0.54f, h * 0.45f), Offset(w * 0.8f, h * 0.45f), sw, StrokeCap.Round)
             drawLine(ink, Offset(w * 0.2f, h * 0.62f), Offset(w * 0.6f, h * 0.62f), sw, StrokeCap.Round)

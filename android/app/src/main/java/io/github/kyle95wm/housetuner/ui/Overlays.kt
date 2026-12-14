@@ -78,17 +78,17 @@ private val RowShape = RoundedCornerShape(8.dp)
 internal fun SidePanel(width: Int, content: @Composable () -> Unit) {
     Box(
         Modifier.fillMaxHeight().width(width.dp)
-            .background(Brush.horizontalGradient(listOf(Gtv.PanelSolid, Gtv.Panel, Color(0xCC0E1320)))),
+            .background(Brush.horizontalGradient(listOf(Tuner.PanelSolid, Tuner.Panel, Color(0xCC0E1320)))),
     ) { content() }
 }
 
 @Composable
 private fun Title(text: String, modifier: Modifier = Modifier) {
-    Text(text, color = Gtv.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = modifier)
+    Text(text, color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = modifier)
 }
 
 @Composable
-fun GtvButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun TunerButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         onClick = onClick,
         modifier = modifier,
@@ -123,8 +123,8 @@ internal fun ListRow(
         shape = ClickableSurfaceDefaults.shape(RowShape),
         colors = if (highlighted) {
             ClickableSurfaceDefaults.colors(
-                containerColor = Gtv.Row, contentColor = Gtv.Text,
-                focusedContainerColor = Gtv.Gold, focusedContentColor = Gtv.Navy,
+                containerColor = Tuner.Row, contentColor = Tuner.Text,
+                focusedContainerColor = Tuner.Gold, focusedContentColor = Tuner.Navy,
             )
         } else rowColors(),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
@@ -193,7 +193,7 @@ fun HudButtons(
                 }
             },
         ) {
-            Text("▲", color = Gtv.Muted, fontSize = 14.sp, modifier = Modifier.padding(end = 2.dp))
+            Text("▲", color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.padding(end = 2.dp))
             // Icons; each shows its name above it while focused.
             HudIconButton(HudIcon.Guide, "Guide", onChannels, Modifier.focusRequester(first))
             HudIconButton(HudIcon.Search, "Search", onSearch)
@@ -214,7 +214,7 @@ fun HudButtons(
             HudIconButton(HudIcon.Previous, "Previous channel", onPrevious)
             HudIconButton(HudIcon.Info, "Info", onInfo)
             if (updateAvailable) HudIconButton(HudIcon.Update, "Update available", onUpdate, badge = true)
-            if (recent.isNotEmpty()) Text("▼ Recent", color = Gtv.Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 6.dp))
+            if (recent.isNotEmpty()) Text("▼ Recent", color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 6.dp))
         }
         // Down from the buttons: the last channels this TV watched, from any provider. Up hides them.
         if (recent.isNotEmpty() && showRecent) {
@@ -338,8 +338,8 @@ fun SearchOverlay(
                     value = query,
                     onValueChange = { query = it.take(60) },
                     singleLine = true,
-                    textStyle = TextStyle(color = Gtv.Text, fontSize = 22.sp),
-                    cursorBrush = SolidColor(Gtv.Gold),
+                    textStyle = TextStyle(color = Tuner.Text, fontSize = 22.sp),
+                    cursorBrush = SolidColor(Tuner.Gold),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = {
                         vm.rememberSearch(query)
@@ -368,11 +368,11 @@ fun SearchOverlay(
                                 true
                             } else false
                         }
-                        .background(Gtv.Row, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+                        .background(Tuner.Row, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
                     decorationBox = { inner ->
                         if (query.isEmpty()) Text(
                             "Programme or channel",
-                            color = Gtv.Muted, fontSize = 22.sp,
+                            color = Tuner.Muted, fontSize = 22.sp,
                         )
                         inner()
                     },
@@ -382,7 +382,7 @@ fun SearchOverlay(
             LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                 if (query.isBlank()) {
                     if (recentSearches.isEmpty()) {
-                        item { Text("Search channels, or programmes on now, coming up, or from the last few days (catch-up).", color = Gtv.Muted, fontSize = 16.sp, modifier = Modifier.padding(8.dp)) }
+                        item { Text("Search channels, or programmes on now, coming up, or from the last few days (catch-up).", color = Tuner.Muted, fontSize = 16.sp, modifier = Modifier.padding(8.dp)) }
                     } else {
                         item { SectionLabel("Recent searches") }
                         items(recentSearches, key = { "r:$it" }) { r ->
@@ -394,7 +394,7 @@ fun SearchOverlay(
                         }
                         item(key = "clear") {
                             ListRow(onClick = { vm.clearSearches(); refocusQuietly() }, height = 44) {
-                                Text("Clear all", fontSize = 16.sp, color = Gtv.Muted)
+                                Text("Clear all", fontSize = 16.sp, color = Tuner.Muted)
                             }
                         }
                     }
@@ -433,15 +433,15 @@ fun SearchOverlay(
                             Spacer(Modifier.width(12.dp))
                             Text(ch.name, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             // On the gold focused row grey vanishes: go navy there, like ProgrammeResult does.
-                            val focused = LocalContentColor.current == Gtv.Navy
+                            val focused = LocalContentColor.current == Tuner.Navy
                             val where = listOfNotNull(index.categoryFor(ch)?.title, index.providerName(ch).takeIf { it.isNotBlank() })
                             Text(where.joinToString("  ·  "), fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-                                overflow = TextOverflow.Ellipsis, color = if (focused) Gtv.Navy else Gtv.Muted,
+                                overflow = TextOverflow.Ellipsis, color = if (focused) Tuner.Navy else Tuner.Muted,
                                 modifier = Modifier.padding(start = 12.dp).widthIn(max = 420.dp))
                         }
                     }
                     if (channels.isEmpty() && query.trim().isNotEmpty()) {
-                        item { Text("No channels match \"$query\".", color = Gtv.Muted, fontSize = 17.sp, modifier = Modifier.padding(14.dp)) }
+                        item { Text("No channels match \"$query\".", color = Tuner.Muted, fontSize = 17.sp, modifier = Modifier.padding(14.dp)) }
                     }
                 } else {
                     if (!h.isNullOrEmpty()) {
@@ -454,10 +454,10 @@ fun SearchOverlay(
                         }
                     }
                     when {
-                        query.trim().length < 2 -> item { Text("Type a little more to search programmes.", color = Gtv.Muted, fontSize = 16.sp, modifier = Modifier.padding(12.dp)) }
-                        searching && h.isNullOrEmpty() -> item { Text("Searching the guide…", color = Gtv.Muted, fontSize = 16.sp, modifier = Modifier.padding(12.dp)) }
-                        h == null -> item { Text("Couldn't search the guide right now.", color = Gtv.Muted, fontSize = 16.sp, modifier = Modifier.padding(12.dp)) }
-                        h.isEmpty() -> item { Text("No programmes match \"$query\".", color = Gtv.Muted, fontSize = 17.sp, modifier = Modifier.padding(14.dp)) }
+                        query.trim().length < 2 -> item { Text("Type a little more to search programmes.", color = Tuner.Muted, fontSize = 16.sp, modifier = Modifier.padding(12.dp)) }
+                        searching && h.isNullOrEmpty() -> item { Text("Searching the guide…", color = Tuner.Muted, fontSize = 16.sp, modifier = Modifier.padding(12.dp)) }
+                        h == null -> item { Text("Couldn't search the guide right now.", color = Tuner.Muted, fontSize = 16.sp, modifier = Modifier.padding(12.dp)) }
+                        h.isEmpty() -> item { Text("No programmes match \"$query\".", color = Tuner.Muted, fontSize = 17.sp, modifier = Modifier.padding(14.dp)) }
                     }
                 }
             }
@@ -475,9 +475,9 @@ private fun SearchTabButton(label: String, count: String, selected: Boolean, mod
         modifier = modifier.onFocusChanged { if (it.isFocused) onSelect() },
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(22.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (selected) Gtv.Row else androidx.compose.ui.graphics.Color.Transparent,
-            contentColor = if (selected) Gtv.Gold else Gtv.Muted,
-            focusedContainerColor = Gtv.Gold, focusedContentColor = Gtv.Navy,
+            containerColor = if (selected) Tuner.Row else androidx.compose.ui.graphics.Color.Transparent,
+            contentColor = if (selected) Tuner.Gold else Tuner.Muted,
+            focusedContainerColor = Tuner.Gold, focusedContentColor = Tuner.Navy,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
     ) {
@@ -491,7 +491,7 @@ private fun SearchTabButton(label: String, count: String, selected: Boolean, mod
 
 @Composable
 private fun SectionLabel(text: String) {
-    Text(text, color = Gtv.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 4.dp))
+    Text(text, color = Tuner.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 4.dp))
 }
 
 /** A programme found by search: channel logo, title and episode, channel and when. */
@@ -499,8 +499,8 @@ private fun SectionLabel(text: String) {
 private fun ProgrammeResult(vm: AppViewModel, ch: Channel, hit: SearchHit, nowS: Long, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val p = hit.programme
     ListRow(onClick = onClick, height = 70, modifier = modifier) {
-        val focused = LocalContentColor.current == Gtv.Navy
-        val muted = if (focused) Gtv.Navy else Gtv.Muted
+        val focused = LocalContentColor.current == Tuner.Navy
+        val muted = if (focused) Tuner.Navy else Tuner.Muted
         Box(Modifier.size(48.dp, 30.dp), contentAlignment = Alignment.Center) {
             if (ch.logo.isNotBlank()) AsyncImage(model = ch.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.fillMaxSize())
         }
@@ -517,7 +517,7 @@ private fun ProgrammeResult(vm: AppViewModel, ch: Channel, hit: SearchHit, nowS:
             p.isOn(nowS) -> Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(120.dp)) {
                 Text("On now", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
-                ProgressBar(p.progress(nowS), Modifier.fillMaxWidth(), color = if (focused) Gtv.Navy else Gtv.Gold)
+                ProgressBar(p.progress(nowS), Modifier.fillMaxWidth(), color = if (focused) Tuner.Navy else Tuner.Gold)
             }
             hit.catchup -> Text("⟲ Watch", fontSize = 14.sp, fontWeight = FontWeight.Bold)
             else -> Text("in ${untilText(p.start - nowS)}", fontSize = 14.sp, color = muted)
@@ -573,20 +573,20 @@ fun InfoOverlay(vm: AppViewModel, channel: Channel?, onClose: () -> Unit, modifi
     LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
     Column(
         modifier.padding(32.dp).fillMaxWidth()
-            .background(Gtv.Panel, RoundedCornerShape(14.dp)).padding(horizontal = 28.dp, vertical = 22.dp),
+            .background(Tuner.Panel, RoundedCornerShape(14.dp)).padding(horizontal = 28.dp, vertical = 22.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
             if (channel != null && channel.logo.isNotBlank()) {
                 AsyncImage(model = channel.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.size(96.dp, 60.dp))
             }
-            Text(channel?.name ?: "", color = Gtv.Text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold,
+            Text(channel?.name ?: "", color = Tuner.Text, fontSize = 28.sp, fontWeight = FontWeight.SemiBold,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         val nowS = rememberNowS()
         val (on, next) = nowNextOf(vm, channel, nowS)
         NowNextDetails(on, next, nowS, descriptionLines = 8)
-        GtvButton("Close", onClose, Modifier.focusRequester(first))
+        TunerButton("Close", onClose, Modifier.focusRequester(first))
     }
 }
 
@@ -608,8 +608,8 @@ fun FavouritesOverlay(
     SidePanel(640) {
         Column(Modifier.fillMaxSize().padding(40.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Title("Favourites")
-            Text(channel.name, color = Gtv.Text, fontSize = 18.sp)
-            Text("Shows on every TV that uses these favourites.", color = Gtv.Muted, fontSize = 14.sp)
+            Text(channel.name, color = Tuner.Text, fontSize = 18.sp)
+            Text("Shows on every TV that uses these favourites.", color = Tuner.Muted, fontSize = 14.sp)
             Spacer(Modifier.height(10.dp))
             groups.forEachIndexed { i, g ->
                 val on = channel.id in g.channelIds
@@ -630,7 +630,7 @@ fun FavouritesOverlay(
                 Text("Manage groups…", fontSize = 18.sp)
             }
             Spacer(Modifier.height(10.dp))
-            GtvButton("Done", onClose)
+            TunerButton("Done", onClose)
         }
     }
 }
@@ -652,13 +652,13 @@ fun NewGroupOverlay(
     SidePanel(640) {
         Column(Modifier.fillMaxSize().padding(40.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Title(title)
-            Text("For $providerName channels. It will show as \"$providerName · ${name.ifBlank { "…" }}\".", color = Gtv.Muted, fontSize = 15.sp)
+            Text("For $providerName channels. It will show as \"$providerName · ${name.ifBlank { "…" }}\".", color = Tuner.Muted, fontSize = 15.sp)
             BasicTextField(
                 value = name,
                 onValueChange = { name = it.take(60) },
                 singleLine = true,
-                textStyle = TextStyle(color = Gtv.Text, fontSize = 22.sp),
-                cursorBrush = SolidColor(Gtv.Gold),
+                textStyle = TextStyle(color = Tuner.Text, fontSize = 22.sp),
+                cursorBrush = SolidColor(Tuner.Gold),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onCreate(name) }),
                 modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus)
@@ -667,15 +667,15 @@ fun NewGroupOverlay(
                         if (ev.key != androidx.compose.ui.input.key.Key.DirectionCenter) false
                         else { if (ev.type == androidx.compose.ui.input.key.KeyEventType.KeyUp) keyboard?.show(); true }
                     }
-                    .background(Gtv.Row, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
+                    .background(Tuner.Row, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
                 decorationBox = { inner ->
-                    if (name.isEmpty()) Text("e.g. Sports", color = Gtv.Muted, fontSize = 22.sp)
+                    if (name.isEmpty()) Text("e.g. Sports", color = Tuner.Muted, fontSize = 22.sp)
                     inner()
                 },
             )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GtvButton(confirmLabel, { if (name.isNotBlank()) onCreate(name) })
-                GtvButton("Cancel", onClose)
+                TunerButton(confirmLabel, { if (name.isNotBlank()) onCreate(name) })
+                TunerButton("Cancel", onClose)
             }
         }
     }
@@ -708,12 +708,12 @@ private fun RecentTile(
             }
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                val focused = LocalContentColor.current == Gtv.Navy
+                val focused = LocalContentColor.current == Tuner.Navy
                 OneLine(ch.name, scroll = focused, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                OneLine(on?.title ?: "", scroll = focused, fontSize = 13.sp, color = if (focused) Gtv.Navy else Gtv.Muted)
+                OneLine(on?.title ?: "", scroll = focused, fontSize = 13.sp, color = if (focused) Tuner.Navy else Tuner.Muted)
                 if (on != null) {
                     Spacer(Modifier.height(4.dp))
-                    ProgressBar(on.progress(nowS), Modifier.fillMaxWidth(), color = if (focused) Gtv.Navy else Gtv.Gold)
+                    ProgressBar(on.progress(nowS), Modifier.fillMaxWidth(), color = if (focused) Tuner.Navy else Tuner.Gold)
                 }
             }
         }

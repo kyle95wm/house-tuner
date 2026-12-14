@@ -30,7 +30,7 @@ import httpx
 
 from .hls_relay import HlsRelay
 
-log = logging.getLogger("gtv.proxy")
+log = logging.getLogger("housetuner.proxy")
 
 TS = 188
 SYNC = 0x47

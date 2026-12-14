@@ -184,7 +184,7 @@ internal fun GroupList(
                 when (row) {
                     is HeadingRow -> Text(
                         row.text,
-                        color = Gtv.Muted,
+                        color = Tuner.Muted,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(start = 14.dp, top = if (row.first) 0.dp else 12.dp, bottom = 2.dp),
@@ -197,9 +197,9 @@ internal fun GroupList(
                             .then(if (row.key == jumpKey) Modifier.focusRequester(jumpFocus) else Modifier)
                             .onFocusChanged { if (it.isFocused) focusedKey = row.key },
                     ) {
-                        Text("Provider", fontSize = 14.sp, color = if (LocalContentColor.current == Gtv.Navy) Gtv.Navy else Gtv.Muted,
+                        Text("Provider", fontSize = 14.sp, color = if (LocalContentColor.current == Tuner.Navy) Tuner.Navy else Tuner.Muted,
                             modifier = Modifier.width(80.dp))
-                        OneLine(row.label, scroll = LocalContentColor.current == Gtv.Navy, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        OneLine(row.label, scroll = LocalContentColor.current == Tuner.Navy, fontSize = 17.sp, modifier = Modifier.weight(1f))
                     }
                     is FolderRow -> ListRow(
                         // OK opens or closes the folder; the lists in it show indented below.
@@ -209,8 +209,8 @@ internal fun GroupList(
                             .onFocusChanged { if (it.isFocused) focusedKey = row.key },
                     ) {
                         Text(if (row.open) "▾" else "▸", fontSize = 15.sp, modifier = Modifier.width(22.dp))
-                        OneLine(row.title, scroll = LocalContentColor.current == Gtv.Navy, fontSize = 17.sp, modifier = Modifier.weight(1f))
-                        Text("${row.lists} lists", fontSize = 14.sp, color = Gtv.Muted)
+                        OneLine(row.title, scroll = LocalContentColor.current == Tuner.Navy, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                        Text("${row.lists} lists", fontSize = 14.sp, color = Tuner.Muted)
                     }
                     is ListItemRow -> {
                         val l = lists[row.i]
@@ -226,8 +226,8 @@ internal fun GroupList(
                         ) {
                             // In a folder, just the group's own name (the folder row says the rest).
                             OneLine(if (row.inFolder) l.favGroup?.name ?: l.title else l.title,
-                                scroll = LocalContentColor.current == Gtv.Navy, fontSize = 17.sp, modifier = Modifier.weight(1f))
-                            Text("${l.channels.size}", fontSize = 14.sp, color = Gtv.Muted)
+                                scroll = LocalContentColor.current == Tuner.Navy, fontSize = 17.sp, modifier = Modifier.weight(1f))
+                            Text("${l.channels.size}", fontSize = 14.sp, color = Tuner.Muted)
                         }
                     }
                 }
@@ -307,25 +307,25 @@ private fun ChannelColumn(
                 }
                 val who = watchers[ch.id]
                 if (who == null) {
-                    OneLine(ch.name, scroll = LocalContentColor.current == Gtv.Navy, fontSize = 18.sp, modifier = Modifier.weight(1f))
+                    OneLine(ch.name, scroll = LocalContentColor.current == Tuner.Navy, fontSize = 18.sp, modifier = Modifier.weight(1f))
                 } else {
-                    val focused = LocalContentColor.current == Gtv.Navy
+                    val focused = LocalContentColor.current == Tuner.Navy
                     Column(Modifier.weight(1f)) {
                         OneLine(ch.name, scroll = focused, fontSize = 17.sp)
-                        Text(who, fontSize = 13.sp, color = if (focused) Gtv.Navy else Gtv.Gold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(who, fontSize = 13.sp, color = if (focused) Tuner.Navy else Tuner.Gold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (showNow) {
                     val on = guide[ch.id].nowAndNext(nowS).first
                     Spacer(Modifier.width(12.dp))
                     // Row colours follow focus (dark text on the gold highlight).
-                    val focused = LocalContentColor.current == Gtv.Navy
+                    val focused = LocalContentColor.current == Tuner.Navy
                     Column(Modifier.weight(1.3f)) {
-                        OneLine(on?.title ?: "", scroll = focused, fontSize = 15.sp, color = if (focused) Gtv.Navy else Gtv.Muted)
-                        if (on != null) ProgressBar(on.progress(nowS), Modifier.fillMaxWidth(0.6f).padding(top = 2.dp), color = if (focused) Gtv.Navy else Gtv.Gold)
+                        OneLine(on?.title ?: "", scroll = focused, fontSize = 15.sp, color = if (focused) Tuner.Navy else Tuner.Muted)
+                        if (on != null) ProgressBar(on.progress(nowS), Modifier.fillMaxWidth(0.6f).padding(top = 2.dp), color = if (focused) Tuner.Navy else Tuner.Gold)
                     }
                 }
-                if (ch.id in favouriteIds) Text("★", fontSize = 16.sp, color = Gtv.Gold)
+                if (ch.id in favouriteIds) Text("★", fontSize = 16.sp, color = Tuner.Gold)
                 if (ch.id == current?.id) Text("  ▶", fontSize = 14.sp)
             }
         }
@@ -411,8 +411,8 @@ fun ChannelDrawer(
 @Composable
 internal fun PanelHeading(title: String, hint: String) {
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
-        Text(title, color = Gtv.Gold, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        Text(title, color = Tuner.Gold, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text(hint, color = Gtv.Muted, fontSize = 13.sp)
+        Text(hint, color = Tuner.Muted, fontSize = 13.sp)
     }
 }

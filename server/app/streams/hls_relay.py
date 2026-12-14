@@ -25,7 +25,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-log = logging.getLogger("gtv.hls")
+log = logging.getLogger("housetuner.hls")
 
 PLAYLIST_TTL_S = 1.0
 SEGMENT_TTL_S = 60.0

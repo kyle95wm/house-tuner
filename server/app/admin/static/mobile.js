@@ -14,7 +14,7 @@
       }
     }
   }
-  window.gtvLabelTables = label;
+  window.housetunerLabelTables = label;
   label(document);
   // The menu starts open on wide screens (shown as a row) and closed on phones.
   const menu = document.querySelector("details.menu");
@@ -26,10 +26,10 @@
 // <time data-ts="epoch seconds">: show in this phone's or computer's own time zone.
 (function () {
   const fmt = new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
-  window.gtvLocalTimes = function (root) {
+  window.housetunerLocalTimes = function (root) {
     for (const t of (root || document).querySelectorAll("time[data-ts]")) {
       t.textContent = fmt.format(new Date(Number(t.dataset.ts) * 1000));
     }
   };
-  window.gtvLocalTimes();
+  window.housetunerLocalTimes();
 })();

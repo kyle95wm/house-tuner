@@ -226,7 +226,7 @@ fun GridOverlay(
                 Offset(GuideLayout.previewX.toPx(), GuideLayout.previewY.toPx()),
                 Size(GuideLayout.previewW.toPx(), GuideLayout.previewH.toPx()),
             )
-            clipPath(Path().apply { addRect(hole) }, ClipOp.Difference) { drawRect(Gtv.PanelSolid) }
+            clipPath(Path().apply { addRect(hole) }, ClipOp.Difference) { drawRect(Tuner.PanelSolid) }
         }
             .focusRequester(focus)
             .focusable()
@@ -273,8 +273,8 @@ fun GridOverlay(
     ) {
         Column(Modifier.fillMaxSize().padding(start = GuideLayout.previewX, top = GuideLayout.previewY, end = 48.dp, bottom = 16.dp)) {
             Row(Modifier.height(GuideLayout.previewH)) {
-                Box(Modifier.size(GuideLayout.previewW, GuideLayout.previewH).border(1.dp, Gtv.Row), contentAlignment = Alignment.Center) {
-                    if (current == null) Text("Nothing playing", color = Gtv.Muted, fontSize = 16.sp)
+                Box(Modifier.size(GuideLayout.previewW, GuideLayout.previewH).border(1.dp, Tuner.Row), contentAlignment = Alignment.Center) {
+                    if (current == null) Text("Nothing playing", color = Tuner.Muted, fontSize = 16.sp)
                 }
                 Spacer(Modifier.width(32.dp))
                 GridDetails(vm, index, fch, fc?.programme, current, nowS, Modifier.weight(1f).fillMaxHeight())
@@ -296,7 +296,7 @@ fun GridOverlay(
                 // Now: a gold line down the grid.
                 if (nowS in winStart until winEnd) {
                     val x = GridLayout.channelW + GridLayout.timeW * ((nowS - winStart).toFloat() / GridLayout.WINDOW_S)
-                    Box(Modifier.offset(x = x).width(2.dp).fillMaxHeight().background(Gtv.Gold.copy(alpha = 0.55f)))
+                    Box(Modifier.offset(x = x).width(2.dp).fillMaxHeight().background(Tuner.Gold.copy(alpha = 0.55f)))
                 }
             }
         }
@@ -307,8 +307,8 @@ fun GridOverlay(
             exit = slideOutHorizontally { -it },
         ) {
             Column(
-                Modifier.fillMaxHeight().width(440.dp).background(Gtv.PanelSolid)
-                    .border(1.dp, Gtv.Row).padding(start = 24.dp, top = 28.dp, end = 16.dp, bottom = 16.dp),
+                Modifier.fillMaxHeight().width(440.dp).background(Tuner.PanelSolid)
+                    .border(1.dp, Tuner.Row).padding(start = 24.dp, top = 28.dp, end = 16.dp, bottom = 16.dp),
             ) {
                 PanelHeading("Groups", "OK to open · Back twice to exit")
                 GroupList(vm, index, list?.key, rowHeight = 46) { chosenKey = it; drawer = false }
@@ -324,13 +324,13 @@ private fun TimeHeader(list: ChannelList?, winStart: Long, nowS: Long) {
         val today = SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(nowS * 1000))
         Text(
             (if (day == today) "Today" else day) + (list?.let { " · ${it.title}" } ?: ""),
-            color = Gtv.Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = Tuner.Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.width(GridLayout.channelW).padding(end = 8.dp),
         )
         Box(Modifier.width(GridLayout.timeW).fillMaxHeight().clipToBounds()) {
             for (k in 0 until (GridLayout.WINDOW_S / GridLayout.STEP_S).toInt()) {
                 val t = winStart + k * GridLayout.STEP_S
-                Text(clock(t), color = Gtv.Muted, fontSize = 12.sp,
+                Text(clock(t), color = Tuner.Muted, fontSize = 12.sp,
                     modifier = Modifier.offset(x = GridLayout.timeW * (k * GridLayout.STEP_S.toFloat() / GridLayout.WINDOW_S)).padding(start = 4.dp))
             }
         }
@@ -353,7 +353,7 @@ private fun GridRow(
     Row(Modifier.fillMaxWidth().height(GridLayout.rowH)) {
         Row(
             Modifier.width(GridLayout.channelW).fillMaxHeight().padding(end = 6.dp)
-                .background(if (focusedStart != null) Gtv.Row else Gtv.PanelSolid, RoundedCornerShape(6.dp))
+                .background(if (focusedStart != null) Tuner.Row else Tuner.PanelSolid, RoundedCornerShape(6.dp))
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -362,7 +362,7 @@ private fun GridRow(
             }
             Spacer(Modifier.width(8.dp))
             Column {
-                Text(ch.name + if (playing) "  ▶" else "", color = Gtv.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                Text(ch.name + if (playing) "  ▶" else "", color = Tuner.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 14.sp)
             }
         }
@@ -378,20 +378,20 @@ private fun GridRow(
                 val past = p != null && p.stop <= nowS
                 val on = p != null && p.isOn(nowS)
                 val bg = when {
-                    isFocused -> Gtv.Gold
-                    on -> Gtv.Row
-                    past -> Gtv.PanelSolid
-                    else -> Gtv.Row.copy(alpha = 0.6f)
+                    isFocused -> Tuner.Gold
+                    on -> Tuner.Row
+                    past -> Tuner.PanelSolid
+                    else -> Tuner.Row.copy(alpha = 0.6f)
                 }
                 val fg = when {
-                    isFocused -> Gtv.Navy
-                    past -> Gtv.Muted.copy(alpha = 0.7f)
-                    else -> Gtv.Text
+                    isFocused -> Tuner.Navy
+                    past -> Tuner.Muted.copy(alpha = 0.7f)
+                    else -> Tuner.Text
                 }
                 Box(
                     Modifier.offset(x = x).width((w - 3.dp).coerceAtLeast(2.dp)).fillMaxHeight()
                         .background(bg, RoundedCornerShape(6.dp))
-                        .then(if (past && !isFocused) Modifier.border(1.dp, Gtv.Row, RoundedCornerShape(6.dp)) else Modifier)
+                        .then(if (past && !isFocused) Modifier.border(1.dp, Tuner.Row, RoundedCornerShape(6.dp)) else Modifier)
                         .padding(horizontal = 8.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
@@ -418,32 +418,32 @@ private fun GridRow(
 private fun GridDetails(vm: AppViewModel, index: LineupIndex, ch: Channel?, p: Programme?, current: Channel?, nowS: Long, modifier: Modifier) {
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("TV Guide", color = Gtv.Gold, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text(clock(nowS), color = Gtv.Text, fontSize = 20.sp)
+            Text("TV Guide", color = Tuner.Gold, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text(clock(nowS), color = Tuner.Text, fontSize = 20.sp)
         }
         Spacer(Modifier.height(8.dp))
         if (ch == null) return@Column
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OneLine(ch.name, scroll = true, color = Gtv.Muted, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false))
-            Text(index.providerName(ch), color = Gtv.Muted, fontSize = 13.sp)
+            OneLine(ch.name, scroll = true, color = Tuner.Muted, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false))
+            Text(index.providerName(ch), color = Tuner.Muted, fontSize = 13.sp)
             if (ch.id == current?.id) Badge("▶ Playing")
         }
         Spacer(Modifier.height(8.dp))
         if (p == null) {
-            Text(if (ch.epgId.isBlank()) "No guide for this channel" else "No programme information", color = Gtv.Muted, fontSize = 18.sp)
+            Text(if (ch.epgId.isBlank()) "No guide for this channel" else "No programme information", color = Tuner.Muted, fontSize = 18.sp)
             return@Column
         }
-        OneLine(p.title, scroll = true, color = Gtv.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        if (p.detail.isNotBlank()) OneLine(p.detail, scroll = true, color = Gtv.Text, fontSize = 15.sp)
+        OneLine(p.title, scroll = true, color = Tuner.Text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        if (p.detail.isNotBlank()) OneLine(p.detail, scroll = true, color = Tuner.Text, fontSize = 15.sp)
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             val day = SimpleDateFormat("EEE", Locale.getDefault()).format(Date(p.start * 1000))
             val today = SimpleDateFormat("EEE", Locale.getDefault()).format(Date(nowS * 1000))
-            Text((if (day != today) "$day " else "") + timeRange(p), color = Gtv.Muted, fontSize = 14.sp)
+            Text((if (day != today) "$day " else "") + timeRange(p), color = Tuner.Muted, fontSize = 14.sp)
             when {
                 p.isOn(nowS) -> ProgressBar(p.progress(nowS), Modifier.width(140.dp))
                 p.stop <= nowS && ch.catchupDays > 0 -> Badge("⟲ Catch-up")
-                p.start > nowS -> Text("in ${formatIn(p.start - nowS)}", color = Gtv.Muted, fontSize = 14.sp)
+                p.start > nowS -> Text("in ${formatIn(p.start - nowS)}", color = Tuner.Muted, fontSize = 14.sp)
             }
         }
         if (p.start > nowS) {
@@ -451,12 +451,12 @@ private fun GridDetails(vm: AppViewModel, index: LineupIndex, ch: Channel?, p: P
             val set = reminders.any { it.channelId == ch.id && it.start == p.start }
             Text(
                 if (set) "🔔 Reminder set · OK cancels it" else "OK: remind me when it starts",
-                color = Gtv.Gold, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp),
+                color = Tuner.Gold, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp),
             )
         }
         if (p.description.isNotBlank()) {
             Spacer(Modifier.height(6.dp))
-            Text(p.description, color = Gtv.Muted, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(p.description, color = Tuner.Muted, fontSize = 14.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
     }
 }

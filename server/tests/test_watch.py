@@ -333,7 +333,7 @@ def test_handoff_signs_in_on_the_other_server_as_the_same_browser(web, monkeypat
     get_settings.cache_clear()
     assert 'other: "https://192.168.1.30:8789"' in web.get("/watch").text
     wtune(web)  # makes this browser's device
-    cookie = web.cookies.get("gtv_watch")
+    cookie = web.cookies.get("housetuner_watch")
     token = _page_token(web)
     assert token
     # A different browser session, as on the other server: nobody signed in.
@@ -342,7 +342,7 @@ def test_handoff_signs_in_on_the_other_server_as_the_same_browser(web, monkeypat
     assert other.get("/watch/api/lists").status_code == 401
     r = other.post("/watch/handoff", data={"token": token, "play": str(channel_id("101")), "why": "failover"})
     assert r.status_code == 303 and r.headers["location"] == f"/watch?play={channel_id('101')}&why=failover"
-    assert other.cookies.get("gtv_watch") == cookie  # same browser, so the same device and priority
+    assert other.cookies.get("housetuner_watch") == cookie  # same browser, so the same device and priority
     assert other.get("/watch/api/lists").status_code == 200
     assert other.get(f"/watch/api/channel/{channel_id('101')}").json()["name"] == "News One"
     get_settings.cache_clear()

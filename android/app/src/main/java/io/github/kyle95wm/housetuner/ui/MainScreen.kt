@@ -268,46 +268,46 @@ fun MainScreen(vm: AppViewModel) {
             Box(Modifier.fillMaxSize().background(Color(0xB3000000)))
         }
         if (stopped != null && overlay == Overlay.None) {
-            Box(Modifier.align(Alignment.Center).background(Gtv.PanelSolid, RoundedCornerShape(12.dp)).padding(32.dp)) {
+            Box(Modifier.align(Alignment.Center).background(Tuner.PanelSolid, RoundedCornerShape(12.dp)).padding(32.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stopped!!.title, color = Gtv.Text, fontSize = 24.sp)
+                    Text(stopped!!.title, color = Tuner.Text, fontSize = 24.sp)
                     stopped!!.note?.let {
-                        Text("“$it”", color = Gtv.Gold, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                        Text("“$it”", color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(vertical = 8.dp))
                     }
-                    Text("OK to watch again · Up/Down or Left to pick another channel", color = Gtv.Muted, fontSize = 16.sp)
+                    Text("OK to watch again · Up/Down or Left to pick another channel", color = Tuner.Muted, fontSize = 16.sp)
                 }
             }
         } else if (current == null && overlay == Overlay.None) {
-            Box(Modifier.align(Alignment.Center).background(Gtv.Panel, RoundedCornerShape(12.dp)).padding(28.dp)) {
+            Box(Modifier.align(Alignment.Center).background(Tuner.Panel, RoundedCornerShape(12.dp)).padding(28.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(if (index == null) "Loading channels…" else "No channels yet", color = Gtv.Text, fontSize = 24.sp)
+                    Text(if (index == null) "Loading channels…" else "No channels yet", color = Tuner.Text, fontSize = 24.sp)
                     if (index != null) Text(
                         "Ask whoever runs House Tuner to add a TV provider. Channels appear here by themselves.",
-                        color = Gtv.Muted,
+                        color = Tuner.Muted,
                         fontSize = 16.sp,
                     )
                 }
             }
         } else if (err != null && overlay == Overlay.None) {
-            Box(Modifier.align(Alignment.Center).background(Gtv.Panel, RoundedCornerShape(12.dp)).padding(28.dp)) {
+            Box(Modifier.align(Alignment.Center).background(Tuner.Panel, RoundedCornerShape(12.dp)).padding(28.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(err, color = Gtv.Error, fontSize = 22.sp)
-                    Text("OK to try again · Up/Down to change channel · Left for channels · Back for the guide", color = Gtv.Muted, fontSize = 15.sp)
+                    Text(err, color = Tuner.Error, fontSize = 22.sp)
+                    Text("OK to try again · Up/Down to change channel · Left for channels · Back for the guide", color = Tuner.Muted, fontSize = 15.sp)
                     if (canFindServer && tuneError != null) Text(
                         "▶ Find the server, if it moved to another address",
-                        color = Gtv.Gold, fontSize = 17.sp, modifier = Modifier.padding(top = 10.dp),
+                        color = Tuner.Gold, fontSize = 17.sp, modifier = Modifier.padding(top = 10.dp),
                     )
                 }
             }
         } else if (playback.buffering && current != null) {
             Text(
                 "Loading…",
-                color = Gtv.Text,
+                color = Tuner.Text,
                 fontSize = 18.sp,
                 // Below the clock while the banner's up.
                 modifier = Modifier.align(Alignment.TopEnd).padding(start = 32.dp, end = 32.dp, bottom = 32.dp, top = if (bannerUp) 100.dp else 32.dp)
-                    .background(Gtv.Panel, RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
+                    .background(Tuner.Panel, RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 8.dp),
             )
         }
 
@@ -476,10 +476,10 @@ fun MainScreen(vm: AppViewModel) {
         message?.let {
             Text(
                 it,
-                color = Gtv.Text,
+                color = Tuner.Text,
                 fontSize = 18.sp,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 32.dp)
-                    .background(Gtv.Panel, RoundedCornerShape(10.dp)).padding(horizontal = 20.dp, vertical = 10.dp),
+                    .background(Tuner.Panel, RoundedCornerShape(10.dp)).padding(horizontal = 20.dp, vertical = 10.dp),
             )
         }
     }
@@ -529,7 +529,7 @@ private fun Banner(
     val list = listKey?.let { index?.listsByKey?.get(it) }
     Column(
         modifier.padding(32.dp).then(if (buttons != null) Modifier.fillMaxWidth() else Modifier.widthIn(max = 900.dp))
-            .background(Gtv.Panel, RoundedCornerShape(14.dp)).padding(horizontal = 22.dp, vertical = 12.dp),
+            .background(Tuner.Panel, RoundedCornerShape(14.dp)).padding(horizontal = 22.dp, vertical = 12.dp),
     ) {
     if (!collapsed) Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -539,9 +539,9 @@ private fun Banner(
             AsyncImage(model = ch.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.size(72.dp, 48.dp))
         }
         Column {
-            OneLine(ch.name, scroll = true, color = Gtv.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            OneLine(ch.name, scroll = true, color = Tuner.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
             val where = listOfNotNull(index?.providerName(ch)?.takeIf { it.isNotBlank() }, list?.title).distinct()
-            Text(where.joinToString(" · "), color = Gtv.Muted, fontSize = 15.sp, maxLines = 1)
+            Text(where.joinToString(" · "), color = Tuner.Muted, fontSize = 15.sp, maxLines = 1)
         }
         val nowS = rememberNowS()
         val (on, next) = nowNextOf(vm, ch, nowS)
@@ -549,19 +549,19 @@ private fun Banner(
             Spacer(Modifier.width(8.dp))
             Column(Modifier.widthIn(min = 200.dp, max = 420.dp)) {
                 if (on != null) {
-                    OneLine(on.title, scroll = true, color = Gtv.Text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                    OneLine(on.title, scroll = true, color = Tuner.Text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(timeRange(on), color = Gtv.Muted, fontSize = 13.sp)
+                        Text(timeRange(on), color = Tuner.Muted, fontSize = 13.sp)
                         Spacer(Modifier.width(10.dp))
                         ProgressBar(on.progress(nowS), Modifier.width(120.dp))
                         val minuteS = rememberMinuteS()
                         minutesLeft(on.stop, minuteS)?.let {
                             Spacer(Modifier.width(10.dp))
-                            Text(it, color = Gtv.Muted, fontSize = 13.sp, maxLines = 1)
+                            Text(it, color = Tuner.Muted, fontSize = 13.sp, maxLines = 1)
                         }
                     }
                 }
-                if (next != null) OneLine("Next ${clock(next.start)} · ${next.title}", scroll = true, color = Gtv.Muted, fontSize = 14.sp)
+                if (next != null) OneLine("Next ${clock(next.start)} · ${next.title}", scroll = true, color = Tuner.Muted, fontSize = 14.sp)
             }
         }
         Spacer(Modifier.width(8.dp))
@@ -582,8 +582,8 @@ private fun HudClock(modifier: Modifier) {
     val nowS = rememberMinuteS()
     Text(
         clock(nowS),
-        color = Gtv.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
-        modifier = modifier.padding(32.dp).background(Gtv.Panel, RoundedCornerShape(14.dp))
+        color = Tuner.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold,
+        modifier = modifier.padding(32.dp).background(Tuner.Panel, RoundedCornerShape(14.dp))
             .padding(horizontal = 20.dp, vertical = 10.dp),
     )
 }
@@ -592,10 +592,10 @@ private fun HudClock(modifier: Modifier) {
 fun Badge(text: String) {
     Text(
         text,
-        color = Gtv.Text,
+        color = Tuner.Text,
         fontSize = 13.sp,
         fontWeight = FontWeight.Bold,
-        modifier = Modifier.background(Gtv.Row, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+        modifier = Modifier.background(Tuner.Row, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
     )
 }
 
@@ -606,16 +606,16 @@ fun Badge(text: String) {
  */
 @Composable
 private fun NightBadge(applies: Boolean) {
-    val color = if (applies) Gtv.Gold else Gtv.Muted
+    val color = if (applies) Tuner.Gold else Tuner.Muted
     Row(
-        Modifier.background(Gtv.Row, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
+        Modifier.background(Tuner.Row, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // A crescent: a disc with an offset disc of the badge's colour over it.
         Canvas(Modifier.size(12.dp)) {
             val r = size.minDimension / 2
             drawCircle(color, r, center)
-            drawCircle(Gtv.Row, r * 0.82f, center + Offset(r * 0.55f, -r * 0.35f))
+            drawCircle(Tuner.Row, r * 0.82f, center + Offset(r * 0.55f, -r * 0.35f))
         }
         Spacer(Modifier.width(5.dp))
         Text(if (applies) "Night" else "Night –", color = color, fontSize = 13.sp, fontWeight = FontWeight.Bold)
@@ -641,20 +641,20 @@ private fun CatchupBar(vm: AppViewModel, cu: io.github.kyle95wm.housetuner.data.
     if (!(paused || recent || startup)) return
     Column(
         modifier.padding(horizontal = 48.dp, vertical = 28.dp).fillMaxWidth()
-            .background(Gtv.Panel, RoundedCornerShape(12.dp)).padding(horizontal = 24.dp, vertical = 14.dp),
+            .background(Tuner.Panel, RoundedCornerShape(12.dp)).padding(horizontal = 24.dp, vertical = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Badge("⟲ Catch-up")
             Spacer(Modifier.width(12.dp))
-            OneLine(cu.title, scroll = true, color = Gtv.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(if (paused) "❚❚ Paused" else "", color = Gtv.Gold, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            OneLine(cu.title, scroll = true, color = Tuner.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(if (paused) "❚❚ Paused" else "", color = Tuner.Gold, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(10.dp))
         ProgressBar((into.toFloat() / dur).coerceIn(0f, 1f), Modifier.fillMaxWidth())
         Spacer(Modifier.height(6.dp))
         Row {
-            Text("${clock(cu.start + pos / 1000)}  ·  ${mmss(into)} of ${mmss(dur)}", color = Gtv.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
-            Text("◀ 10 s   OK controls   30 s ▶   Back: live", color = Gtv.Muted, fontSize = 14.sp)
+            Text("${clock(cu.start + pos / 1000)}  ·  ${mmss(into)} of ${mmss(dur)}", color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+            Text("◀ 10 s   OK controls   30 s ▶   Back: live", color = Tuner.Muted, fontSize = 14.sp)
         }
     }
 }
@@ -677,13 +677,13 @@ private fun ShiftBar(vm: AppViewModel, ch: Channel, shownAt: Long, modifier: Mod
     val title = atS?.let { vm.programmeTitleAt(ch, it) } ?: ch.name
     Column(
         modifier.padding(horizontal = 48.dp, vertical = 28.dp).fillMaxWidth()
-            .background(Gtv.Panel, RoundedCornerShape(12.dp)).padding(horizontal = 24.dp, vertical = 14.dp),
+            .background(Tuner.Panel, RoundedCornerShape(12.dp)).padding(horizontal = 24.dp, vertical = 14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Badge(behindLive(sp.behindMs))
             Spacer(Modifier.width(12.dp))
-            OneLine(title, scroll = true, color = Gtv.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(if (paused) "❚❚ Paused" else "", color = Gtv.Gold, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            OneLine(title, scroll = true, color = Tuner.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Text(if (paused) "❚❚ Paused" else "", color = Tuner.Gold, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(10.dp))
         ProgressBar((sp.positionMs.toFloat() / sp.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f), Modifier.fillMaxWidth())
@@ -691,9 +691,9 @@ private fun ShiftBar(vm: AppViewModel, ch: Channel, shownAt: Long, modifier: Mod
         Row {
             Text(
                 (atS?.let { "${clock(it)}  ·  " } ?: "") + "${mmss(sp.positionMs)} of ${mmss(sp.durationMs)} recorded",
-                color = Gtv.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f),
+                color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f),
             )
-            Text("◀ 10 s   OK controls   30 s ▶   Back: live", color = Gtv.Muted, fontSize = 14.sp)
+            Text("◀ 10 s   OK controls   30 s ▶   Back: live", color = Tuner.Muted, fontSize = 14.sp)
         }
     }
 }

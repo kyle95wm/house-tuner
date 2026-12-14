@@ -295,7 +295,7 @@ def test_playlists_with_a_byte_order_mark_are_rewritten():
 
 def test_an_unknown_provider_time_zone_is_logged_once(caplog):
     catchup._warned_zones.clear()
-    with caplog.at_level(logging.WARNING, logger="gtv.catchup"):
+    with caplog.at_level(logging.WARNING, logger="housetuner.catchup"):
         catchup._zone("Mars/Olympus_Mons")
         catchup._zone("Mars/Olympus_Mons")
     assert sum("Mars/Olympus_Mons" in r.getMessage() for r in caplog.records) == 1

@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
         displayListener.onDisplayChanged(Display.DEFAULT_DISPLAY) // the starting mode
         displays.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
         setContent {
-            GtvTheme {
+            TunerTheme {
                 val screen by vm.screen.collectAsStateWithLifecycle()
                 var intro by remember { mutableStateOf(!IntroState.shown) }
                 // The intro, only when the app first opens (not each time it comes back to the

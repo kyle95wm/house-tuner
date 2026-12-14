@@ -13,7 +13,7 @@ from typing import BinaryIO
 
 from lxml import etree
 
-log = logging.getLogger("gtv.epg")
+log = logging.getLogger("housetuner.epg")
 
 
 @dataclass

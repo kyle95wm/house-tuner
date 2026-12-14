@@ -26,7 +26,7 @@ from ..models import Source, SourceChannel
 from ..sources.xtream import normalise_base_url
 from .urls import live_url
 
-log = logging.getLogger("gtv.catchup")
+log = logging.getLogger("housetuner.catchup")
 
 MAX_DURATION_S = 6 * 3600
 

@@ -33,10 +33,10 @@ from pathlib import Path
 from .proxy import _CODEC_TAGS, AudioInfo, Segmenter, Upstream, UpstreamFailed, audio_label, hub
 from .slots import Lease, slots
 
-log = logging.getLogger("gtv.webplay")
+log = logging.getLogger("housetuner.webplay")
 
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
-ROOT = Path(os.environ.get("WEB_STREAMS_DIR", Path(tempfile.gettempdir()) / "gtv-web"))
+ROOT = Path(os.environ.get("WEB_STREAMS_DIR", Path(tempfile.gettempdir()) / "housetuner-web"))
 SEGMENT_S = 2
 # Segments ready before the page starts playing, and where it starts: at the oldest of
 # them. Starting right at the newest left a phone a few seconds in hand, so the first

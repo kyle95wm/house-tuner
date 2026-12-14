@@ -43,10 +43,10 @@ private fun IconButton(text: String, onClick: () -> Unit, danger: Boolean = fals
         modifier = Modifier.height(44.dp).width(if (text.length > 2) 110.dp else 48.dp),
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = Gtv.Row,
-            contentColor = if (danger) Gtv.Error else Gtv.Text,
-            focusedContainerColor = if (danger) Gtv.Error else Gtv.Gold,
-            focusedContentColor = Gtv.Navy,
+            containerColor = Tuner.Row,
+            contentColor = if (danger) Tuner.Error else Tuner.Text,
+            focusedContainerColor = if (danger) Tuner.Error else Tuner.Gold,
+            focusedContentColor = Tuner.Navy,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
     ) {
@@ -77,10 +77,10 @@ fun ManageGroupsOverlay(
 
     SidePanel(820) {
         Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 28.dp, end = 24.dp, bottom = 20.dp)) {
-            Text("Manage favourite groups", color = Gtv.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Manage favourite groups", color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
                 "Changes show on every TV that uses these favourites. Add groups from a channel's ★ Favourite panel.",
-                color = Gtv.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
+                color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
             )
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(groups, key = { it.id }) { g ->
@@ -93,7 +93,7 @@ fun ManageGroupsOverlay(
                             modifier = Modifier.weight(1f).then(if (g == groups.first()) Modifier.focusRequester(first) else Modifier),
                         ) {
                             Text(g.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text("${g.channelIds.size}", fontSize = 14.sp, color = Gtv.Muted)
+                            Text("${g.channelIds.size}", fontSize = 14.sp, color = Tuner.Muted)
                         }
                         if (g.builtin == null) {
                             if (pos > 0) IconButton("↑", { onMove(g, -1) }) else Spacer(Modifier.width(48.dp))
@@ -112,7 +112,7 @@ fun ManageGroupsOverlay(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Row(Modifier.fillMaxWidth()) { GtvButton("Done", onClose) }
+            Row(Modifier.fillMaxWidth()) { TunerButton("Done", onClose) }
         }
     }
 }
@@ -134,14 +134,14 @@ fun GroupChannelsOverlay(
 
     SidePanel(820) {
         Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 28.dp, end = 24.dp, bottom = 20.dp)) {
-            Text(group?.label ?: "Group", color = Gtv.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(group?.label ?: "Group", color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
                 "Reorder or remove channels. To add one, hold OK on it in the channel list (◀).",
-                color = Gtv.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
+                color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
             )
             if (group == null || channels.isEmpty()) {
-                Text("No channels in this group yet.", color = Gtv.Text, fontSize = 17.sp, modifier = Modifier.padding(bottom = 14.dp))
-                GtvButton("Back", onClose, Modifier.focusRequester(first))
+                Text("No channels in this group yet.", color = Tuner.Text, fontSize = 17.sp, modifier = Modifier.padding(bottom = 14.dp))
+                TunerButton("Back", onClose, Modifier.focusRequester(first))
                 return@Column
             }
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f, fill = false)) {
@@ -162,7 +162,7 @@ fun GroupChannelsOverlay(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            GtvButton("Back", onClose)
+            TunerButton("Back", onClose)
         }
     }
 }
