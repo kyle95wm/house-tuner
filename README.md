@@ -315,6 +315,7 @@ house-tuner/
 |---|---|
 | [docs/SETUP.md](docs/SETUP.md) | Setting up and running everything: server, accounts, providers, guide, TVs, updates, VPN, moving the server, troubleshooting |
 | [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md) | For AI coding agents (Claude Code, Codex and others) helping you set up a server: open one in this folder and ask it to help |
+| [docs/AGENT-UNINSTALL.md](docs/AGENT-UNINSTALL.md) | The same, for removing House Tuner: the server, the TV app and the certificates on phones and computers |
 | [Guides](server/app/web/guides/) | The illustrated how-to pages served at `/guides`, for everyone in the house |
 
 ## 🔒 Security notes

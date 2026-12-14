@@ -6,6 +6,9 @@ fits together, read [README.md](README.md) first; [docs/SETUP.md](docs/SETUP.md)
 **Helping someone set up their own server?** Follow [docs/AGENT-SETUP.md](docs/AGENT-SETUP.md):
 the steps in order, the checks to run, and where the person takes over.
 
+**Helping someone remove it?** Follow [docs/AGENT-UNINSTALL.md](docs/AGENT-UNINSTALL.md): the
+server, then the TVs, phones and computers, with a backup offered first.
+
 ## What's here
 
 | Path | What | Stack |

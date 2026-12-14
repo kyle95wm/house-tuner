@@ -312,6 +312,14 @@ To move to another computer, install House Tuner there, put your backup's `data/
   (another port, or a different network), press **Right** on the TV's *Can't reach the server*
   message: it shows the server list, where you can pick the server or type its new address.
 
+### Uninstalling
+
+On the server, in the `server` folder: back up first if you might come back (see above), then
+`COMPOSE_PROFILES=vpn,vpn2 docker compose down --volumes`, `docker image rm housetuner-server:latest`,
+and delete the `house-tuner` folder. On each TV, uninstall the House Tuner app (Settings → Apps).
+On each phone and computer, remove the *House Tuner Home* certificate. An AI agent can walk you
+through all of it: [AGENT-UNINSTALL.md](AGENT-UNINSTALL.md).
+
 ## Building your own app
 
 The released app is signed with the project's key. Android only installs an update over an app
