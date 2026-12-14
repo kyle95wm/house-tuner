@@ -14,7 +14,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -78,21 +82,36 @@ fun ReminderDialog(r: io.github.kyle95wm.housetuner.data.Reminder, onWatch: () -
     BackHandler(onBack = onDismiss)
     val first = remember { FocusRequester() }
     LaunchedEffect(r) { delay(40); runCatching { first.requestFocus() } }
-    val now = System.currentTimeMillis() / 1000
+    // It switches by itself when the programme starts, and never in less than 10 s, so there's
+    // time to say Not now (a reminder shown late, the TV having been off, counts 10 s).
+    val switchAt = remember(r) { maxOf(r.start, io.github.kyle95wm.housetuner.data.ServerClock.nowS() + REMINDER_COUNTDOWN_S) }
+    val watch by rememberUpdatedState(onWatch)
+    var now by remember(r) { mutableLongStateOf(io.github.kyle95wm.housetuner.data.ServerClock.nowS()) }
+    LaunchedEffect(r) {
+        while (true) {
+            now = io.github.kyle95wm.housetuner.data.ServerClock.nowS()
+            if (now >= switchAt) { watch(); break }
+            delay(250)
+        }
+    }
+    val left = (switchAt - now).coerceAtLeast(0)
     Dialog {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (r.start > now + 30) "Starting soon" else if (r.start < now - 120) "Started ${(now - r.start) / 60} min ago" else "Starting now",
                 color = Gtv.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(r.title, color = Gtv.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text("${clock(r.start)} – ${clock(r.stop)} on ${r.channelName}", color = Gtv.Muted, fontSize = 17.sp)
+            Text("Switching to ${r.channelName} in ${left / 60}:${"%02d".format(left % 60)}", color = Gtv.Text, fontSize = 19.sp)
             Spacer(Modifier.height(4.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GtvButton("Watch ${r.channelName}", onWatch, Modifier.focusRequester(first))
+                GtvButton("Watch now", onWatch, Modifier.focusRequester(first))
                 GtvButton("Not now", onDismiss)
             }
         }
     }
 }
+
+private const val REMINDER_COUNTDOWN_S = 10L
 
 /** "Update available": shown in the middle of the screen at launch, or from the HUD's Update button. */
 @Composable

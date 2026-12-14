@@ -1,6 +1,6 @@
 {% extends "guides/_guide.html" %}
 {% block guide %}{% from "guides/_macros.html" import shot, k %}
-<p class="lead">Ask to be reminded about a programme, and the TV offers to switch to it just before it starts.</p>
+<p class="lead">Ask to be reminded about a programme, and the TV switches to it when it starts.</p>
 
 <h2>Setting a reminder</h2>
 <ol class="steps">
@@ -10,7 +10,7 @@
 {{ shot("tv-grid_reminder", "A reminder set for Summer at Pine Lake at 8:00. Pressing OK again cancels it.") }}
 
 <h2>When it's time</h2>
-<p>About a minute before the programme starts, a <strong>Starting soon</strong> message appears with two choices: <strong>Watch</strong> switches to the channel, <strong>Not now</strong> leaves things as they are. If you're already on that channel, it just lets you know.</p>
+<p>About a minute before the programme starts, a <strong>Starting soon</strong> message appears and counts down. When the programme starts, the TV switches to the channel by itself. <strong>Watch now</strong> switches straight away; <strong>Not now</strong> stays where you are. If you're already on that channel, it just lets you know.</p>
 
 <h2>Cancelling</h2>
 <p>Press {{ k("OK") }} on the programme again (it says <em>🔔 Reminder set · OK cancels it</em>).</p>

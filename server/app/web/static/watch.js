@@ -248,11 +248,22 @@
       renderList(channels, "No channels in this list.");
     }
   }
+  // ---- last channel ---------------------------------------------------------------
+  const lastBtn = $("last");
+  let previous = JSON.parse(store.getItem("gtv.previous") || "null");
+  function showLast() {
+    lastBtn.hidden = !previous || !current || previous.id === current.id;
+    if (!lastBtn.hidden) lastBtn.title = `Back to ${previous.name} (L)`;
+  }
+  function goLast() { if (previous && current && previous.id !== current.id) tune(previous); }
+  lastBtn.addEventListener("click", goLast);
+
   guideBtn.addEventListener("click", () => openGuide(!guideOpen));
   document.addEventListener("keydown", (e) => {
     if (e.target.matches("input, select, textarea")) return;
     if (e.key === "g" || e.key === "G") openGuide(!guideOpen);
     else if ((e.key === "i" || e.key === "I") && sheetEl.hidden) showInfo();
+    else if ((e.key === "l" || e.key === "L") && sheetEl.hidden) goLast();
     else if (e.key === "Escape" && !sheetEl.hidden) closeSheet();
     else if (e.key === "Escape" && guideOpen) openGuide(false);
   });
@@ -519,7 +530,13 @@
   // ---- playing --------------------------------------------------------------------
   async function tune(ch, takeover = null) {
     stopPlayer();
+    // Another channel (not a retry or a takeover of this one): the one before is "last".
+    if (current && current.id !== ch.id) {
+      previous = current;
+      store.setItem("gtv.previous", JSON.stringify(previous));
+    }
     current = ch;
+    showLast();
     tunedAt = performance.now();
     store.setItem("gtv.channel", JSON.stringify(ch));
     $("now-channel").textContent = ch.name;

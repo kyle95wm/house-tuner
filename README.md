@@ -49,7 +49,7 @@ each provider allows, so a TV asks before taking a stream from another one.
 - **Pause live TV** and carry on from where you paused, up to a few hours behind live
   (every channel in proxy mode; see [Direct or proxy?](#%EF%B8%8F-direct-or-proxy)).
 - **Catch-up and rewind** on channels whose provider keeps an archive (marked ⟲).
-- **Reminders** for future programmes: the TV offers to switch when they start.
+- **Reminders** for future programmes: the TV counts down and switches when they start.
 - **Search** programmes and channels by typing or by voice.
 - **Captions and every audio track**, including Dolby passthrough to a receiver.
 - **Night Mode** on chosen channels: a compressor and limiter even out the sound, so speech
