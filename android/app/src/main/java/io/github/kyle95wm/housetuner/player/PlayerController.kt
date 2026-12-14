@@ -275,6 +275,17 @@ class PlayerController(
             .setLiveConfiguration(
                 if (catchup) {
                     MediaItem.LiveConfiguration.UNSET
+                } else if (url.contains(".m3u8", ignoreCase = true)) {
+                    // HLS from a provider (Plex, Pluto: straight or relayed by the server) comes
+                    // in pieces of 6 s or so, and its newest piece is already ~11 s behind the
+                    // clock times in the playlist, which Media3 measures from. 4 s (or the
+                    // playlist's own 3 pieces) then means always waiting for the next piece.
+                    // 30 s leaves ~3 pieces in hand, and no speeding up to close in.
+                    MediaItem.LiveConfiguration.Builder()
+                        .setTargetOffsetMs(30_000)
+                        .setMinPlaybackSpeed(1f)
+                        .setMaxPlaybackSpeed(1f)
+                        .build()
                 } else {
                     MediaItem.LiveConfiguration.Builder().setTargetOffsetMs(4_000).build()
                 }
