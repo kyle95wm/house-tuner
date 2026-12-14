@@ -12,6 +12,7 @@
 <header class="top">
   <span class="brand">House Tuner</span>
   <button id="guide-btn" class="toggle" title="The programme guide (G)">Guide</button>
+  <button id="sports-btn" class="toggle" title="Games on now and coming up (S)">Sports</button>
   <span class="who" title="This browser, as it appears on the Devices page">{{ me.display }}</span>
   {% if admin_link %}<a href="/admin" class="muted-link">Admin</a>
   {% else %}<a href="/admin/account" class="muted-link" title="Your name and password">Account</a>{% endif %}
@@ -55,6 +56,13 @@
       </div>
     </div>
     <div id="g-grid" class="g-grid"></div>
+  </section>
+  <section id="sports" class="guide sports" hidden aria-label="Sports">
+    <div class="guide-head">
+      <input id="s-find" class="s-find" type="search" placeholder="Find a team or league" autocomplete="off" aria-label="Find a team or league">
+      <div id="s-leagues" class="s-leagues" role="toolbar" aria-label="Leagues"></div>
+    </div>
+    <div id="s-list" class="s-list"></div>
   </section>
   <div id="g-sheet" class="sheet" hidden>
     <div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="g-sheet-title">

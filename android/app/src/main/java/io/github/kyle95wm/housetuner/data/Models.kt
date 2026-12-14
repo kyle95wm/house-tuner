@@ -251,3 +251,57 @@ data class MoveRequest(val delta: Int)
 
 @Serializable
 data class NewGroupResponse(val id: Int, val version: Int)
+
+// ---- the sports hub (/api/v1/sports) -------------------------------------------------
+
+/** One channel showing a game. [fav]: in the TV's favourites; [other]: from a country the
+ *  household didn't pick. Times in epoch seconds. */
+@Serializable
+data class SportsAiring(
+    @SerialName("channel_id") val channelId: Int,
+    val name: String,
+    val provider: String = "",
+    val start: Long,
+    val stop: Long,
+    val title: String = "",
+    val live: Boolean = false,
+    val guide: Boolean = true,
+    val fav: Boolean = false,
+    val other: Boolean = false,
+) {
+    fun isOn(nowS: Long) = nowS in start until stop
+}
+
+@Serializable
+data class SportsGame(
+    val id: String,
+    val league: String,
+    @SerialName("league_name") val leagueName: String,
+    val sport: String = "",
+    val title: String,
+    val teams: List<String> = emptyList(),
+    val heading: String = "",
+    val live: Boolean = false,
+    val airings: List<SportsAiring> = emptyList(),
+    /** Channels left out of [airings] (the full list: /games/{id}). */
+    val more: Int = 0,
+    /** Followed teams playing in it. */
+    val mine: List<Int> = emptyList(),
+)
+
+@Serializable
+data class SportsLeague(val id: String, val name: String, val count: Int = 0)
+
+@Serializable
+data class SportsTeam(val id: Int, val name: String, val sport: String = "")
+
+@Serializable
+data class SportsResponse(
+    val now: Long,
+    val leagues: List<SportsLeague> = emptyList(),
+    val games: List<SportsGame> = emptyList(),
+    val teams: List<SportsTeam> = emptyList(),
+)
+
+@Serializable
+data class FollowRequest(val name: String, val sport: String = "")

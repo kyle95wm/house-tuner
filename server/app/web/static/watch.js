@@ -233,6 +233,7 @@
   const floorHalf = (t) => t - (t % HALF_H);
 
   function openGuide(open) {
+    if (open && sportsOpen) openSports(false);
     guideOpen = open;
     document.body.classList.toggle("guide-open", open);
     guideBtn.classList.toggle("on", open);
@@ -262,10 +263,12 @@
   document.addEventListener("keydown", (e) => {
     if (e.target.matches("input, select, textarea")) return;
     if (e.key === "g" || e.key === "G") openGuide(!guideOpen);
+    else if ((e.key === "s" || e.key === "S") && sheetEl.hidden) openSports(!sportsOpen);
     else if ((e.key === "i" || e.key === "I") && sheetEl.hidden) showInfo();
     else if ((e.key === "l" || e.key === "L") && sheetEl.hidden) goLast();
     else if (e.key === "Escape" && !sheetEl.hidden) closeSheet();
     else if (e.key === "Escape" && guideOpen) openGuide(false);
+    else if (e.key === "Escape" && sportsOpen) openSports(false);
   });
   $("g-earlier").addEventListener("click", () => moveGuide(-3600));
   $("g-later").addEventListener("click", () => moveGuide(3600));
@@ -432,7 +435,11 @@
   // ---- a channel's programmes, from the one picked on (twelve hours of them) -------------
   const sheetEl = $("g-sheet"), sheetList = $("g-sheet-list");
   let sheetToken = 0;
-  function closeSheet() { sheetEl.hidden = true; sheetList.innerHTML = ""; }
+  function closeSheet() {
+    sheetEl.hidden = true;
+    sheetList.innerHTML = "";
+    if (sportsOpen && sData) renderSports();  // a team followed there moves to the top
+  }
   $("g-sheet-close").addEventListener("click", closeSheet);
   sheetEl.addEventListener("click", (e) => { if (e.target === sheetEl) closeSheet(); });
 
@@ -526,6 +533,247 @@
     el.style.height = `${gridEl.scrollHeight}px`;  // down every row, not just the first screenful
   }
   setInterval(() => { if (guideOpen) placeNowLine(); }, 30000);
+
+  // ---- sports ---------------------------------------------------------------------
+  // Games on now and over the next two days, in the guide's place: the teams followed
+  // first, then by league: on now, starting soon, later today, tomorrow. A game on one
+  // channel plays at once; one on several lists them (favourite channels first), with a
+  // button to follow each team.
+  const sportsEl = $("sports"), sportsBtn = $("sports-btn"), sList = $("s-list"), sLeagues = $("s-leagues");
+  const sFind = $("s-find");
+  let sportsOpen = false, sData = null, sAt = 0, sLeague = store.getItem("housetuner.sportsLeague") || "";
+
+  function openSports(open) {
+    if (open && guideOpen) openGuide(false);
+    sportsOpen = open;
+    document.body.classList.toggle("guide-open", open);  // the guide's layout
+    sportsBtn.classList.toggle("on", open);
+    sportsEl.hidden = !open;
+    if (open) { window.scrollTo(0, 0); loadSports(); }
+  }
+  sportsBtn.addEventListener("click", () => openSports(!sportsOpen));
+  sFind.addEventListener("input", () => { renderSports(); sList.scrollTop = 0; });
+
+  async function loadSports(force = false) {
+    if (!force && sData && Date.now() - sAt < 5 * 60000) { renderSports(); return; }
+    if (!sData) sList.innerHTML = '<div class="sheet-empty">Finding games…</div>';
+    try {
+      const { status: code, data } = await api("/watch/api/sports");
+      if (code !== 200) throw new Error(code);
+      sData = data; sAt = Date.now();
+    } catch (_) {
+      if (!sData) { sList.innerHTML = '<div class="sheet-empty">Couldn\'t load the games. Try again in a moment.</div>'; return; }
+    }
+    if (sportsOpen) renderSports();
+  }
+  // The rows move on as time passes; the list itself comes again every five minutes.
+  setInterval(() => { if (sportsOpen) loadSports(); }, 60000);
+
+  const onNow = (a, now) => a.start <= now && a.stop > now;
+  const fold = (t) => String(t || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+  const nextAiring = (g, now) => g.airings.find((a) => onNow(a, now)) || g.airings.find((a) => a.start > now);
+  // On now: live first, then the most recent start. Coming up: soonest first.
+  const byTime = (now) => ([gx, x], [gy, y]) => {
+    const on = onNow(y, now) - onNow(x, now) || (onNow(x, now) && (y.live - x.live));
+    if (on) return on;
+    const ax = x.start <= now ? now - x.start : x.start - now, ay = y.start <= now ? now - y.start : y.start - now;
+    return ax - ay || gy.airings.length - gx.airings.length;
+  };
+
+  function renderSports() {
+    const now = Date.now() / 1000;
+    const games = sData.games.filter((g) => g.airings.some((a) => a.stop > now));
+    const known = new Set(sData.leagues.map((l) => l.id));
+    if (sLeague && !known.has(sLeague)) sLeague = "";
+    sLeagues.innerHTML = "";
+    for (const l of [{ id: "", name: "All" }, ...sData.leagues]) {
+      const b = document.createElement("button");
+      b.className = "chip" + (l.id === sLeague ? " on" : "");
+      b.textContent = l.name;
+      b.setAttribute("aria-pressed", l.id === sLeague);
+      b.addEventListener("click", () => {
+        sLeague = l.id;
+        store.setItem("housetuner.sportsLeague", sLeague);
+        renderSports();
+        sList.scrollTop = 0;
+      });
+      sLeagues.append(b);
+    }
+    const words = fold(sFind.value).split(/\s+/).filter(Boolean);
+    const shown = games.filter((g) => (!sLeague || g.league === sLeague) &&
+      words.every((w) => fold(`${g.title} ${g.heading} ${g.league_name}`).includes(w)));
+    const today = new Date().toDateString();
+    const tomorrow = new Date(Date.now() + 86400000).toDateString();
+    const mine = [];
+    const rows = [["On now", []], ["Starting soon", []], ["Later today", []], ["Tomorrow", []], ["Later", []]];
+    for (const g of shown) {
+      const next = nextAiring(g, now);
+      if (!next) continue;
+      if (g.mine && g.mine.length) { mine.push([g, next]); continue; }
+      const day = new Date(next.start * 1000).toDateString();
+      const row = onNow(next, now) ? 0 : next.start - now < 2 * 3600 ? 1 : day === today ? 2 : day === tomorrow ? 3 : 4;
+      rows[row][1].push([g, next]);
+    }
+    sList.innerHTML = "";
+    // Your teams: always there (when nothing's searched), so it can be edited.
+    if (!words.length || mine.length) {
+      const sec = section("Your teams", mine, now);
+      const edit = document.createElement("button");
+      edit.className = "s-edit secondary";
+      edit.textContent = "Edit";
+      edit.hidden = !sData.teams.length;
+      edit.addEventListener("click", teamsSheet);
+      sec.querySelector("h2").append(edit);
+      if (!mine.length) {
+        sec.querySelector(".s-cards").outerHTML = `<p class="s-hint">${sData.teams.length
+          ? `No games for ${esc(teamList())} in the next two days${sLeague ? " in this league" : ""}.`
+          : "Open a game and follow a team: its games then show here first, wherever they're on."}</p>`;
+      }
+      sList.append(sec);
+    }
+    for (const [name, items] of rows) if (items.length) sList.append(section(name, items, now));
+    if (!shown.length && !mine.length) {
+      sList.insertAdjacentHTML("beforeend", `<div class="sheet-empty">${words.length
+        ? "No games match that." : "No games found in the guide for the next two days."}</div>`);
+    }
+  }
+
+  function teamList() {
+    const names = sData.teams.map((t) => t.name);
+    return names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(" or ");
+  }
+
+  function section(name, items, now) {
+    items.sort(byTime(now));
+    const sec = document.createElement("section");
+    sec.className = "s-group";
+    sec.innerHTML = `<h2>${esc(name)}</h2><div class="s-cards"></div>`;
+    const cards = sec.querySelector(".s-cards");
+    for (const [g, next] of items) cards.append(gameCard(g, next, now));
+    return sec;
+  }
+
+  function gameCard(g, next, now) {
+    const card = document.createElement("div");
+    card.className = "s-card" + (g.mine && g.mine.length ? " mine" : "");
+    card.tabIndex = 0;
+    const live = onNow(next, now);
+    const when = live ? (next.live ? '<span class="s-live">Live</span>' : "On now")
+      : (new Date(next.start * 1000).toDateString() === new Date().toDateString() ? "" : dayWord(next.start) + " ") + hm(next.start);
+    const n = g.airings.length + g.more;
+    const where = (next.fav ? "★ " : "") + esc(next.name) + (n > 1 ? ` and ${n - 1} more` : "");
+    card.innerHTML =
+      `<div class="s-top"><span>${esc(g.league_name)}</span><span>${when}</span></div>` +
+      `<h3>${esc(g.title)}</h3>` +
+      (g.heading ? `<div class="s-head">${esc(g.heading)}</div>` : "") +
+      `<div class="s-where">${where}</div>`;
+    const pick = () => {
+      // One channel, on now, and no teams to follow: straight to it.
+      if (g.airings.length === 1 && onNow(g.airings[0], now) && !g.teams.length) watchGame(g.airings[0]);
+      else gameSheet(g);
+    };
+    card.addEventListener("click", pick);
+    card.addEventListener("keydown", (e) => { if (e.key === "Enter") pick(); });
+    return card;
+  }
+
+  function followed(team, sport) {
+    const f = fold(team);
+    return sData.teams.find((t) => fold(t.name) === f && (!t.sport || !sport || t.sport === sport));
+  }
+
+  async function setFollow(team, sport, on) {
+    const t = followed(team, sport);
+    try {
+      if (on && !t) await api("/watch/api/sports/teams", { method: "POST", body: JSON.stringify({ name: team, sport }) });
+      if (!on && t) await api(`/watch/api/sports/teams/${t.id}`, { method: "DELETE" });
+    } catch (_) { return; }
+    await loadSports(true);
+  }
+
+  function gameSheet(g) {
+    sheetToken++;
+    $("g-sheet-title").textContent = g.title;
+    sheetList.innerHTML = "";
+    const now = Date.now() / 1000;
+    if (g.teams.length) {
+      const bar = document.createElement("div");
+      bar.className = "s-follow";
+      for (const team of g.teams) {
+        const b = document.createElement("button");
+        const paint = () => {
+          const on = !!followed(team, g.sport);
+          b.className = "chip" + (on ? " on" : "");
+          b.textContent = `${on ? "★ Following" : "☆ Follow"} ${team}`;
+          b.setAttribute("aria-pressed", on);
+        };
+        paint();
+        b.addEventListener("click", async () => {
+          b.disabled = true;
+          await setFollow(team, g.sport, !followed(team, g.sport));
+          b.disabled = false;
+          paint();
+        });
+        bar.append(b);
+      }
+      sheetList.append(bar);
+    }
+    // Other countries' channels after a button, unless there's nothing else.
+    const left = g.airings.filter((x) => x.stop > now);
+    const others = left.filter((x) => x.other);
+    const hideOthers = others.length && others.length < left.length;
+    let othersBox = null;
+    for (const a of hideOthers ? [...left.filter((x) => !x.other), ...others] : left) {
+      if (hideOthers && a.other && !othersBox) {
+        const more = document.createElement("button");
+        more.className = "secondary s-more";
+        more.textContent = `Show ${others.length + (g.more || 0)} channel${others.length + (g.more || 0) === 1 ? "" : "s"} from other countries`;
+        othersBox = document.createElement("div");
+        othersBox.className = "s-others";
+        othersBox.hidden = true;
+        more.addEventListener("click", () => { more.remove(); othersBox.hidden = false; });
+        sheetList.append(more, othersBox);
+      }
+      const on = onNow(a, now);
+      const card = document.createElement("div");
+      card.className = "p-card";
+      card.innerHTML =
+        `<h3>${a.fav ? '<span class="s-fav" title="In your favourites">★</span> ' : ""}${esc(a.name)}</h3>` +
+        `<div class="p-when">${dayWord(a.start)}: ${hm(a.start)} – ${hm(a.stop)}${a.live ? ' · <span class="s-live">Live</span>' : ""}` +
+        `${a.guide ? "" : " · time from the channel's name"}</div>` +
+        `<div class="p-ep">${esc(a.provider)}${a.title !== g.title ? " · " + esc(a.title) : ""}</div>` +
+        (on ? '<button class="primary">▶ Watch</button>' : "");
+      card.querySelector("button")?.addEventListener("click", () => { closeSheet(); watchGame(a); });
+      (a.other && othersBox ? othersBox : sheetList).append(card);
+    }
+    if (g.more) sheetList.insertAdjacentHTML("beforeend", `<div class="sheet-empty">And ${g.more} more channels.</div>`);
+    sheetEl.hidden = false;
+  }
+
+  function teamsSheet() {
+    sheetToken++;
+    $("g-sheet-title").textContent = "Your teams";
+    sheetList.innerHTML = "";
+    if (!sData.teams.length) sheetList.innerHTML = '<div class="sheet-empty">No teams followed.</div>';
+    for (const t of sData.teams) {
+      const row = document.createElement("div");
+      row.className = "p-card s-team";
+      row.innerHTML = `<div><h3>${esc(t.name)}</h3>${t.sport ? `<div class="p-ep">${esc(t.sport)}</div>` : ""}</div>` +
+        '<button class="secondary">Unfollow</button>';
+      row.querySelector("button").addEventListener("click", async () => {
+        await setFollow(t.name, t.sport, false);
+        row.remove();
+        if (!sData.teams.length) closeSheet();
+      });
+      sheetList.append(row);
+    }
+    sheetEl.hidden = false;
+  }
+
+  function watchGame(a) {
+    openSports(false);
+    tune({ id: a.channel_id, name: a.name, logo: a.logo });
+  }
 
   // ---- playing --------------------------------------------------------------------
   async function tune(ch, takeover = null) {

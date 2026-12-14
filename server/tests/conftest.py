@@ -30,6 +30,13 @@ def _no_guide_after_add(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_sports_hub():
+    """The sports hub keeps its list in memory: not from one test to the next."""
+    from app import sports
+    sports.forget()
+
+
+@pytest.fixture(autouse=True)
 def _no_other_server(monkeypatch):
     """The setup page fetches the other server's certificate over the network: not in tests
     (they set it up themselves where it matters)."""

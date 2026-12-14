@@ -36,7 +36,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class HudIcon { Guide, Search, Captions, Audio, Favourite, Previous, Info, Update }
+enum class HudIcon { Guide, Search, Sports, Captions, Audio, Favourite, Previous, Info, Update }
 
 /**
  * A round icon button for the player HUD. Its name (with any state, like "Captions on")
@@ -116,6 +116,14 @@ private fun DrawScope.drawHudIcon(icon: HudIcon, c: Color, active: Boolean) {
         HudIcon.Search -> {
             drawCircle(c, radius = w * 0.29f, center = Offset(w * 0.42f, h * 0.42f), style = line)
             drawLine(c, Offset(w * 0.64f, h * 0.64f), Offset(w * 0.92f, h * 0.92f), sw * 1.4f, StrokeCap.Round)
+        }
+        HudIcon.Sports -> {
+            // A basketball: a circle, its cross seams, and a curved seam each side.
+            drawCircle(c, radius = w * 0.42f, style = line)
+            drawLine(c, Offset(w * 0.5f, h * 0.08f), Offset(w * 0.5f, h * 0.92f), sw)
+            drawLine(c, Offset(w * 0.08f, h * 0.5f), Offset(w * 0.92f, h * 0.5f), sw)
+            drawArc(c, -60f, 120f, false, Offset(w * -0.12f, h * 0.2f), Size(w * 0.6f, h * 0.6f), style = line)
+            drawArc(c, 120f, 120f, false, Offset(w * 0.52f, h * 0.2f), Size(w * 0.6f, h * 0.6f), style = line)
         }
         HudIcon.Captions -> {
             // A screen with two caption lines; filled when captions are on.

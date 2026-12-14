@@ -673,6 +673,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Programmes matching [q], or null if the server couldn't be asked. */
+    // ---- sports hub ----
+    /** The games (null: the server couldn't be asked, or has no sports hub). */
+    suspend fun sports(): io.github.kyle95wm.housetuner.data.SportsResponse? =
+        runCatching { api.sports() }.onFailure { EventLog.add("Sports: couldn't load (${it.message})") }.getOrNull()
+
+    suspend fun sportsGame(id: String): io.github.kyle95wm.housetuner.data.SportsGame? = runCatching { api.sportsGame(id) }.getOrNull()
+
+    /** Follow or unfollow a team; false if the server couldn't be told. */
+    suspend fun setFollowing(name: String, sport: String, team: io.github.kyle95wm.housetuner.data.SportsTeam?, on: Boolean): Boolean =
+        runCatching {
+            if (on) api.followTeam(name, sport) else team?.let { api.unfollowTeam(it.id) }
+            showMessage(if (on) "Following $name: their games come first in Sports" else "No longer following ${team?.name ?: name}")
+        }.isSuccess
+
+    /** "Remind me" on a game later on: the same reminders as the guide's. */
+    fun toggleGameReminder(ch: Channel, a: io.github.kyle95wm.housetuner.data.SportsAiring, title: String) =
+        toggleReminder(ch, Programme(a.start, a.stop, title))
+
     suspend fun searchProgrammes(q: String): List<io.github.kyle95wm.housetuner.data.SearchHit>? =
         runCatching { api.searchProgrammes(q).results }.getOrNull()
 

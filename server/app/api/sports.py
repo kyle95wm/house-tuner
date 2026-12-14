@@ -1,0 +1,52 @@
+"""The sports hub for the TVs: games on now and over the next two days (app/sports.py), and
+the teams this TV's household (or account) follows."""
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from .. import sports
+from ..auth import current_device
+from ..db import get_session
+from ..lineup import lists_owner
+from ..models import Device
+
+router = APIRouter(prefix="/api/v1/sports", tags=["sports"])
+
+
+class TeamIn(BaseModel):
+    name: str = Field(max_length=100)
+    sport: str = Field(default="", max_length=40)
+
+
+@router.get("")
+def games(airings: int | None = Query(None, ge=1, le=50), device: Device = Depends(current_device),
+          s: Session = Depends(get_session)) -> dict:
+    """[airings]: only the best few channels for each game (the TVs ask for 3), the number
+    left out in "more"; /games/{id} has them all."""
+    return sports.for_owner(s, lists_owner(s, device), airings)
+
+
+@router.get("/games/{game_id}")
+def one_game(game_id: str, device: Device = Depends(current_device), s: Session = Depends(get_session)) -> dict:
+    g = sports.one_game(s, lists_owner(s, device), game_id)
+    if g is None:
+        raise HTTPException(404, {"reason": "no_such_game"})
+    return g
+
+
+@router.post("/teams")
+def follow(body: TeamIn, device: Device = Depends(current_device), s: Session = Depends(get_session)) -> dict:
+    try:
+        t = sports.follow(s, lists_owner(s, device), body.name, body.sport)
+    except sports.TeamError as e:
+        raise HTTPException(400, {"reason": str(e)}) from None
+    return {"id": t.id, "name": t.name, "sport": t.sport}
+
+
+@router.delete("/teams/{team_id}")
+def unfollow(team_id: int, device: Device = Depends(current_device), s: Session = Depends(get_session)) -> dict:
+    if not sports.unfollow(s, lists_owner(s, device), team_id):
+        raise HTTPException(404, {"reason": "no_such_team"})
+    return {"ok": True}

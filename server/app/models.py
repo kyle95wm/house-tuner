@@ -208,6 +208,20 @@ class FavGroupChannel(Base):
     channel: Mapped[SourceChannel] = relationship()
 
 
+class FavTeam(Base):
+    """A team followed in the sports hub: its games come first there. The household's, or
+    one account's own (user_id set), following the same owner as the favourite lists."""
+
+    __tablename__ = "fav_teams"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    # "Hockey", "Soccer"...: "Rangers" in hockey isn't "Rangers" in soccer. Empty: any.
+    sport: Mapped[str] = mapped_column(String(40), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
 class Device(Base):
     """A TV running the app. Approved in the admin UI before it can do anything."""
 

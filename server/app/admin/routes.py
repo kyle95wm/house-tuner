@@ -28,7 +28,7 @@ from ..streams.tv_events import tv_events
 from ..epg import ingest as epg_ingest
 from ..epg import store as epg_store
 from ..streams.proxy import hub
-from .. import links, nightmode, stats
+from .. import links, nightmode, sports, stats
 from ..expiry import account_warning
 from .. import users as accounts
 from ..auth import (
@@ -1324,9 +1324,13 @@ async def device_update(request: Request, device_id: str):
 def settings_page(request: Request):
     with session_scope() as s:
         ua_vlc = get_setting(s, "ua_vlc")
+        countries = sports.countries_found(s)
+        chosen = sports.preferred_countries(s)
+        only = sports.only_preferred(s)
     backup = None if standby.is_standby() else standby.backup_status()
     return render(
         request, "settings.html", ua_vlc=ua_vlc, data_dir=str(get_settings().data_dir),
+        sport_countries=countries, sport_chosen=chosen, sport_only=only,
         backup=backup, synced=standby.sync_status() if standby.is_standby() else None,
         restart=restart.status() if restart.supported() else None, playing=restart.playing(),
         max_wait_h=restart.MAX_WAIT_S // 3600,
@@ -1343,6 +1347,20 @@ async def settings_save(request: Request):
     with session_scope() as s:
         set_setting(s, "ua_vlc", ua)
     flash(request, "Settings saved.")
+    return back("/admin/settings")
+
+
+@router.post("/settings/sports", dependencies=needs("owner"))
+async def sports_settings_save(request: Request):
+    form = await form_data(request)
+    chosen = [c for c in form.getlist("country") if c in sports.COUNTRIES]
+    if not chosen:
+        flash(request, "Pick at least one country.", "error")
+        return back("/admin/settings")
+    with session_scope() as s:
+        set_setting(s, "sports_countries", ",".join(chosen))
+        set_setting(s, "sports_only_preferred", "1" if as_bool(form.get("only")) else "0")
+    flash(request, "Sports settings saved.")
     return back("/admin/settings")
 
 

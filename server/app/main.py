@@ -24,6 +24,7 @@ from .admin.routes import router as admin_router
 from .api.devices import router as devices_router
 from .api.epg import router as epg_router
 from .api.lineup import router as lineup_router
+from .api.sports import router as sports_router
 from .api.app_updates import router as app_updates_router
 from .streams import reconcile, timeshift
 from .streams.proxy import hub
@@ -111,6 +112,7 @@ def create_app(run_scheduler: bool = True) -> FastAPI:
     app.include_router(streams_router)
     app.include_router(app_updates_router)
     app.include_router(epg_router)
+    app.include_router(sports_router)
     # Small static files the TVs or sources can fetch (e.g. a test playlist), from DATA_DIR/files.
     files_dir = get_settings().data_dir / "files"
     files_dir.mkdir(parents=True, exist_ok=True)

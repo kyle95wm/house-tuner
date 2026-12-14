@@ -27,6 +27,7 @@ TV_GUIDES = [
     ("catch-up", "Catch-up, pausing and rewinding", "Watch a programme you missed, or pause live TV and carry on later."),
     ("reminders", "Reminders", "Get a nudge on any TV when a programme is about to start."),
     ("search", "Searching", "Find a programme or channel by typing or by voice."),
+    ("sports", "Sports", "Games on now and coming up, and following your teams."),
     ("favourites", "Favourites", "Keep the channels the house watches most at the top of the list."),
     ("captions-audio", "Captions and audio language", "Turn subtitles on or off, or switch to another language."),
     ("busy", "“All streams in use”", "Why a channel sometimes asks before it plays, and what to choose."),

@@ -318,6 +318,22 @@ class Api(private val client: OkHttpClient, private val prefs: Prefs) {
         )
     }
 
+    /** The sports hub: games on now and over the next two days, the best 3 channels of each. */
+    suspend fun sports(): SportsResponse =
+        json.decodeFromString(SportsResponse.serializer(), call("GET", "/api/v1/sports?airings=3"))
+
+    /** One game with every channel showing it. */
+    suspend fun sportsGame(id: String): SportsGame =
+        json.decodeFromString(SportsGame.serializer(), call("GET", "/api/v1/sports/games/" + java.net.URLEncoder.encode(id, "UTF-8")))
+
+    suspend fun followTeam(name: String, sport: String) {
+        call("POST", "/api/v1/sports/teams", json.encodeToString(FollowRequest.serializer(), FollowRequest(name, sport)))
+    }
+
+    suspend fun unfollowTeam(id: Int) {
+        call("DELETE", "/api/v1/sports/teams/$id")
+    }
+
     suspend fun createFavouriteGroup(name: String, sourceId: Int): Int {
         val body = json.encodeToString(NewGroupRequest.serializer(), NewGroupRequest(name, sourceId))
         return json.decodeFromString(NewGroupResponse.serializer(), call("POST", "/api/v1/favourites", body)).id

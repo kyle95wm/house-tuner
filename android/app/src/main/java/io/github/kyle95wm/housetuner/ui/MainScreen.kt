@@ -65,6 +65,7 @@ sealed interface Overlay {
     data object Grid : Overlay
     data object Hud : Overlay
     data object Search : Overlay
+    data object Sports : Overlay
     data object Audio : Overlay
     data object CaptionStyle : Overlay
     data object Info : Overlay
@@ -260,7 +261,7 @@ fun MainScreen(vm: AppViewModel) {
         VideoSurface(vm, inGuide = overlay == Overlay.Grid)
         // The banner (and with it the clock) is up.
         val bannerUp = current != null && (bannerVisible || overlay == Overlay.Hud) &&
-            overlay !in listOf(Overlay.Drawer, Overlay.Grid, Overlay.Search, Overlay.Info)
+            overlay !in listOf(Overlay.Drawer, Overlay.Grid, Overlay.Search, Overlay.Sports, Overlay.Info)
 
         val err = tuneError ?: playback.error
         if (stopped != null) {
@@ -341,6 +342,7 @@ fun MainScreen(vm: AppViewModel) {
                             isFavourite = index?.favGroupsFor(cur)?.any { cur.id in it.channelIds } == true,
                             onChannels = { overlay = Overlay.Grid },
                             onSearch = { overlay = Overlay.Search },
+                            onSports = { overlay = Overlay.Sports },
                             onCaptions = vm::toggleCaptions,
                             onCaptionStyle = { overlay = Overlay.CaptionStyle },
                             onAudio = { overlay = Overlay.Audio },
@@ -369,6 +371,7 @@ fun MainScreen(vm: AppViewModel) {
                     vm = vm, index = idx, current = current, listKey = listKey,
                     onPick = { ch, key -> vm.tune(ch, key); close() },
                     onLongPress = { ch -> overlay = Overlay.Favourites(ch) },
+                    onSports = { overlay = Overlay.Sports },
                     onClose = ::close,
                 )
             }
@@ -400,6 +403,14 @@ fun MainScreen(vm: AppViewModel) {
                             else -> vm.toggleReminder(ch, p)
                         }
                     },
+                    onClose = ::close,
+                )
+            }
+            Overlay.Sports -> index?.let { idx ->
+                SportsOverlay(
+                    vm, idx,
+                    // Into the channel's own category, as from search, so Up/Down go through it.
+                    onWatch = { ch -> vm.tune(ch, idx.categoryFor(ch)?.key, why = "sports"); close() },
                     onClose = ::close,
                 )
             }

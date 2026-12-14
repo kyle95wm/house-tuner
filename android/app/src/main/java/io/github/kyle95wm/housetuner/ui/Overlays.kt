@@ -148,6 +148,7 @@ fun HudButtons(
     isFavourite: Boolean,
     onChannels: () -> Unit,
     onSearch: () -> Unit,
+    onSports: () -> Unit,
     onCaptions: () -> Unit,
     onCaptionStyle: () -> Unit,
     onAudio: () -> Unit,
@@ -197,6 +198,7 @@ fun HudButtons(
             // Icons; each shows its name above it while focused.
             HudIconButton(HudIcon.Guide, "Guide", onChannels, Modifier.focusRequester(first))
             HudIconButton(HudIcon.Search, "Search", onSearch)
+            HudIconButton(HudIcon.Sports, "Sports", onSports)
             HudIconButton(
                 HudIcon.Captions,
                 when {

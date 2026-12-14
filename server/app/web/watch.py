@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from .. import links, standby
+from .. import links, sports, standby
 from ..admin.routes import STATIC_VERSION
 from ..api.epg import grid as epg_grid
 from ..api.epg import now_next as epg_now_next
@@ -501,6 +501,35 @@ def grid(channels: str = Query(...), start: int | None = None, end: int | None =
          v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
     """The guide grid's programmes, as the TVs get them (/api/v1/epg/grid)."""
     return _json(epg_grid(channels, start, end, s), v)
+
+
+@router.get("/api/sports")
+def sports_games(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    """The sports hub's games, as the TVs get them (/api/v1/sports)."""
+    return _json(sports.for_owner(s, lists_owner(s, v.device)), v)
+
+
+class TeamIn(BaseModel):
+    name: str = Field(max_length=100)
+    sport: str = Field(default="", max_length=40)
+
+
+@router.post("/api/sports/teams")
+def follow_team(body: TeamIn, request: Request, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    _check_csrf(request)
+    try:
+        t = sports.follow(s, lists_owner(s, v.device), body.name, body.sport)
+    except sports.TeamError as e:
+        raise HTTPException(400, {"reason": str(e)}) from None
+    return _json({"id": t.id, "name": t.name, "sport": t.sport}, v)
+
+
+@router.delete("/api/sports/teams/{team_id}")
+def unfollow_team(team_id: int, request: Request, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    _check_csrf(request)
+    if not sports.unfollow(s, lists_owner(s, v.device), team_id):
+        raise HTTPException(404, {"reason": "no_such_team"})
+    return _json({"ok": True}, v)
 
 
 # ---- tuning --------------------------------------------------------------------------

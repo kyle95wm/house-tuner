@@ -89,6 +89,7 @@ private data class HeadingRow(val text: String, val first: Boolean, override val
 private data class FolderRow(val folderId: Int, val title: String, val lists: Int, val open: Boolean, override val key: String) : PickerRow
 private data class ListItemRow(val i: Int, val inFolder: Boolean, override val key: String) : PickerRow
 private data class FilterRow(val label: String, val spaced: Boolean, override val key: String = "provider-filter") : PickerRow
+private data object SportsRow : PickerRow { override val key = "sports" }
 
 @Composable
 internal fun GroupList(
@@ -99,6 +100,8 @@ internal fun GroupList(
     leftJumps: Boolean = false,
     refocus: Int = 0,
     onFocusList: (String) -> Unit = {},
+    /** A Sports row at the top, opening the sports hub. */
+    onSports: (() -> Unit)? = null,
     onSelect: (String) -> Unit,
 ) {
     // With more than one provider, a row at the top picks which provider's lists show.
@@ -124,12 +127,13 @@ internal fun GroupList(
     }
     val rows: List<PickerRow> = remember(lists, open) {
         buildList {
+            if (onSports != null) add(SportsRow)
             // The provider filter sits just before the first provider's lists.
             val firstProviderList = lists.indexOfFirst { it.favGroup == null && (it.key.startsWith("all:") || it.key.startsWith("cat:")) }
             lists.forEachIndexed { i, l ->
                 if (i == firstProviderList && providers.size > 1) add(FilterRow(only?.name ?: "All providers", i > 0))
                 if (i == 0 || lists[i - 1].section != l.section) {
-                    add(HeadingRow(l.section.uppercase(), i == 0 || i == firstProviderList && providers.size > 1, "section-${l.section}"))
+                    add(HeadingRow(l.section.uppercase(), i == 0 && onSports == null || i == firstProviderList && providers.size > 1, "section-${l.section}"))
                 }
                 val f = l.folder
                 if (f != null) {
@@ -189,6 +193,15 @@ internal fun GroupList(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(start = 14.dp, top = if (row.first) 0.dp else 12.dp, bottom = 2.dp),
                     )
+                    is SportsRow -> ListRow(
+                        onClick = { onSports?.invoke() },
+                        height = rowHeight,
+                        modifier = (if (row.key == jumpKey) Modifier.focusRequester(jumpFocus) else Modifier)
+                            .onFocusChanged { if (it.isFocused) focusedKey = row.key },
+                    ) {
+                        OneLine("Sports: games on now and coming up", scroll = LocalContentColor.current == Tuner.Navy,
+                            fontSize = 17.sp, modifier = Modifier.weight(1f))
+                    }
                     is FilterRow -> ListRow(
                         // OK steps through the providers.
                         onClick = { vm.nextProviderFilter() },
@@ -347,6 +360,7 @@ fun ChannelDrawer(
     listKey: String?,
     onPick: (Channel, String) -> Unit,
     onLongPress: (Channel) -> Unit,
+    onSports: () -> Unit,
     onClose: () -> Unit,
 ) {
     var key by remember { mutableStateOf(startKey(index, current, listKey)) }
@@ -384,7 +398,7 @@ fun ChannelDrawer(
                     PanelHeading("Groups", if (inChannels) "◀ Groups" else "▶ channels · ◀ top of provider")
                     GroupList(
                         vm, index, key, rowHeight = 50, leftJumps = true, refocus = refocusGroups,
-                        onFocusList = { focusedGroup = it },
+                        onFocusList = { focusedGroup = it }, onSports = onSports,
                     ) { focusedGroup = it; enterChannels() }
                 }
                 Spacer(Modifier.width(20.dp))

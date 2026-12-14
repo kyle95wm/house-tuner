@@ -9,6 +9,18 @@
   </label>
   <div class="buttons"><button>Save</button></div>
 </form>
+<form method="post" action="/admin/settings/sports" class="card form">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <h2>Sports</h2>
+  <p class="muted">In the Sports page, channels from these countries come first in each game. Channels from other countries are kept behind a button below them.</p>
+  <div class="country-picks">
+    {% for code, name, n in sport_countries %}
+    <label class="inline"><input type="checkbox" name="country" value="{{ code }}" {{ 'checked' if code in sport_chosen }}> {{ name }} <span class="muted">({{ n }})</span></label>
+    {% endfor %}
+  </div>
+  <label class="inline"><input type="checkbox" name="only" value="1" {{ 'checked' if sport_only }}> Only show games on these countries' channels <span class="muted">(your teams' games always show)</span></label>
+  <div class="buttons"><button>Save</button></div>
+</form>
 {% if backup %}
 <div class="card">
   <h2>Backup server</h2>

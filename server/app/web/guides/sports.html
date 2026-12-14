@@ -1,0 +1,28 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">Sports shows the games on now and over the next two days, from every channel, so you don't have to hunt through the sports channels for one.</p>
+
+<h2>Opening Sports</h2>
+<p>Press {{ k("OK") }}, then choose the ball (the third button). It's also at the top of the channel list: press {{ k("◀") }} until you see the groups, then go to the top.</p>
+
+<h2>Finding a game</h2>
+<p>Games are in rows: <strong>Your teams</strong>, <strong>On now</strong>, <strong>Starting soon</strong>, <strong>Later today</strong>, <strong>Tomorrow</strong> and <strong>Later</strong>. Use {{ k("▲") }} {{ k("▼") }} to move between rows and {{ k("◀") }} {{ k("▶") }} along one. A game marked <strong>Live</strong> is being played now; <strong>On now</strong> may be a repeat.</p>
+<p>To see just one sport, go up to the buttons along the top and choose a league. <strong>All</strong> shows everything again.</p>
+
+<h2>Watching, or a reminder</h2>
+<ul class="steps">
+  <li>A game on now: {{ k("OK") }} watches it on its best channel.</li>
+  <li>A game later: {{ k("OK") }} sets a <a href="/guides/reminders">reminder</a> (⏰ on the card). {{ k("OK") }} again cancels it.</li>
+</ul>
+<p>The card shows the channel it will use and, with <strong>+</strong>, how many other channels have the game. Channels from the house's own countries come first, and a favourite channel (★) before those.</p>
+
+<h2>Other channels, and following a team</h2>
+<p>Hold {{ k("OK") }} on a game to see every channel showing it, with a button for each team.</p>
+<ul class="steps">
+  <li><strong>Follow</strong> a team, and its games show first, in <strong>Your teams</strong>, with a gold border. Choose it again to stop following.</li>
+  <li>Choose a channel to watch it, or to set a reminder if the game hasn't started.</li>
+  <li>Channels from other countries are kept below, behind <strong>Show channels from other countries</strong>. They're often in another language.</li>
+</ul>
+<p>Followed teams are shared by the whole house (or by your own account, if it has its own favourites), and show on the web player's Sports page too.</p>
+<div class="tip"><strong>Good to know:</strong> Sports only knows what the TV guide says. A game the guide doesn't list, or lists only as "Live sport", won't be there.</div>
+{% endblock %}

@@ -51,6 +51,7 @@ each provider allows, so a TV asks before taking a stream from another one.
 - **Catch-up and rewind** on channels whose provider keeps an archive (marked ⟲).
 - **Reminders** for future programmes: the TV counts down and switches when they start.
 - **Search** programmes and channels by typing or by voice.
+- **Sports**: the games on now and coming up across every channel, by league, with the teams you follow first.
 - **Captions and every audio track**, including Dolby passthrough to a receiver.
 - **Night Mode** on chosen channels: a compressor and limiter even out the sound, so speech
   is clear and loud scenes don't jump out.

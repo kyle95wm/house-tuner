@@ -220,12 +220,13 @@ the server every 6 hours, and when the app comes to the front.
 
 | Key | Does |
 |---|---|
-| OK | The menu: channel, what's on, and buttons (Guide, Search, Captions, Audio, Favourite, Previous channel, Info), named when focused |
+| OK | The menu: channel, what's on, and buttons (Guide, Search, Sports, Captions, Audio, Favourite, Previous channel, Info), named when focused |
 | Up in the menu | Playback controls: pause, rewind, fast forward, back to live. On the bar, Left and Right skip 10 s back and 30 s ahead |
 | Down in the menu | Channels watched recently on this TV |
 | Up / Down (nothing open) | Next / previous channel |
 | Right | Info: the programme's description and what's on next |
 | Left | The channel list, then the groups (favourites, then each provider's categories) |
+| OK, then the ball | Sports: games on now and in the next two days. OK watches a game or sets a reminder; holding OK shows every channel with it and follows a team |
 | Back | Closes what's open; in catch-up, back to live; otherwise opens the guide |
 
 In the guide, past programmes on catch-up channels (⟲) play from the start, and OK on a future
