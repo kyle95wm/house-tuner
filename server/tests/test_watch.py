@@ -239,7 +239,7 @@ def test_browsers_get_the_aac_track_when_there_is_one():
     ws = webplay.WebStream.__new__(webplay.WebStream)
     ws.tracks = [AudioInfo(257, "ac3", "eng"), AudioInfo(258, "aac", "eng"), AudioInfo(259, "ac3", "spa")]
     ws.audio_pid, ws.dolby_ok, ws.native = None, False, False
-    ws.lease, ws.dir = SimpleNamespace(id="x"), webplay.ROOT / "x"
+    ws.lease, ws.dir, ws.upstream = SimpleNamespace(id="x"), webplay.ROOT / "x", None
     assert ws.current_pid() == 258
     assert "copy" in ws._command() and not ws.converting
     ws.dolby_ok = True
@@ -254,6 +254,57 @@ def test_browsers_get_the_aac_track_when_there_is_one():
     ws.audio_pid = 257
     cmd = ws._command()
     assert not ws.converting and cmd[cmd.index("-c:a") + 1] == "copy"
+
+
+def _web_stream(tmp_path, video_type):
+    from types import SimpleNamespace
+    from app.streams.proxy import AudioInfo
+    ws = webplay.WebStream.__new__(webplay.WebStream)
+    ws.tracks = [AudioInfo(257, "aac", "eng")]
+    ws.audio_pid, ws.dolby_ok, ws.native = None, False, True
+    ws.lease, ws.dir = SimpleNamespace(id="x"), tmp_path
+    ws.upstream = SimpleNamespace(ts=SimpleNamespace(video_type=video_type))
+    ws.direct = False
+    return ws
+
+
+def test_hevc_channels_get_fmp4_segments_for_safari(tmp_path):
+    """Safari shows a black picture for HEVC in MPEG-TS (the providers' 24/7 channels)."""
+    cmd = _web_stream(tmp_path, "hevc")._command()
+    assert cmd[cmd.index("-hls_segment_type") + 1] == "fmp4"
+    assert cmd[cmd.index("-tag:v") + 1] == "hvc1"
+    assert cmd[cmd.index("-hls_segment_filename") + 1].endswith(".m4s")
+    cmd = _web_stream(tmp_path, "h264")._command()
+    assert cmd[cmd.index("-hls_segment_type") + 1] == "mpegts" and "-tag:v" not in cmd
+    for name in ("s000001.ts", "s000001.m4s", "init.mp4"):
+        assert webplay.SEGMENT_RE.match(name)
+    for name in ("index.m3u8", "../init.mp4", "s1.m4s"):
+        assert not webplay.SEGMENT_RE.match(name)
+
+
+def test_ffmpeg_makes_playable_fmp4_from_hevc(tmp_path):
+    """The real ffmpeg, fed HEVC in MPEG-TS (with silent sound): init.mp4, .m4s segments, an
+    fMP4 playlist that names them, tagged hvc1."""
+    import shutil
+    import subprocess
+    if not shutil.which("ffmpeg"):
+        pytest.skip("no ffmpeg")
+    src = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25",
+         "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "6", "-c:v", "libx265", "-preset", "ultrafast",
+         "-x265-params", "keyint=25:log-level=error", "-c:a", "aac", "-f", "mpegts", "pipe:1"],
+        capture_output=True)
+    if src.returncode != 0:
+        pytest.skip("ffmpeg can't make HEVC here")
+    ws = _web_stream(tmp_path, "hevc")
+    cmd = [c for c in ws._command() if c != "fatal"]
+    cmd[cmd.index("-loglevel") + 1:cmd.index("-loglevel") + 1] = ["error"]
+    cmd[0] = "ffmpeg"
+    out = subprocess.run(cmd, input=src.stdout, capture_output=True)
+    assert out.returncode == 0, out.stderr.decode()[-500:]
+    playlist = ws.playlist().read_text()
+    assert '#EXT-X-MAP:URI="init.mp4"' in playlist and ws.segments_ready() >= 2
+    assert (tmp_path / "init.mp4").is_file() and b"hvc1" in (tmp_path / "init.mp4").read_bytes()
 
 
 def _page_token(c) -> str:
@@ -399,3 +450,83 @@ def test_the_loading_cover_really_hides():
     assert ".overlay[hidden]" in css  # .overlay sets display: flex, which beats the hidden attribute
 
 
+
+
+# ---- the star: favourites from the web player ---------------------------------------
+
+
+def star(c, external_id="101"):
+    return c.get(f"/watch/api/favourites/{channel_id(external_id)}")
+
+
+def set_star(c, group_id, on, external_id="101", csrf=True):
+    return c.post(f"/watch/api/favourites/{group_id}/channels/{channel_id(external_id)}", json={"on": on},
+                  headers={"X-CSRF": c.csrf} if csrf else {})
+
+
+def _page_csrf(c) -> str:
+    import re
+    return re.search(r'csrf: "([^"]+)"', c.get("/watch").text).group(1)
+
+
+def test_the_star_adds_and_removes_the_channel(web):
+    from app.db import session_scope
+    from app.lineup import create_fav_group
+    from app.models import Source
+    with session_scope() as s:
+        src = s.query(Source).one()
+        create_fav_group(s, "Sport", src.id)
+    r = star(web).json()
+    assert r["editable"] is True
+    assert [(x["label"], x["on"]) for x in r["lists"]] == [("Favourites", False), ("Main · Sport", False)]
+    main, sport = (x["id"] for x in r["lists"])
+    assert set_star(web, main, True, csrf=False).status_code == 400  # needs the token
+    r = set_star(web, main, True)
+    assert r.status_code == 200 and [x["on"] for x in r.json()["lists"]] == [True, False]
+    assert set_star(web, sport, True).json()["lists"][1]["on"] is True
+    assert set_star(web, main, True).status_code == 200  # already there: no change
+    favs = web.get("/watch/api/lists").json()["favourites"]
+    assert [(f["label"], f["count"]) for f in favs] == [("Favourites", 1), ("Main · Sport", 1)]
+    assert [x["on"] for x in set_star(web, main, False).json()["lists"]] == [False, True]
+    assert "Group Favourites: removed News One (web player)" in web.get("/admin").text
+    # A channel that isn't shown (excluded) can't be looked up or added.
+    from app.models import SourceChannel
+    with session_scope() as s:
+        s.get(SourceChannel, channel_id("102")).excluded = True
+    assert star(web, "102").status_code == 404
+    assert set_star(web, main, True, "102").status_code == 404
+
+
+def test_the_star_follows_who_may_change_the_lists(web):
+    from app.db import session_scope
+    from app.lineup import ensure_own_lists
+    from .test_accounts import add_user, login
+    household = star(web).json()["lists"][0]["id"]
+    # A viewer sees the household's lists but may not change them.
+    add_user(web, "gran", "viewer")
+    gran = login(web.app, "gran", "family-pass-1")
+    gran.csrf = _page_csrf(gran)
+    r = star(gran).json()
+    assert r["editable"] is False and r["lists"][0]["id"] == household
+    assert set_star(gran, household, True).status_code == 403
+    # Family members (the Favourites permission) may.
+    add_user(web, "mum", "family")
+    mum = login(web.app, "mum", "family-pass-1")
+    mum.csrf = _page_csrf(mum)
+    assert set_star(mum, household, True).status_code == 200
+    # With lists of their own, someone changes only those: the household's and anyone
+    # else's are not theirs to change.
+    kid_id = add_user(web, "kid", "viewer")
+    with session_scope() as s:
+        ensure_own_lists(s, kid_id, copy_household=False)
+    kid = login(web.app, "kid", "family-pass-1")
+    kid.csrf = _page_csrf(kid)
+    r = star(kid).json()
+    own = r["lists"][0]["id"]
+    assert r["editable"] is True and own != household and r["lists"][0]["on"] is False
+    assert set_star(kid, own, True).status_code == 200
+    assert set_star(kid, household, False).status_code == 404
+    assert set_star(gran, own, False).status_code == 404
+    assert set_star(web, own, False).status_code == 404  # an owner too: it's not a list this page shows
+    assert star(mum).json()["lists"][0]["on"] is True  # the household's still has it
+    assert star(kid).json()["lists"][0]["on"] is True

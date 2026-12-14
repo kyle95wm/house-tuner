@@ -130,3 +130,21 @@ def test_tv_events_show_on_admin(admin, provider):
     admin.delete(f"/api/v1/streams/{t['lease_id']}", headers=tv)
     admin.post(f"/api/v1/streams/{t['lease_id']}/heartbeat", json={"events": [{"seq": 8, "text": "Stopped"}]}, headers=tv)
     assert "Stopped" in admin.get("/admin/devices").text
+
+
+def test_tv_events_are_logged_once(admin, provider, caplog):
+    """Each report line is logged once, and a run of the same event (a player flapping between
+    playing and buffering) is one line with a count, not one each."""
+    admin.post_form("/admin/sources/new", {**XTREAM_SOURCE, "mode": "proxy"})
+    tv = pair(admin, 1, "Family Room", 50)
+    t = tune(admin, tv, "101").json()
+    now = int(time.time() * 1000)
+    ev = [{"seq": 100 + i, "t": now - 1000 + i, "text": "Stalled 0.0 s"} for i in range(14)]
+    ev.append({"seq": 200, "t": now, "text": "Re-tuned: retry 1 after a player error"})
+    with caplog.at_level("INFO", logger="gtv.tv"):
+        r = admin.post(f"/api/v1/streams/{t['lease_id']}/heartbeat", json={"device_time_ms": now, "events": ev}, headers=tv)
+        assert r.status_code == 200
+    lines = [rec.getMessage() for rec in caplog.records if rec.name == "gtv.tv"]
+    assert lines == ["Family Room: Stalled 0.0 s (×14)", "Family Room: Re-tuned: retry 1 after a player error"]
+    page = admin.get("/admin/devices").text
+    assert page.count("Stalled 0.0 s") == 1 and "(×14)" in page

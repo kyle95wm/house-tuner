@@ -38,8 +38,9 @@ from ..api.epg import now_next as epg_now_next
 from ..auth import Forbidden, csrf_token, current_user
 from ..config import get_settings
 from ..db import get_session, get_setting, session_scope, set_setting
-from ..lineup import fav_label, has_own_lists, lists_owner, ordered_fav_groups, visible_channels_stmt
-from ..models import Device, Source, SourceChannel, User, utcnow
+from ..lineup import (FavouriteError, fav_label, has_own_lists, lists_owner, may_manage_lists, ordered_fav_groups,
+                      set_membership, visible_channels_stmt)
+from ..models import Device, FavGroup, Source, SourceChannel, User, utcnow
 from ..streams import reconcile, remote, webplay
 from ..api.streams import _relay as relay_for, _relay_failed, ranged
 from ..streams.hls_relay import MPEGURL, RelayError, is_hls_url
@@ -347,19 +348,82 @@ def lists(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
             providers.append({"id": src.id, "name": src.name, "categories": cats})
     visible = set(s.scalars(visible_channels_stmt().with_only_columns(SourceChannel.id)))
     favourites = []
-    groups = ordered_fav_groups(s, lists_owner(s, v.device))
-    folders = {g.id: g.name for g in groups if g.folder}
-    for g in groups:
-        if (g.source is not None and not g.source.enabled) or g.folder:
-            continue  # a folder's groups are listed, as "Provider · Folder › Group"
+    for g, label in _fav_lists(s, lists_owner(s, v.device)):
         n = sum(1 for m in g.members if m.channel_id in visible)
         if n:
-            label = fav_label(g)
-            if g.parent_id in folders:
-                label = f"{g.source.name} · {folders[g.parent_id]} › {g.name}"
             favourites.append({"id": g.id, "label": label, "count": n})
     return _json({"providers": providers, "favourites": favourites,
                   "device": {"name": v.device.name, "priority": v.device.priority}}, v)
+
+
+def _fav_lists(s: Session, owner: int | None) -> list[tuple[FavGroup, str]]:
+    """One owner's lists that hold channels, in order, each with its label: a folder's
+    groups as "Provider · Folder › Group" (folders themselves hold no channels)."""
+    groups = ordered_fav_groups(s, owner)
+    folders = {g.id: g.name for g in groups if g.folder}
+    out = []
+    for g in groups:
+        if (g.source is not None and not g.source.enabled) or g.folder:
+            continue
+        label = fav_label(g)
+        if g.parent_id in folders:
+            label = f"{g.source.name} · {folders[g.parent_id]} › {g.name}"
+        out.append((g, label))
+    return out
+
+
+# ---- the star: adding the channel being watched to favourites -------------------------
+#
+# The same lists the page shows (the account's own once it has them, else the household's),
+# with the admin page's rule for who may change them: anyone their own, the household's
+# with the Favourites permission.
+
+
+def _visible_channel(s: Session, channel_id: int) -> SourceChannel:
+    c = s.scalar(visible_channels_stmt().where(SourceChannel.id == channel_id))
+    if c is None:
+        raise HTTPException(404, {"reason": "no_such_channel"})
+    return c
+
+
+def _star_lists(s: Session, v: Viewer, c: SourceChannel) -> dict:
+    owner = lists_owner(s, v.device)
+    lists = [{"id": g.id, "label": label, "on": any(m.channel_id == c.id for m in g.members)}
+             for g, label in _fav_lists(s, owner) if g.source_id is None or g.source_id == c.source_id]
+    return {"editable": may_manage_lists(v.user, owner), "lists": lists}
+
+
+@router.get("/api/favourites/{channel_id}")
+def star(channel_id: int, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    """The lists [channel_id] could go in, ticked where it is already."""
+    return _json(_star_lists(s, v, _visible_channel(s, channel_id)), v)
+
+
+class StarIn(BaseModel):
+    on: bool
+
+
+@router.post("/api/favourites/{group_id}/channels/{channel_id}")
+def set_star(group_id: int, channel_id: int, body: StarIn, request: Request,
+             v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    _check_csrf(request)
+    owner = lists_owner(s, v.device)
+    g = s.get(FavGroup, group_id)
+    if g is None or g.user_id != owner or g.folder:
+        raise HTTPException(404, {"reason": "no_such_list"})
+    if not may_manage_lists(v.user, owner):
+        raise HTTPException(403, {"reason": "no_permission"})
+    c = _visible_channel(s, channel_id)
+    try:
+        changed = set_membership(s, g, c.id, body.on)
+    except FavouriteError as e:
+        raise HTTPException(400, {"reason": "invalid", "message": str(e)}) from e
+    if changed:
+        from .. import users as accounts
+        accounts.audit(s, v.user, f"Group {g.name}: {'added' if body.on else 'removed'} {c.name} (web player)")
+    s.flush()
+    s.expire_all()  # the lists below, as they are now
+    return _json(_star_lists(s, v, c), v)
 
 
 def _channel_json(c: SourceChannel) -> dict:
@@ -372,7 +436,6 @@ def channels(
     v: Viewer = Depends(viewer), s: Session = Depends(get_session),
 ):
     if favourites is not None:
-        from ..models import FavGroup
         g = s.get(FavGroup, favourites)
         if g is None or g.user_id != lists_owner(s, v.device):
             raise HTTPException(404, {"reason": "no_such_list"})
@@ -775,4 +838,5 @@ async def segment(lease_id: str, name: str, v: Viewer = Depends(viewer)):
     if not path.is_file():
         raise HTTPException(404, {"reason": "no_such_segment"})
     # Content-Encoding stops the gzip middleware from squeezing video.
-    return FileResponse(path, media_type="video/mp2t", headers={"Cache-Control": "max-age=60", "Content-Encoding": "identity"})
+    ctype = "video/mp2t" if name.endswith(".ts") else "video/mp4"
+    return FileResponse(path, media_type=ctype, headers={"Cache-Control": "max-age=60", "Content-Encoding": "identity"})

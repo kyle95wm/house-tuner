@@ -27,6 +27,18 @@ video::cue { background: rgba(0, 0, 0, 0.85); color: #fff; }
 .overlay button { margin-top: 12px; }
 
 .now-title { font-size: 20px; font-weight: 700; }
+.now-title { display: flex; align-items: center; gap: 8px; }
+.star { background: none; border: 0; padding: 4px; line-height: 0; color: var(--muted); border-radius: 50%; }
+.star svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.star:hover { color: var(--gold); }
+.star.on { color: var(--gold); }
+.star.on svg { fill: currentColor; }
+.star[hidden] { display: none; }
+.dialog-box .fav-lists li { justify-content: flex-start; padding: 0; }
+.fav-lists label { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 0; cursor: pointer; }
+.fav-lists input { width: 20px; height: 20px; margin: 0; accent-color: var(--gold); flex: none; }
+.dialog-box p.muted { color: var(--muted); }
+.dialog-box p:empty { display: none; }
 .now-prog { color: var(--muted); min-height: 1.4em; }
 .now-prog b { color: var(--text); font-weight: 600; }
 .bar { height: 4px; background: var(--line); border-radius: 2px; margin: 6px 0; max-width: 360px; }

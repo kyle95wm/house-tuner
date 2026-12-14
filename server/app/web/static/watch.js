@@ -522,6 +522,7 @@
     for (const li of chanlist.querySelectorAll("li.playing")) li.classList.remove("playing");
     chanlist.querySelector(`li[data-id="${ch.id}"]`)?.classList.add("playing");
     showNow();
+    refreshStar(ch);
     if (!guide[ch.id]) fetchGuide([ch.id]);
     loading("Tuning…");
     let code, data;
@@ -785,6 +786,105 @@
   }
   $("busy-close").onclick = () => { $("busy").hidden = true; };
 
+  // ---- favourites (the star) -----------------------------------------------------------
+  // The star by the channel's name opens its lists, ticked where the channel is already;
+  // a tick saves straight away. Filled when the channel is in any of them. Hidden for
+  // people who may not change the lists they see.
+  const starBtn = $("star"), favsEl = $("favs");
+  let starFor = null, favsChanged = false;
+
+  function paintStar(lists) {
+    const on = lists.some((l) => l.on);
+    starBtn.classList.toggle("on", on);
+    starBtn.setAttribute("aria-pressed", String(on));
+    starBtn.title = on ? "In your favourites" : "Add to favourites";
+  }
+
+  async function refreshStar(ch) {
+    starFor = ch;
+    starBtn.hidden = true;
+    let code, data;
+    try { ({ status: code, data } = await api(`/watch/api/favourites/${ch.id}`)); } catch (_) { return null; }
+    if (starFor !== ch || code !== 200 || !data.editable || !data.lists.length) return null;
+    paintStar(data.lists);
+    starBtn.hidden = false;
+    return data;
+  }
+
+  function renderFavs(ch, data) {
+    const ul = $("favs-list");
+    ul.innerHTML = "";
+    for (const l of data.lists) {
+      const li = document.createElement("li");
+      const label = document.createElement("label");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.checked = l.on;
+      box.onchange = async () => {
+        const want = box.checked;
+        box.disabled = true;
+        let code, got;
+        try {
+          ({ status: code, data: got } = await api(`/watch/api/favourites/${l.id}/channels/${ch.id}`, {
+            method: "POST", body: JSON.stringify({ on: want }),
+          }));
+        } catch (_) { code = 0; }
+        box.disabled = false;
+        if (code !== 200) {
+          box.checked = !want;
+          $("favs-text").textContent = (got && got.message) || "That didn't save. Try again.";
+          return;
+        }
+        favsChanged = true;
+        $("favs-text").textContent = "Tick the lists to keep it in.";
+        if (starFor === ch) paintStar(got.lists);
+      };
+      const name = document.createElement("span");
+      name.textContent = l.label;
+      label.append(box, name);
+      li.append(label);
+      ul.append(li);
+    }
+  }
+
+  async function openFavs() {
+    const ch = starFor;
+    if (!ch) return;
+    favsChanged = false;
+    $("favs-title").textContent = ch.name;
+    $("favs-text").textContent = "";
+    $("favs-list").innerHTML = '<li class="muted">Loading…</li>';
+    favsEl.hidden = false;
+    const data = await refreshStar(ch);
+    if (!data) { $("favs-list").innerHTML = '<li class="muted">Your favourites can\'t be changed here.</li>'; return; }
+    $("favs-text").textContent = "Tick the lists to keep it in.";
+    renderFavs(ch, data);
+    favsEl.querySelector("input")?.focus({ preventScroll: true });
+  }
+
+  async function closeFavs() {
+    favsEl.hidden = true;
+    if (!starBtn.hidden) starBtn.focus();
+    if (!favsChanged) return;
+    favsChanged = false;
+    // The list picker's counts, and the channels if a favourites list is showing.
+    const was = listSel.value;
+    const { status: code, data } = await api("/watch/api/lists");
+    if (code !== 200) return;
+    lists = data;
+    buildLists();
+    await fetchWatching(false);
+    if ([...listSel.options].some((o) => o.value === was)) listSel.value = was;
+    if (was.startsWith("fav:") || listSel.value !== was) { search.value = ""; await loadChannels(); }
+  }
+
+  starBtn.onclick = openFavs;
+  $("favs-close").onclick = closeFavs;
+  favsEl.addEventListener("click", (e) => { if (e.target === favsEl) closeFavs(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !favsEl.hidden) { e.stopPropagation(); closeFavs(); }
+  }, true);
+
   // ---- Send to TV -----------------------------------------------------------------------
   // TVs with House Tuner open are listed; the one picked tunes this channel and takes this
   // stream, and the next heartbeat here says "handed_off". Heartbeats go every second while
@@ -943,6 +1043,7 @@
         show(`<div>${esc(last.name)}<br><button class="primary" id="resume">▶ Watch</button></div>`);
         $("resume").onclick = () => tune(last);
         fetchGuide([last.id]);
+        refreshStar(last);
       }
     } catch (_) { /* nothing saved */ }
   });

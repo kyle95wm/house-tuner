@@ -49,6 +49,7 @@ class TvEvents:
         with self._lock:
             last = self._last_seq.get(device_id, -1)
             box = self._events.setdefault(device_id, deque(maxlen=KEEP))
+            runs: list[list] = []  # [first time, text, how many in a row]
             for seq, t_ms, text in sorted(items, key=lambda i: i[0]):
                 if seq < last - RESTART_GAP:
                     last = seq - 1
@@ -58,10 +59,18 @@ class TvEvents:
                 text = _clean(text)
                 if not text:
                     continue
+                added += 1
+                if runs and runs[-1][1] == text:
+                    runs[-1][2] += 1
+                    continue
                 at = (t_ms - (skew_ms or 0)) / 1000 if t_ms else now
                 at = min(now, max(now - 86_400, at))  # a TV clock far off: keep it sensible
+                runs.append([at, text, 1])
+            # A player that keeps flapping (14 "Stalled 0.0 s" in one report) is one line, not
+            # 14 that push everything else off the list and bury the log.
+            for at, text, n in runs:
+                text = text if n == 1 else f"{text} (×{n})"
                 box.append(TvEvent(at, text))
-                added += 1
                 log.info("%s: %s", device_name, text)
             self._last_seq[device_id] = last
         return added

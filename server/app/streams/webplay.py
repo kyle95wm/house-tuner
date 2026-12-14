@@ -11,7 +11,8 @@ Otherwise each browser watching gets its own ffmpeg, fed from its provider conne
 (the proxy hub, like a TV on live.ts). ffmpeg copies the picture as
 it is (captions travel inside it) and converts the sound to stereo AAC, because only
 Safari plays Dolby audio. Its output is a short rolling HLS playlist in a temporary
-folder. Both are served by app/web/watch.py.
+folder: MPEG-TS segments, or fMP4 for an HEVC picture (Safari can't show HEVC from
+MPEG-TS). Both are served by app/web/watch.py.
 
 A stream stops when its lease ends (closed tab: no heartbeat; taken over; another
 channel), when ffmpeg fails, or when the provider stops sending.
@@ -37,7 +38,8 @@ log = logging.getLogger("gtv.webplay")
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
 ROOT = Path(os.environ.get("WEB_STREAMS_DIR", Path(tempfile.gettempdir()) / "gtv-web"))
 SEGMENT_S = 2
-SEGMENT_RE = re.compile(r"^s\d{6}\.ts$")
+# s000001.ts (H.264), or init.mp4 and s000001.m4s (HEVC: Safari only plays it from fMP4).
+SEGMENT_RE = re.compile(r"^(s\d{6}\.(ts|m4s)|init\.mp4)$")
 
 
 class WebStream:
@@ -112,7 +114,7 @@ class WebStream:
             n = self.audio_part()
             return sum(1 for x in list(self.segmenter.segments) if x.part(n) is not None)
         try:
-            return sum(1 for line in self.playlist().read_text().splitlines() if line.endswith(".ts"))
+            return sum(1 for line in self.playlist().read_text().splitlines() if line.endswith((".ts", ".m4s")))
         except OSError:
             return 0
 
@@ -171,6 +173,15 @@ class WebStream:
         self.converting = track is not None and not keep
         audio_map = ["-map", f"0:i:{pid:#x}"] if pid is not None else ["-map", "0:a:0?"]
         audio_codec = ["-c:a", "copy"] if keep else ["-c:a", "aac", "-ac", "2", "-b:a", "160k"]
+        # HEVC (the providers' 24/7 channels): Safari shows a black picture from HEVC in
+        # MPEG-TS, so it goes in fMP4 segments, tagged hvc1 as Apple's players need.
+        hevc = self.upstream is not None and self.upstream.ts.video_type == "hevc"
+        segments = (
+            ["-tag:v", "hvc1", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4",
+             "-hls_segment_filename", str(self.dir / "s%06d.m4s")]
+            if hevc else
+            ["-hls_segment_type", "mpegts", "-hls_segment_filename", str(self.dir / "s%06d.ts")]
+        )
         return [
             FFMPEG, "-hide_banner", "-nostats", "-loglevel", "fatal",
             # Light probing: the stream comes from the keyframe cache, PAT/PMT first, so
@@ -181,8 +192,7 @@ class WebStream:
             # The first segments end at the next keyframe, so the page can start sooner.
             "-f", "hls", "-hls_time", str(SEGMENT_S), "-hls_init_time", "0.5", "-hls_list_size", "8",
             "-hls_flags", "delete_segments+independent_segments+omit_endlist+temp_file",
-            "-hls_segment_type", "mpegts",
-            "-hls_segment_filename", str(self.dir / "s%06d.ts"),
+            *segments,
             str(self.playlist()),
         ]
 

@@ -94,6 +94,7 @@ each provider allows, so a TV asks before taking a stream from another one.
 - **`/watch`** plays live TV on phones and computers, in Safari, Chrome, Edge or Firefox.
 - A browser counts like a TV: same stream limits, takeovers and priorities.
 - **Send to TV** hands what you're watching over to a TV.
+- The ☆ star adds the channel you're watching to your favourites.
 - Dolby sound is converted for browsers that can't play it.
 - Illustrated **guides** at `/guides` for everyone in the house.
 
