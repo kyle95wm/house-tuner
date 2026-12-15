@@ -68,7 +68,7 @@ each provider allows, so a TV asks before taking a stream from another one.
   never see the provider's address or login. HLS-only channels are relayed too.
 - **Stream limits done right:** each provider's stream count, heartbeats, takeovers by
   priority, checks against the provider's own connection count, and **fallback to the same
-  channel on another provider** when one is full.
+  channel on another provider** when one is full or a channel isn't working.
 - **Optional VPN** for chosen providers, with any provider [gluetun](https://github.com/qdm12/gluetun)
   supports, and a country and city picker.
 - **App updates** from this repository's releases: the server downloads them and the TVs

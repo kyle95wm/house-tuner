@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.db import session_scope
 from app.models import SourceChannel
-from app.streams import hls_relay
+from app.streams import health, hls_relay
 from app.streams.proxy import hub
 from app.streams.slots import slots
 
@@ -103,6 +103,24 @@ def test_the_provider_refusing_is_reported(admin, provider):
     t = admin.post("/api/v1/streams/tune", json={"channel_id": ids["Movies One"]}, headers=a).json()
     r = admin.get(t["url"].split("testserver")[-1], headers=a)
     assert r.status_code == 502 and "403" in r.json()["detail"]["message"]
+    assert health.down() == set()  # the account's trouble, not the channel's
+
+
+def test_a_missing_hls_channel_is_noted_and_a_working_one_cleared(admin, provider):
+    hls_relay.cache.__init__()
+    ids = _m3u_proxy(admin)
+    hub._client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(404)))
+    a = pair(admin, 1, "Streamer", 50)
+    t = admin.post("/api/v1/streams/tune", json={"channel_id": ids["Movies One"]}, headers=a).json()
+    assert admin.get(t["url"].split("testserver")[-1], headers=a).status_code == 502
+    assert health.down() == {ids["Movies One"]}
+
+    hls_relay.cache.__init__()
+    hub.relays.clear()
+    hub._client = _fake_provider([])
+    t = admin.post("/api/v1/streams/tune", json={"channel_id": ids["Movies One"]}, headers=a).json()
+    assert admin.get(t["url"].split("testserver")[-1], headers=a).status_code == 200
+    assert health.down() == set()
 
 
 def test_ts_channels_of_an_m3u_source_still_use_the_ts_proxy(admin, provider):

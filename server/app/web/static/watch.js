@@ -912,6 +912,7 @@
   }
 
   video.addEventListener("playing", () => {
+    playedLease = lease;
     if (!overlay.querySelector("#tap-play")) hide();
     if (gameTry && current) {
       // The game's channel plays: if it had been marked as not working, it is again.
@@ -945,6 +946,7 @@
   // Safari plays the stream itself: say so when it gives up, instead of spinning forever.
   video.addEventListener("error", () => { if (nativeHls && lease && video.getAttribute("src")) explainFailure(); });
 
+  let playedLease = null, askedAgain = { id: null, at: 0 };
   async function explainFailure() {
     const mine = lease, ch = current;
     let message = "";
@@ -954,6 +956,13 @@
     } catch (_) { checkFailover(); return; }
     if (lease !== mine) return;
     if (nextGameChannel()) return;
+    // It never played: ask once more. The server then plays the same channel from another
+    // provider, if it has it (it notes channels that don't play).
+    if (playedLease !== mine && !(askedAgain.id === ch.id && performance.now() - askedAgain.at < 60000)) {
+      askedAgain = { id: ch.id, at: performance.now() };
+      tune(ch);
+      return;
+    }
     clearInterval(beatTimer); beatTimer = null; // let the provider slot go
     show(`<div>${esc(message || "The channel stopped.")}<br><button class="primary" id="retry">Try again</button></div>`);
     $("retry").onclick = () => tune(ch);

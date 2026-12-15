@@ -36,7 +36,7 @@ from ..lineup import visible_channels_stmt
 from ..models import Device, SourceChannel
 from ..streams.hls_relay import MPEGURL, RelayError, is_hls_url
 from ..streams.proxy import UpstreamFailed, hub
-from ..streams import reconcile, timeshift
+from ..streams import health, reconcile, timeshift
 from ..streams.slots import HEARTBEAT_S, Lease, SourceFull, TakeoverRefused, slots
 from ..streams.tv_events import tv_events
 from ..streams.watching import others_watching
@@ -127,20 +127,27 @@ def tune(
         )
 
     fallback = None
-    asked_id, asked_name = ch.id, ch.name
+    asked_id, asked_name, asked_src = ch.id, ch.name, src.name
+    others = links.linked(s, ch) if not catchup and not body.takeover_lease_id else []
+    # The channel didn't play lately (on any TV): the same channel from another provider first.
+    skip = health.avoid(ch.id, [a.id for a, _ in others]) or set()
     try:
         try:
+            if skip:
+                raise health.ChannelDown()
             lease, victim = acquire(
                 src, ch, proxied, upstream, hls_relay, ua,
                 f"{ch.name} (catch-up: {body.catchup_title or 'past programme'})" if catchup else ch.name,
             )
-        except (SourceFull, reconcile.ProviderDown) as full:
+        except (SourceFull, reconcile.ProviderDown, health.ChannelDown) as full:
             # Live, and not a deliberate takeover: before asking anyone to give up a stream
             # (or saying the provider is down), play the same channel from another provider
             # that has one free.
             if catchup or body.takeover_lease_id:
                 raise full
-            for alt, _why in links.linked(s, ch):
+            for alt, _why in others:
+                if alt.id in skip:
+                    continue
                 a_src = alt.source
                 a_proxied = a_src.mode == "proxy"
                 a_upstream = live_url(a_src, alt) if a_proxied else ""
@@ -150,13 +157,19 @@ def tune(
                     lease, victim = acquire(a_src, alt, a_proxied, a_upstream, a_hls, a_ua, f"{alt.name} (for {ch.name})")
                 except (SourceFull, reconcile.ProviderDown):
                     continue
-                why = "down" if isinstance(full, reconcile.ProviderDown) else "full"
-                fallback = {"source": a_src.name, "from_source": src.name, "channel": alt.name, "why": why}
-                log.info("%s: %s is %s, playing %s from %s", device.name, src.name, why, alt.name, a_src.name)
+                why = "full" if isinstance(full, SourceFull) else "down"
+                # A channel that isn't working (not its whole provider): named, so the TVs say
+                # "US SYFY EAST on SS TV isn't working".
+                what = f"{ch.name} on {src.name}" if isinstance(full, health.ChannelDown) else src.name
+                fallback = {"source": a_src.name, "from_source": what, "channel": alt.name, "why": why}
+                log.info("%s: %s is %s, playing %s from %s", device.name, what, why, alt.name, a_src.name)
                 src, ch, proxied, upstream, hls_relay, ua = a_src, alt, a_proxied, a_upstream, a_hls, a_ua
                 break
             else:
-                raise full
+                if not isinstance(full, health.ChannelDown):
+                    raise full
+                # None of the others could be had: this one, then (it may be back).
+                lease, victim = acquire(src, ch, proxied, upstream, hls_relay, ua, ch.name)
     except SourceFull as e:
         slots.note_full(src.id, src.name, device.name or "A TV")
         raise HTTPException(
@@ -175,7 +188,7 @@ def tune(
         raise HTTPException(503, {"reason": "provider_down", "source": e.source, "message": str(e)}) from e
 
     if fallback:
-        lease.fallback_from, lease.asked_channel_id, lease.asked_channel_name = fallback["from_source"], asked_id, asked_name
+        lease.fallback_from, lease.asked_channel_id, lease.asked_channel_name = asked_src, asked_id, asked_name
     handoff = victim is not None and victim.handed_to == device.id
     if handoff:
         victim = None  # sent here: not a takeover (and nothing to wait for: it's ours now)

@@ -133,3 +133,44 @@ def test_a_down_provider_is_checked_every_minute(monkeypatch):
 def ch_source(name: str) -> int:
     with session_scope() as s:
         return s.scalar(select(Source.id).where(Source.name == name))
+
+
+def test_a_channel_that_isnt_working_plays_from_another_provider(admin, two_providers):
+    from app.streams import health
+    from app.streams.slots import slots
+
+    from .conftest import csrf_of
+
+    living, bedroom, _ = two_providers
+    main_news = ch("Main", "101")
+    health.failed(main_news)  # it never sent anything lately (the proxy, or a TV, said so)
+
+    # The same channel from the other provider, named so the TV can say which channel it was.
+    r = tune(admin, living, main_news)
+    assert r.status_code == 200
+    assert r.json()["fallback"] == {"source": "Backup", "from_source": "News One on Main", "channel": "News One", "why": "down"}
+    assert slots.get_active(r.json()["lease_id"]).fallback_from == "Main"  # viewing stats name the provider
+
+    # The other provider is full now: the channel itself, then (it may be working again).
+    r = tune(admin, bedroom, main_news)
+    assert r.status_code == 200 and r.json()["fallback"] is None
+
+    # The web player does the same.
+    for lease in slots.active():
+        slots.release(lease.id, lease.device_id)
+    admin.csrf = csrf_of(admin, "/admin/settings")
+    r = admin.post("/watch/api/tune", json={"channel_id": main_news}, headers={"X-CSRF": admin.csrf})
+    assert r.status_code == 200, r.text
+    assert r.json()["fallback"]["from_source"] == "News One on Main"
+
+
+def test_which_failed_channels_are_avoided():
+    from app.streams import health
+
+    health.failed(1)
+    health.failed(2)
+    assert health.avoid(1, [2, 3]) == {1, 2}  # 3 may work
+    assert health.avoid(1, [2]) is None  # nothing else works: play it
+    assert health.avoid(1, []) is None  # nothing linked
+    assert health.avoid(3, [1]) is None  # it's fine
+    assert health.avoid(1, [3], live=False) is None  # catch-up

@@ -25,6 +25,8 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from . import health
+
 log = logging.getLogger("housetuner.hls")
 
 PLAYLIST_TTL_S = 1.0
@@ -324,9 +326,17 @@ class HlsRelay:
         return "\n".join(out) + "\n"
 
     async def index(self, prefix: str) -> str:
-        body, _, final = await self._fetch(self.url, playlist=True)
-        if not _is_m3u(body):
-            raise RelayError("the provider didn't send an HLS playlist", 415)
+        try:
+            body, _, final = await self._fetch(self.url, playlist=True)
+            if not _is_m3u(body):
+                raise RelayError("the provider didn't send an HLS playlist", 415)
+        except RelayError as e:
+            # This channel isn't working (not a full or refusing provider): another provider's
+            # copy of it is tried first for a while (health.py).
+            if e.status not in (401, 403, 429, 458) and str(e) != "cancelled":
+                health.failed(self.key[1])
+            raise
+        health.working(self.key[1])
         return self.rewrite(_m3u_body(body).decode("utf-8", "replace"), final, prefix)
 
     async def resource(self, rid: str, prefix: str, lease_id: str | None = None) -> tuple[bytes, str]:

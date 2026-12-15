@@ -586,23 +586,32 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
         )
 
     src, fallback = ch.source, None
+    others = links.linked(s, ch) if not body.takeover_lease_id else []
+    # The channel didn't play lately (here or on a TV): the same channel from another provider first.
+    skip = health.avoid(ch.id, [a.id for a, _ in others]) or set()
     try:
         try:
+            if skip:
+                raise health.ChannelDown()
             lease, victim = acquire(src, ch, ch.name)
-        except (SourceFull, reconcile.ProviderDown) as first:
+        except (SourceFull, reconcile.ProviderDown, health.ChannelDown) as first:
             if body.takeover_lease_id:
                 raise
-            for alt, _why in links.linked(s, ch):
+            for alt, _why in others:
+                if alt.id in skip:
+                    continue
                 try:
                     lease, victim = acquire(alt.source, alt, f"{alt.name} (for {ch.name})")
                 except (SourceFull, reconcile.ProviderDown, HTTPException):
                     continue
-                fallback = {"source": alt.source.name, "from_source": src.name, "channel": alt.name,
-                            "why": "down" if isinstance(first, reconcile.ProviderDown) else "full"}
-                src = alt.source
+                what = f"{ch.name} on {src.name}" if isinstance(first, health.ChannelDown) else src.name
+                fallback = {"source": alt.source.name, "from_source": what, "channel": alt.name,
+                            "why": "full" if isinstance(first, SourceFull) else "down"}
                 break
             else:
-                raise
+                if not isinstance(first, health.ChannelDown):
+                    raise
+                lease, victim = acquire(src, ch, ch.name)  # none of the others: this one (it may be back)
     except SourceFull as e:
         slots.note_full(src.id, src.name, device.name or "A browser")
         return _json({"reason": "full", "source": src.name,
@@ -614,7 +623,7 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
         return _json({"reason": "provider_down", "source": e.source, "message": str(e)}, v, 503)
 
     if fallback:
-        lease.fallback_from, lease.asked_channel_id, lease.asked_channel_name = fallback["from_source"], ch.id, ch.name
+        lease.fallback_from, lease.asked_channel_id, lease.asked_channel_name = src.name, ch.id, ch.name
     if victim is not None:
         lease.took_over = victim.device_name
     if not _relayed(lease):

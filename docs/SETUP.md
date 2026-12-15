@@ -141,7 +141,7 @@ with the `ADMIN_PASSWORD` from `.env`.
 - **Streams:** how many connections the account allows (often 1 or 2). Every TV and browser
   watching uses one. When they're all in use, a TV asks before taking one over; higher-priority
   TVs win (see [TVs](#5-tvs)). If another provider has the same channel and a free stream, the
-  TV uses that instead.
+  TV uses that instead. It does the same when a channel isn't working on this provider.
 - **Route through VPN:** sends everything for that source through the server's VPN
   ([section 7](#7-vpn-optional)). Proxy mode only.
 - **User agent:** VLC by default. If a provider misbehaves, try another preset first.
