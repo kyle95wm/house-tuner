@@ -27,10 +27,12 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.tv.material3.LocalContentColor
+import io.github.kyle95wm.housetuner.data.EventLog
 import io.github.kyle95wm.housetuner.data.nowAndNext
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
@@ -256,12 +258,24 @@ fun SearchOverlay(
             .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
             .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say a programme or channel")
     }
-    val canVoice = remember {
-        // Prefer the TV's own recognizer (Google TV / Shield) so there's no "Complete action using".
-        val found = ctx.packageManager.queryIntentActivities(voiceIntent, 0).map { it.activityInfo.packageName }
-        found.firstOrNull { it == "com.google.android.katniss" }?.let { voiceIntent.setPackage(it) }
-        found.isNotEmpty()
+    // Every app that can listen, the TV's own (Google's) first, so there's no "Complete action
+    // using". One that closes straight away hands over to the next.
+    val recognizers = remember {
+        ctx.packageManager.queryIntentActivities(voiceIntent, 0).map { it.activityInfo.packageName }.distinct()
+            .sortedBy { if (it == KATNISS) 0 else 1 }
     }
+    val canVoice = recognizers.isNotEmpty()
+    var attempt by remember { mutableStateOf(0) }
+    var listenedAt by remember { mutableStateOf(0L) }
+    var tryNext by remember { mutableStateOf<Int?>(null) }
+    // The Shield's Google TV app (katniss) won't listen for an app without the microphone
+    // permission; Google TV's speech app doesn't ask.
+    fun hasMic() = ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    var micAnswer by remember { mutableStateOf<Boolean?>(null) }
+    val askMic = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { micAnswer = it }
 
     val channels = remember(query, index) { index.search(query).take(50) }
     // Results come in two tabs; Channels first. A search no channel matches opens on
@@ -286,22 +300,107 @@ fun SearchOverlay(
     // After a recent search (or the keyboard's Search key): focus the first result once it's in.
     val firstResult = remember { FocusRequester() }
     var focusFirstResult by remember { mutableStateOf(false) }
+    fun heard(said: String) {
+        focusFirstResult = true
+        query = said.take(60)
+        vm.rememberSearch(said)
+    }
     val voice = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(),
     ) { r ->
         val said = r.data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
-        if (!said.isNullOrBlank()) {
-            focusFirstResult = true
-            query = said.take(60)
-            vm.rememberSearch(said)
+        val tookMs = android.os.SystemClock.elapsedRealtime() - listenedAt
+        val quick = said.isNullOrBlank() && tookMs < 1_500 // closed before anyone could speak
+        if (said.isNullOrBlank()) {
+            val how = if (r.resultCode == android.app.Activity.RESULT_OK) "nothing heard" else "cancelled (${r.resultCode})"
+            EventLog.add("Voice search: ${recognizers.getOrNull(attempt)} closed after ${tookMs} ms, $how")
+        }
+        if (quick && attempt + 1 < recognizers.size) {
+            tryNext = attempt + 1
+        } else if (quick) {
+            vm.showMessage("Voice search didn't start on this TV. Type your search instead.")
+            scope.launch { delay(100); runCatching { micFocus.requestFocus() } }
+        } else if (!said.isNullOrBlank()) {
+            heard(said)
         } else {
             // Nothing said (or cancelled): back on the mic.
             scope.launch { delay(100); runCatching { micFocus.requestFocus() } }
         }
     }
-    fun listen() {
+    var listening by remember { mutableStateOf(false) }
+    val speech = remember {
+        if (android.speech.SpeechRecognizer.isRecognitionAvailable(ctx)) android.speech.SpeechRecognizer.createSpeechRecognizer(ctx) else null
+    }
+    DisposableEffect(speech) { onDispose { speech?.destroy() } }
+    fun listenHere() {
+        val sr = speech ?: run { vm.showMessage("Voice search isn't available on this TV"); return }
+        if (listening) { sr.stopListening(); return }
+        fun words(b: android.os.Bundle?) =
+            b?.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim()
+        sr.setRecognitionListener(object : android.speech.RecognitionListener {
+            override fun onReadyForSpeech(params: android.os.Bundle?) {}
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+            override fun onEndOfSpeech() {}
+            override fun onEvent(eventType: Int, params: android.os.Bundle?) {}
+            override fun onPartialResults(partialResults: android.os.Bundle?) {
+                words(partialResults)?.takeIf { it.isNotBlank() }?.let { query = it.take(60) }
+            }
+            override fun onResults(results: android.os.Bundle?) {
+                listening = false
+                val said = words(results)
+                if (!said.isNullOrBlank()) heard(said)
+                else { vm.showMessage("Didn't catch that. Press the mic and try again."); runCatching { micFocus.requestFocus() } }
+            }
+            override fun onError(error: Int) {
+                listening = false
+                EventLog.add("Voice search: listening on the TV stopped (error $error)")
+                val quiet = error == android.speech.SpeechRecognizer.ERROR_NO_MATCH ||
+                    error == android.speech.SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                vm.showMessage(if (quiet) "Didn't catch that. Press the mic and try again." else "Voice search didn't work just now. Try again, or type.")
+                runCatching { micFocus.requestFocus() }
+            }
+        })
+        query = ""
+        listening = true
+        sr.startListening(
+            android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(android.speech.RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName),
+        )
+    }
+    fun listen(at: Int = 0) {
         keyboard?.hide()
-        runCatching { voice.launch(voiceIntent) }.onFailure { vm.showMessage("Voice search isn't available on this TV") }
+        if (recognizers.getOrNull(at) == KATNISS) {
+            // The Shield's Google TV app opens its voice bar for other apps but never listens,
+            // so listen here, with its speech service, as the app the microphone belongs to.
+            if (!hasMic()) askMic.launch(android.Manifest.permission.RECORD_AUDIO) else listenHere()
+            return
+        }
+        attempt = at
+        listenedAt = android.os.SystemClock.elapsedRealtime()
+        val pkg = recognizers.getOrNull(at)
+        val intent = android.content.Intent(voiceIntent).apply { pkg?.let { setPackage(it) } }
+        runCatching { voice.launch(intent) }.onFailure {
+            EventLog.add("Voice search: $pkg wouldn't open: ${it.javaClass.simpleName}")
+            if (at + 1 < recognizers.size) listen(at + 1)
+            else vm.showMessage("Voice search isn't available on this TV")
+        }
+    }
+    LaunchedEffect(tryNext) { tryNext?.let { tryNext = null; listen(it) } }
+    LaunchedEffect(micAnswer) {
+        when (micAnswer) {
+            true -> { micAnswer = null; listen() }
+            false -> {
+                micAnswer = null
+                EventLog.add("Voice search: microphone not allowed")
+                vm.showMessage("To search by voice, allow House Tuner to use the microphone (it never records)")
+                runCatching { micFocus.requestFocus() }
+            }
+            null -> {}
+        }
     }
     LaunchedEffect(Unit) {
         delay(50)
@@ -373,8 +472,8 @@ fun SearchOverlay(
                         .background(Tuner.Row, RoundedCornerShape(10.dp)).padding(horizontal = 16.dp, vertical = 14.dp),
                     decorationBox = { inner ->
                         if (query.isEmpty()) Text(
-                            "Programme or channel",
-                            color = Tuner.Muted, fontSize = 22.sp,
+                            if (listening) "Listening… say a programme or channel" else "Programme or channel",
+                            color = if (listening) Tuner.Gold else Tuner.Muted, fontSize = 22.sp,
                         )
                         inner()
                     },
@@ -750,3 +849,5 @@ private fun MicButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
         }
     }
 }
+
+private const val KATNISS = "com.google.android.katniss"

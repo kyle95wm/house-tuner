@@ -14,7 +14,12 @@
     <!-- Update checks while the app is closed keep running after the TV restarts. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- Voice search on the Shield: Google's TV app only listens for an app that may use the
+         microphone itself (asked the first time the mic is used there). The app never records. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
     <!-- Android TV: no touchscreen needed, leanback launcher required. -->
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="true" />
 
@@ -22,6 +27,10 @@
     <queries>
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <!-- ...and its speech service, which the Shield's voice search listens with. -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
         <!-- Shizuku installed but stopped, for the Devices page. -->
         <package android:name="moe.shizuku.privileged.api" />
