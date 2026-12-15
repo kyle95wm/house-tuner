@@ -72,6 +72,8 @@ data class PlaybackState(
     val error: String? = null,
     val audioTracks: List<AudioTrack> = emptyList(),
     val hasCaptions: Boolean = false,
+    /** How many channels the playing audio has (2 stereo, 6 for 5.1), when known. */
+    val audioChannels: Int? = null,
     /** Key press to first frame for the last zap, in ms. */
     val lastZapMs: Long? = null,
 )
@@ -198,7 +200,12 @@ class PlayerController(
     /** Marks the moment the viewer asked for a channel, for zap timing. */
     fun markZapStart() {
         zapStartedAt = SystemClock.elapsedRealtime()
+        // The banner shows the new channel from now: its sound isn't known until it loads.
+        _state.value = _state.value.copy(audioChannels = null)
     }
+
+    /** A channel change fell through and the last channel plays on: show its sound again. */
+    fun showPlayingAudio() = publishTracks(player.currentTracks)
 
     /**
      * A live stream shouldn't end. When it does (the provider dropped it, or the proxy
@@ -298,7 +305,7 @@ class PlayerController(
     }
 
     private fun load(factory: DefaultMediaSourceFactory, item: MediaItem, startPositionMs: Long? = null) {
-        _state.value = _state.value.copy(error = null, audioTracks = emptyList(), hasCaptions = false)
+        _state.value = _state.value.copy(error = null, audioTracks = emptyList(), hasCaptions = false, audioChannels = null)
         // The last channel's audio choice doesn't apply here: the preference decides.
         audioMatched = false
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
@@ -480,6 +487,7 @@ class PlayerController(
         audioOverrides.clear()
         val audio = mutableListOf<AudioTrack>()
         var hasText = false
+        var playing: Int? = null
         for ((g, group) in tracks.groups.withIndex()) {
             when (group.type) {
                 C.TRACK_TYPE_AUDIO -> for (i in 0 until group.length) {
@@ -500,11 +508,12 @@ class PlayerController(
                         1 -> " · mono"; 2 -> " · stereo"; 6 -> " · 5.1"; 8 -> " · 7.1"; else -> ""
                     }
                     audio += AudioTrack(id, label + channels, group.isTrackSelected(i))
+                    if (group.isTrackSelected(i) && f.channelCount > 0) playing = f.channelCount
                 }
                 C.TRACK_TYPE_TEXT -> if (group.length > 0) hasText = true
             }
         }
-        _state.value = _state.value.copy(audioTracks = audio, hasCaptions = hasText)
+        _state.value = _state.value.copy(audioTracks = audio, hasCaptions = hasText, audioChannels = playing)
     }
 
     // -- Stalls: playing, then waiting for data.

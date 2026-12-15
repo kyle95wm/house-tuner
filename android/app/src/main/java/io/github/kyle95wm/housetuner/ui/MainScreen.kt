@@ -325,7 +325,7 @@ fun MainScreen(vm: AppViewModel) {
         if (cur != null && bannerUp) {
             HudClock(Modifier.align(Alignment.TopEnd))
             Banner(
-                vm, cur, listKey, captionsOn, playback.hasCaptions,
+                vm, cur, listKey, captionsOn, playback.hasCaptions, playback.audioChannels,
                 Modifier.align(Alignment.BottomStart),
                 collapsed = overlay == Overlay.Hud && recentOpen,
                 buttons = if (overlay == Overlay.Hud) {
@@ -533,6 +533,7 @@ private fun Banner(
     listKey: String?,
     captionsOn: Boolean,
     hasCaptions: Boolean,
+    audioChannels: Int?,
     modifier: Modifier,
     collapsed: Boolean = false, // only the buttons' own content (recent channels) shows
     buttons: (@Composable () -> Unit)? = null,
@@ -550,7 +551,8 @@ private fun Banner(
         if (ch.logo.isNotBlank()) {
             AsyncImage(model = ch.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.size(72.dp, 48.dp))
         }
-        Column {
+        // A long name gives up its room first (it scrolls), so the programme and badges keep theirs.
+        Column(Modifier.weight(1f, fill = false)) {
             OneLine(ch.name, scroll = true, color = Tuner.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
             val where = listOfNotNull(index?.providerName(ch)?.takeIf { it.isNotBlank() }, list?.title).distinct()
             Text(where.joinToString(" · "), color = Tuner.Muted, fontSize = 15.sp, maxLines = 1)
@@ -579,6 +581,7 @@ private fun Banner(
         Spacer(Modifier.width(8.dp))
         val night by vm.player.nightStatus.collectAsStateWithLifecycle()
         if (night != NightStatus.Off) NightBadge(applies = night == NightStatus.On)
+        audioBadge(audioChannels)?.let { Badge(it) }
         if (captionsOn) Badge(if (hasCaptions) "CC" else "CC –")
     }
     if (buttons != null) {
@@ -598,6 +601,16 @@ private fun HudClock(modifier: Modifier) {
         modifier = modifier.padding(32.dp).background(Tuner.Panel, RoundedCornerShape(14.dp))
             .padding(horizontal = 20.dp, vertical = 10.dp),
     )
+}
+
+/** The playing sound's layout, for the banner: "5.1", "2.0" and so on. */
+fun audioBadge(channels: Int?): String? = when (channels) {
+    null, 0 -> null
+    1 -> "Mono"
+    2 -> "2.0"
+    6 -> "5.1"
+    8 -> "7.1"
+    else -> "$channels ch"
 }
 
 @Composable

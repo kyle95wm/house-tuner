@@ -1077,6 +1077,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _livePaused.value = beforeLivePaused
             // The recording still plays where it was, on the old lease (which the server kept).
             _shifted.value = beforeShifted
+            player.showPlayingAudio()
         }
 
         player.markZapStart()
