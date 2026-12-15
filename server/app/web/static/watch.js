@@ -669,7 +669,7 @@
       `<div class="s-where">${where}</div>`;
     const pick = () => {
       // One channel, on now, and no teams to follow: straight to it.
-      if (g.airings.length === 1 && onNow(g.airings[0], now) && !g.teams.length) watchGame(g.airings[0]);
+      if (g.airings.length === 1 && onNow(g.airings[0], now) && !g.teams.length) watchGame(g.airings[0], g);
       else gameSheet(g);
     };
     card.addEventListener("click", pick);
@@ -740,10 +740,10 @@
       card.innerHTML =
         `<h3>${a.fav ? '<span class="s-fav" title="In your favourites">★</span> ' : ""}${esc(a.name)}</h3>` +
         `<div class="p-when">${dayWord(a.start)}: ${hm(a.start)} – ${hm(a.stop)}${a.live ? ' · <span class="s-live">Live</span>' : ""}` +
-        `${a.guide ? "" : " · time from the channel's name"}</div>` +
+        `${a.guide ? "" : " · time from the channel's name"}${a.down ? " · not working lately" : ""}</div>` +
         `<div class="p-ep">${esc(a.provider)}${a.title !== g.title ? " · " + esc(a.title) : ""}</div>` +
         (on ? '<button class="primary">▶ Watch</button>' : "");
-      card.querySelector("button")?.addEventListener("click", () => { closeSheet(); watchGame(a); });
+      card.querySelector("button")?.addEventListener("click", () => { closeSheet(); watchGame(a, g); });
       (a.other && othersBox ? othersBox : sheetList).append(card);
     }
     if (g.more) sheetList.insertAdjacentHTML("beforeend", `<div class="sheet-empty">And ${g.more} more channels.</div>`);
@@ -770,13 +770,67 @@
     sheetEl.hidden = false;
   }
 
-  function watchGame(a) {
+  // A game started here: if its channel doesn't play, the next one showing it now is tried,
+  // and the server told, so it puts that channel last for everyone for a while.
+  let gameTry = null; // { g, tried, timer, note }
+  const GAME_START_S = 15;
+
+  function watchGame(a, g) {
+    endGameTry();
+    gameTry = { g, tried: new Set(), timer: null, note: "" };
+    tuneGame(a);
+  }
+
+  function tuneGame(a) {
+    const t = gameTry;
+    t.tried.add(a.channel_id);
     openSports(false);
-    tune({ id: a.channel_id, name: a.name, logo: a.logo });
+    const ch = { id: a.channel_id, name: a.name, logo: a.logo };
+    tune(ch, null, true);
+    clearTimeout(t.timer);
+    t.timer = setTimeout(() => {
+      // Still not playing (playing ends the try), and not waiting for a tap: the next one.
+      if (gameTry === t && current === ch && lease && !overlay.querySelector("#tap-play")) nextGameChannel();
+    }, GAME_START_S * 1000);
+  }
+
+  function endGameTry() {
+    if (gameTry) clearTimeout(gameTry.timer);
+    gameTry = null;
+  }
+
+  function reportChannel(id, working) {
+    // The list changes with it: fetch it again next time.
+    api(`/watch/api/sports/channels/${id}`, { method: "POST", body: JSON.stringify({ working }) })
+      .then(() => { sAt = 0; }, () => {});
+  }
+
+  // This game's channel didn't start: the next one on now, if there's one left. False when
+  // there isn't one (the caller says what went wrong).
+  function nextGameChannel() {
+    const t = gameTry, failed = current;
+    if (!t || !failed) return false;
+    clearTimeout(t.timer);
+    reportChannel(failed.id, false);
+    const now = Date.now() / 1000;
+    const next = t.g.airings.find((a) => onNow(a, now) && !t.tried.has(a.channel_id));
+    if (!next) {
+      const many = t.tried.size > 1;
+      endGameTry();
+      if (!many) return false;
+      stopPlayer();
+      show(`<div>None of the channels showing this game are working right now.<br><button class="primary" id="retry">Try again</button></div>`);
+      $("retry").onclick = () => watchGame(t.g.airings.find((a) => onNow(a, Date.now() / 1000)) || { channel_id: failed.id, name: failed.name, logo: failed.logo }, t.g);
+      return true;
+    }
+    t.note = `${failed.name} isn't working: trying ${next.name}. `;
+    tuneGame(next);
+    return true;
   }
 
   // ---- playing --------------------------------------------------------------------
-  async function tune(ch, takeover = null) {
+  async function tune(ch, takeover = null, forGame = false) {
+    if (!forGame) endGameTry(); // picked something else
     stopPlayer();
     // Another channel (not a retry or a takeover of this one): the one before is "last".
     if (current && current.id !== ch.id) {
@@ -809,15 +863,17 @@
     }
     if (current !== ch) return;
     if (code === 503 && data.reason === "standby" && HouseTuner.other) { moveTo("back"); return; }
-    if (code === 409) { hide(); busy(ch, data); return; }
+    if (code === 409) { endGameTry(); hide(); busy(ch, data); return; }
     if (code === 403 && data.reason === "lower_priority") { show(`${esc(data.device)} has a higher priority, so its stream can't be taken over.`); return; }
     if (code === 403 && data.reason === "revoked") { show("This browser was removed on the Devices page, so it can't play."); return; }
+    if (code === 503 && data.reason === "provider_down" && nextGameChannel()) return;
     if (code === 503 && data.reason === "provider_down") { show(`${esc(data.message)}. Try again later, or pick a channel from another provider.`); return; }
     if (code === 503) { show("This is the backup server, and the main server is up. Use the main server's address."); return; }
+    if (code !== 200 && code !== 503 && nextGameChannel()) return;
     if (code !== 200) { show(esc(data.message || "This channel couldn't be played.")); return; }
     lease = data.lease_id;
     sendBtn.hidden = false;
-    let note = "";
+    let note = forGame && gameTry ? gameTry.note : "";
     if (data.fallback) note = `${data.fallback.from_source} ${data.fallback.why === "down" ? "isn't working" : "was full"}: playing from ${data.fallback.source}. `;
     if (data.took_over) note += `Took over ${data.took_over}'s stream.`;
     status(note);
@@ -857,6 +913,12 @@
 
   video.addEventListener("playing", () => {
     if (!overlay.querySelector("#tap-play")) hide();
+    if (gameTry && current) {
+      // The game's channel plays: if it had been marked as not working, it is again.
+      const a = gameTry.g.airings.find((x) => x.channel_id === current.id);
+      if (a?.down) reportChannel(current.id, true);
+      endGameTry();
+    }
     applyCaptions();
     // Tell the server how long the start took, so its log shows where slow starts go.
     if (lease && reported !== lease) {
@@ -891,6 +953,7 @@
       if (code !== 200) message = data.message || "";
     } catch (_) { checkFailover(); return; }
     if (lease !== mine) return;
+    if (nextGameChannel()) return;
     clearInterval(beatTimer); beatTimer = null; // let the provider slot go
     show(`<div>${esc(message || "The channel stopped.")}<br><button class="primary" id="retry">Try again</button></div>`);
     $("retry").onclick = () => tune(ch);

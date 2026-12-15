@@ -95,7 +95,7 @@ private fun whenText(a: SportsAiring, now: Long): String = when {
 fun SportsOverlay(
     vm: AppViewModel,
     index: LineupIndex,
-    onWatch: (Channel) -> Unit,
+    onWatch: (SportsGame, Channel) -> Unit,
     onClose: () -> Unit,
 ) {
     var data by remember { mutableStateOf<SportsResponse?>(null) }
@@ -125,7 +125,7 @@ fun SportsOverlay(
         val ch = channelOf(a)
         when {
             ch == null -> details = g // not in this TV's lineup any more: show the others
-            a.isOn(nowS) -> onWatch(ch)
+            a.isOn(nowS) -> onWatch(g, ch)
             else -> vm.toggleGameReminder(ch, a, g.title)
         }
     }
@@ -349,7 +349,7 @@ private fun GameDetails(
     d: SportsResponse?,
     now: Long,
     channelOf: (SportsAiring) -> Channel?,
-    onWatch: (Channel) -> Unit,
+    onWatch: (SportsGame, Channel) -> Unit,
     onChanged: () -> Unit,
     modifier: Modifier,
 ) {
@@ -425,7 +425,7 @@ private fun GameDetails(
                         onClick = {
                             when {
                                 ch == null -> vm.showMessage("That channel isn't on this TV.")
-                                on -> onWatch(ch)
+                                on -> onWatch(full ?: g, ch)
                                 else -> vm.toggleGameReminder(ch, a, g.title)
                             }
                         },
@@ -441,6 +441,7 @@ private fun GameDetails(
                                     if (on) (if (a.live) "Live" else "On now") else whenText(a, now),
                                     a.provider.takeIf { it.isNotEmpty() },
                                     "time from the channel's name".takeIf { !a.guide },
+                                    "not working lately".takeIf { a.down },
                                 ).joinToString("  ·  "),
                                 fontSize = 13.sp, maxLines = 1, color = if (focused) Tuner.Navy else Tuner.Muted,
                             )

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from . import health
 from .hls_relay import HlsRelay
 
 log = logging.getLogger("housetuner.proxy")
@@ -752,6 +753,9 @@ class Upstream:
                 continue
             break
         log.warning("upstream %s gave up: %s (connected before: %s)", self.key, failure, connected_once)
+        # Never played: this channel isn't working (not a full or refusing provider).
+        if not connected_once and failure.status not in (401, 403, 429, 458):
+            health.failed(self.key[1])
         self.close(str(failure))
 
     got_data = False
@@ -788,6 +792,7 @@ class Upstream:
                     self.got_data = True
                     self.connected_at = time.monotonic()
                     self.hub.on_working(self.key[0])
+                    health.working(self.key[1])
                     if not self.ready.done():
                         self.ready.set_result(True)
                 self._broadcast(block)
@@ -955,6 +960,7 @@ class ProxyHub:
             up.detach(v)
             if not up.viewers:
                 up.close("no data from the provider")
+            health.failed(key[1])
             raise UpstreamFailed("the provider didn't send anything") from None
         except UpstreamFailed:
             up.detach(v)

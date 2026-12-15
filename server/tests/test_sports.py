@@ -9,6 +9,7 @@ from app.db import session_scope
 from app.epg import ingest, store
 from app.epg.xmltv import Programme
 from app.models import FavGroup, FavGroupChannel, FavTeam, SourceChannel
+from app.streams import health
 
 from .conftest import XTREAM_SOURCE, csrf_of
 from .test_lineup import channel_id
@@ -325,3 +326,44 @@ def test_tvs_get_a_lighter_list_and_one_game_in_full(admin, provider):
     # The same id after the list is built again.
     sports.forget()
     assert admin.get("/api/v1/sports", headers=tv).json()["games"][0]["id"] == full["id"]
+
+
+def test_channels_that_didnt_play_go_last(admin, provider):
+    now = int(time.time())
+    kickoff = now - now % 300 + 2 * 3600
+    _provider_with_event_channel(provider, kickoff)
+    admin.post_form("/admin/sources/new", XTREAM_SOURCE)
+    tv = pair(admin, 1, "Lounge", 50)
+    assert asyncio.run(ingest.refresh_guide(1))[0]
+    store.build(1, [
+        Programme("sport-x", kickoff, kickoff + 3 * 3600, "NFL Football - Atlanta Falcons at Cleveland Browns", category="Sports"),
+        Programme("sport-x", kickoff + 4 * 3600, kickoff + 7 * 3600, "NFL Football - Atlanta Falcons at Cleveland Browns",
+                  category="Sports"),
+    ])
+    first, second, replay = admin.get("/api/v1/sports", headers=tv).json()["games"][0]["airings"]
+    assert not any(a["down"] for a in (first, second, replay))
+
+    # A TV says the first didn't start: the other channel on at the time goes ahead of it,
+    # but not a replay later on.
+    assert admin.post(f"/api/v1/sports/channels/{first['channel_id']}", json={"working": False}, headers=tv).status_code == 200
+    got = admin.get("/api/v1/sports", headers=tv).json()["games"][0]["airings"]
+    assert [(a["channel_id"], a["start"], a["down"]) for a in got] == [
+        (second["channel_id"], second["start"], False), (first["channel_id"], first["start"], True),
+        (replay["channel_id"], replay["start"], replay["channel_id"] == first["channel_id"])]
+
+    # It played after all (in a browser): back where it was.
+    admin.csrf = csrf_of(admin, "/admin/settings")
+    assert admin.post(f"/watch/api/sports/channels/{first['channel_id']}", json={"working": True}).status_code == 400  # no CSRF
+    r = admin.post(f"/watch/api/sports/channels/{first['channel_id']}", json={"working": True}, headers={"X-CSRF": admin.csrf})
+    assert r.status_code == 200
+    assert admin.get("/api/v1/sports", headers=tv).json()["games"][0]["airings"][0]["channel_id"] == first["channel_id"]
+    assert admin.post(f"/api/v1/sports/channels/{first['channel_id']}", json={"working": False}).status_code == 401  # no TV
+
+
+def test_failed_channels_get_another_chance_after_an_hour():
+    health.failed(7, now=1000)
+    assert health.down(now=1000 + health.DOWN_FOR_S - 1) == {7}
+    assert health.down(now=1000 + health.DOWN_FOR_S) == set()
+    health.failed(8)
+    health.working(8)
+    assert health.down() == set()

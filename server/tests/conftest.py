@@ -33,7 +33,9 @@ def _no_guide_after_add(monkeypatch):
 def _fresh_sports_hub():
     """The sports hub keeps its list in memory: not from one test to the next."""
     from app import sports
+    from app.streams import health
     sports.forget()
+    health.forget()
 
 
 @pytest.fixture(autouse=True)

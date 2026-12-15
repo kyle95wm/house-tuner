@@ -33,6 +33,7 @@ from .db import get_setting
 from .epg import store
 from .lineup import visible_channels_stmt
 from .models import FavGroup, FavGroupChannel, FavTeam, Source, SourceCategory, SourceChannel
+from .streams import health
 
 log = logging.getLogger(__name__)
 
@@ -632,7 +633,8 @@ def only_preferred(s: Session) -> bool:
 def for_owner(s: Session, owner: int | None, airings: int | None = None) -> dict:
     """The games, with [owner]'s followed teams' games marked ("mine"), and in each game the
     channels in their favourite lists first ("fav"), then those from the household's
-    countries; other countries' channels last ("other"). With "only those countries" on,
+    countries; other countries' channels last ("other"). Channels that didn't play lately
+    ("down") go after the rest showing it at the same time. With "only those countries" on,
     games only on other countries' channels are left out."""
     data = games(s)
     countries, only = preferred_countries(s), only_preferred(s)
@@ -642,19 +644,21 @@ def for_owner(s: Session, owner: int | None, airings: int | None = None) -> dict
         select(FavGroupChannel.channel_id).join(FavGroup, FavGroup.id == FavGroupChannel.group_id),
         FavGroup.user_id, owner)))
     soon = data["now"] + 1800
+    down = health.down()
     out = []
     for g in data["games"]:
         mine = [t.id for t in teams if follows(t.name, t.sport, g)]
         # Unknown country: between the household's and the others.
-        airings = [{**a, "fav": a["channel_id"] in favs,
+        airings = [{**a, "fav": a["channel_id"] in favs, "down": a["channel_id"] in down,
                     "other": bool(a["country"]) and a["country"] not in countries} for a in g["airings"]]
         if only and not mine and all(a["other"] for a in airings):
             continue
         # On now (or within half an hour) first, as before; within that, favourite channels,
         # then the household's countries. A favourite channel showing it again tomorrow
-        # doesn't jump ahead of today.
+        # doesn't jump ahead of today. A channel that didn't play lately goes last of those
+        # on at the time: a working one first, whatever its country.
         airings = [a for _, a in sorted(enumerate(airings), key=lambda ia: (
-            ia[1]["start"] > soon, not ia[1]["fav"], ia[1]["other"], not ia[1]["country"], ia[0]))]
+            ia[1]["start"] > soon, ia[1]["down"], not ia[1]["fav"], ia[1]["other"], not ia[1]["country"], ia[0]))]
         more = g["more"]
         if keep is not None and len(airings) > keep:  # the TVs: the best few, the rest on request
             more += len(airings) - keep

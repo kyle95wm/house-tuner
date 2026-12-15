@@ -11,8 +11,13 @@ from ..auth import current_device
 from ..db import get_session
 from ..lineup import lists_owner
 from ..models import Device
+from ..streams import health
 
 router = APIRouter(prefix="/api/v1/sports", tags=["sports"])
+
+
+class ChannelIn(BaseModel):
+    working: bool
 
 
 class TeamIn(BaseModel):
@@ -49,4 +54,11 @@ def follow(body: TeamIn, device: Device = Depends(current_device), s: Session = 
 def unfollow(team_id: int, device: Device = Depends(current_device), s: Session = Depends(get_session)) -> dict:
     if not sports.unfollow(s, lists_owner(s, device), team_id):
         raise HTTPException(404, {"reason": "no_such_team"})
+    return {"ok": True}
+
+
+@router.post("/channels/{channel_id}")
+def channel_report(channel_id: int, body: ChannelIn, device: Device = Depends(current_device)) -> dict:
+    """A channel showing a game didn't start on this TV (it moved on to another), or did."""
+    (health.working if body.working else health.failed)(channel_id)
     return {"ok": True}

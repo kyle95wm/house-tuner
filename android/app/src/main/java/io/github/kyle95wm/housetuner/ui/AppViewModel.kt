@@ -73,6 +73,9 @@ sealed interface Screen {
     data object Main : Screen
 }
 
+/** How long a game's channel has to show a picture before the next one is tried. */
+private const val GAME_START_MS = 15_000L
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val prefs = Prefs(app)
     private val net = Net(app)
@@ -266,7 +269,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         player.onFatalError = { e ->
             // Time-shift: the server no longer has the recording (it ended, or restarted).
             if (_shifted.value && player.playlistRefused(e) == 404) shiftGone("The recording is gone: back to live", "the server didn't have the recording")
-            else scheduleRetry(if (e.message == "stream ended") "the stream kept ending" else "a player error")
+            else if (gameTry?.started != true || !nextGameChannel("a player error"))
+                scheduleRetry(if (e.message == "stream ended") "the stream kept ending" else "a player error")
         }
         viewModelScope.launch {
             player.state.collect { st ->
@@ -276,6 +280,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+        player.onFirstFrame = { gameTry?.takeIf { it.started }?.let { gamePlayed(it) } }
         api.onServerChanged = { backup -> viewModelScope.launch { serverChanged(backup) } }
         api.onCertificateChanged = { viewModelScope.launch { certificateChanged() } }
         when {
@@ -687,6 +692,92 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             showMessage(if (on) "Following $name: their games come first in Sports" else "No longer following ${team?.name ?: name}")
         }.isSuccess
 
+    // A game started from Sports: if its channel doesn't play, the next one showing it now is
+    // tried, and the server told, so the other TVs try that channel last for a while.
+    private class GameTry(val game: io.github.kyle95wm.housetuner.data.SportsGame, val listKey: (Channel) -> String?) {
+        val tried = mutableSetOf<Int>()
+        var started = false // the player has the stream (not just asked the server)
+    }
+    private var gameTry: GameTry? = null
+    private var gameTimer: Job? = null
+
+    /** Watch [game] on [ch]; [listKey] gives the list for whichever channel ends up playing. */
+    fun watchGame(game: io.github.kyle95wm.housetuner.data.SportsGame, ch: Channel, listKey: (Channel) -> String?) {
+        endGameTry()
+        gameTry = GameTry(game, listKey)
+        tuneForGame(ch, "sports: ${game.title}")
+    }
+
+    private fun tuneForGame(ch: Channel, why: String) {
+        val t = gameTry ?: return
+        t.tried += ch.id
+        t.started = false
+        retries = 0
+        tune(ch, t.listKey(ch), why = why, forGame = true)
+        gameTimer?.cancel()
+        gameTimer = viewModelScope.launch {
+            delay(GAME_START_MS)
+            if (gameTry === t && _current.value?.id == ch.id && !_serverUnreachable.value) nextGameChannel("no picture after ${GAME_START_MS / 1000} s")
+        }
+    }
+
+    private fun endGameTry() {
+        gameTimer?.cancel()
+        gameTry = null
+    }
+
+    private fun gamePlayed(t: GameTry) {
+        val id = _current.value?.id
+        // It had been marked as not working: it is again.
+        if (id != null && t.game.airings.any { it.channelId == id && it.down }) report(id, true)
+        endGameTry()
+    }
+
+    private fun report(id: Int, working: Boolean) {
+        viewModelScope.launch { runCatching { api.reportChannel(id, working) } }
+    }
+
+    /** The game's channel didn't start: on to the next one showing it now. False when
+     *  there's none left to try (the caller then does what it always does). */
+    private fun nextGameChannel(why: String): Boolean {
+        val t = gameTry ?: return false
+        val failed = _current.value ?: return false
+        gameTimer?.cancel()
+        report(failed.id, false)
+        EventLog.add("Sports: ${failed.name} didn't start ($why)")
+        val idx = _index.value
+        val now = System.currentTimeMillis() / 1000
+        val next = t.game.airings.firstNotNullOfOrNull { a ->
+            idx?.channelsById?.get(a.channelId)?.takeIf { a.isOn(now) && a.channelId !in t.tried }
+        }
+        if (next == null) {
+            // The ones the list left out (the TVs get the best 3): ask for the rest.
+            if (t.game.more > 0 && t.tried.size >= t.game.airings.size) {
+                viewModelScope.launch {
+                    val full = sportsGame(t.game.id)
+                    if (gameTry !== t) return@launch
+                    if (full != null && full.airings.size > t.game.airings.size) {
+                        gameTry = GameTry(full, t.listKey).also { it.tried += t.tried }
+                        if (!nextGameChannel(why)) gaveUp(failed)
+                    } else gaveUp(failed)
+                }
+                return true
+            }
+            if (t.tried.size <= 1) { endGameTry(); return false }
+            gaveUp(failed)
+            return true
+        }
+        _messages.tryEmit("${failed.name} isn't working: trying ${next.name}")
+        viewModelScope.launch { tuneForGame(next, "sports: ${failed.name} didn't start") }
+        return true
+    }
+
+    private fun gaveUp(failed: Channel) {
+        endGameTry()
+        stopPlayback("None of the channels showing this game are working right now", release = true)
+        EventLog.add("Sports: none of the game's channels started (last: ${failed.name})")
+    }
+
     /** "Remind me" on a game later on: the same reminders as the guide's. */
     fun toggleGameReminder(ch: Channel, a: io.github.kyle95wm.housetuner.data.SportsAiring, title: String) =
         toggleReminder(ch, Programme(a.start, a.stop, title))
@@ -939,7 +1030,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         why: String = "channel change",
         catchup: Catchup? = null,
         keepPause: Boolean = false,
+        forGame: Boolean = false,
     ) {
+        if (countZap && !forGame) endGameTry() // picked something else
         val idx = _index.value
         // "On other TVs" changes as people come and go: Up/Down use the channel's usual list.
         val key = listKey?.takeIf { it != WATCHING_KEY }
@@ -1001,6 +1094,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 prefs.lastChannelId = ch.id
                 _recent.value = (listOf(ch.id) + _recent.value.filter { it != ch.id }).take(11)
                 prefs.recentChannels = _recent.value
+                if (forGame) gameTry?.started = true
                 player.play(r.url, r.userAgent, r.proxied, catchup = catchup != null, night = nightModeFor(ch.id))
                 if (catchup != null && catchupResumeMs > 0) player.seekTo(catchupResumeMs)
                 if (pause) player.setPaused(true)
@@ -1029,7 +1123,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         val who = e.detail?.get("device")?.jsonPrimitive?.content ?: "That TV"
                         _messages.tryEmit("$who has priority over this TV")
                     }
-                    e.code == 404 -> _tuneError.value = "${ch.name} is no longer available"
+                    e.code == 404 || e.code >= 500 && e.reason != "standby" && gameTry != null -> {
+                        if (!nextGameChannel("the server said ${e.code}")) {
+                            if (e.code == 404) _tuneError.value = "${ch.name} is no longer available"
+                            else {
+                                _tuneError.value = "Can't start ${ch.name}: ${e.message}"
+                                scheduleRetry("the server said ${e.code}")
+                            }
+                        }
+                    }
                     else -> {
                         _tuneError.value = "Can't start ${ch.name}: ${e.message}"
                         // A server-side hiccup (restarting, provider not answering): try again.

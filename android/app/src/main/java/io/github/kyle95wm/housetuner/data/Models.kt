@@ -268,6 +268,8 @@ data class SportsAiring(
     val guide: Boolean = true,
     val fav: Boolean = false,
     val other: Boolean = false,
+    /** It didn't play lately, on some TV or browser. */
+    val down: Boolean = false,
 ) {
     fun isOn(nowS: Long) = nowS in start until stop
 }
@@ -305,3 +307,6 @@ data class SportsResponse(
 
 @Serializable
 data class FollowRequest(val name: String, val sport: String = "")
+
+@Serializable
+data class ChannelReport(val working: Boolean)

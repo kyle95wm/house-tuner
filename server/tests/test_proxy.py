@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from app.streams import proxy as proxy_module
-from app.streams import reconcile
+from app.streams import health, reconcile
 from app.streams.proxy import ProxyHub, TsInspector, UpstreamFailed, Viewer, hub
 from app.streams.slots import slots
 
@@ -91,6 +91,7 @@ def test_a_refusing_provider_is_retried_then_reported(monkeypatch):
 
     _run(main())
     assert refused and refused[0] == 3  # asks reconciliation to check the account
+    assert health.down() == set()  # the account's trouble, not the channel's
 
 
 def test_a_missing_stream_is_not_retried_but_the_account_is_checked():
@@ -107,6 +108,23 @@ def test_a_missing_stream_is_not_retried_but_the_account_is_checked():
 
     _run(main())
     assert refused == [3]
+    assert health.down() == {1}  # the sports hub tries other channels first
+
+
+def test_a_channel_that_plays_is_working_again():
+    health.failed(7)
+
+    async def main():
+        async def stream():
+            yield PAT + PMT + IDR
+            await asyncio.sleep(30)
+
+        h = ProxyHub(client=_provider(stream))
+        await h.join(key=(1, 7), url="http://p/7.ts", user_agent="VLC", max_streams=2, lease_id="a")
+        await h.aclose()
+
+    _run(main())
+    assert health.down() == set()
 
 
 def test_a_slow_tv_is_dropped(monkeypatch):

@@ -410,7 +410,8 @@ fun MainScreen(vm: AppViewModel) {
                 SportsOverlay(
                     vm, idx,
                     // Into the channel's own category, as from search, so Up/Down go through it.
-                    onWatch = { ch -> vm.tune(ch, idx.categoryFor(ch)?.key, why = "sports"); close() },
+                    // If it doesn't play, the next channel showing the game is tried.
+                    onWatch = { g, ch -> vm.watchGame(g, ch) { c -> idx.categoryFor(c)?.key }; close() },
                     onClose = ::close,
                 )
             }

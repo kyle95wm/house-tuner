@@ -41,7 +41,7 @@ from ..db import get_session, get_setting, session_scope, set_setting
 from ..lineup import (FavouriteError, fav_label, has_own_lists, lists_owner, may_manage_lists, ordered_fav_groups,
                       set_membership, visible_channels_stmt)
 from ..models import Device, FavGroup, Source, SourceChannel, User, utcnow
-from ..streams import reconcile, remote, webplay
+from ..streams import health, reconcile, remote, webplay
 from ..api.streams import _relay as relay_for, _relay_failed, ranged
 from ..streams.hls_relay import MPEGURL, RelayError, is_hls_url
 from ..streams.watching import others_watching
@@ -522,6 +522,18 @@ def follow_team(body: TeamIn, request: Request, v: Viewer = Depends(viewer), s: 
     except sports.TeamError as e:
         raise HTTPException(400, {"reason": str(e)}) from None
     return _json({"id": t.id, "name": t.name, "sport": t.sport}, v)
+
+
+class ChannelReport(BaseModel):
+    working: bool
+
+
+@router.post("/api/sports/channels/{channel_id}")
+def channel_report(channel_id: int, body: ChannelReport, request: Request, v: Viewer = Depends(viewer)):
+    """A channel showing a game didn't start in this browser (it moved on to another), or did."""
+    _check_csrf(request)
+    (health.working if body.working else health.failed)(channel_id)
+    return _json({"ok": True}, v)
 
 
 @router.delete("/api/sports/teams/{team_id}")

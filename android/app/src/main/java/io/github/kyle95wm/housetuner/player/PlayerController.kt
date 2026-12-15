@@ -128,6 +128,8 @@ class PlayerController(
     var onFatalError: ((PlaybackException) -> Unit)? = null
 
     private var zapStartedAt = 0L
+    /** Called when a stream shows its first picture. */
+    var onFirstFrame: (() -> Unit)? = null
     /** The audio track to pick on every channel (null: each channel's default). */
     var audioPreference: AudioPref? = null
     /** Called when the viewer picks an audio track (to save it). */
@@ -159,6 +161,7 @@ class PlayerController(
             }
 
             override fun onRenderedFirstFrame() {
+                onFirstFrame?.invoke()
                 if (zapStartedAt > 0) {
                     _state.value = _state.value.copy(lastZapMs = SystemClock.elapsedRealtime() - zapStartedAt)
                     zapStartedAt = 0

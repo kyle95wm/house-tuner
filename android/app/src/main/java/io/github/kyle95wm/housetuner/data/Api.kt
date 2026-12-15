@@ -326,6 +326,11 @@ class Api(private val client: OkHttpClient, private val prefs: Prefs) {
     suspend fun sportsGame(id: String): SportsGame =
         json.decodeFromString(SportsGame.serializer(), call("GET", "/api/v1/sports/games/" + java.net.URLEncoder.encode(id, "UTF-8")))
 
+    /** A channel showing a game didn't start here (so the others try it last for a while), or did. */
+    suspend fun reportChannel(id: Int, working: Boolean) {
+        call("POST", "/api/v1/sports/channels/$id", json.encodeToString(ChannelReport.serializer(), ChannelReport(working)))
+    }
+
     suspend fun followTeam(name: String, sport: String) {
         call("POST", "/api/v1/sports/teams", json.encodeToString(FollowRequest.serializer(), FollowRequest(name, sport)))
     }
