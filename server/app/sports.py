@@ -309,11 +309,19 @@ def follows(team: str, sport: str, game: dict) -> bool:
     """Is a followed [team] (of [sport]) playing in [game]?"""
     if sport and game["sport"] and sport != game["sport"]:
         return False
+    # A game whose sport isn't known could be any team from that city: "Toronto" there isn't
+    # the Maple Leafs. A shorter name only counts if it's the team's own end ("Maple Leafs").
+    unsure = bool(sport) and not game["sport"]
     want = _team_words(team)
+    full = _word_list(team)
     for t in game["teams"]:
         words = _team_words(t)
         if words < want and words <= _VAGUE:
             continue
+        if unsure and words != want:
+            short = _word_list(t)
+            if len(short) < len(full) and (len(short) < 2 or full[-len(short):] != short):
+                continue
         if same_team(team, t):
             return True
     return False

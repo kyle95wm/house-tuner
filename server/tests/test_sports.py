@@ -179,6 +179,11 @@ def test_following_a_team():
     assert not sports.follows("Manchester United", "Soccer", _game("United", "Sunderland", sport="Soccer"))
     assert sports.follows("Manchester United", "Soccer", _game("Manchester United", "Chelsea", sport="Soccer"))
     assert not sports.follows("Oilers", "Hockey", _game())
+    # In a game of an unknown sport, a city alone isn't the team: Toronto FC, the Raptors...
+    assert not sports.follows("Toronto Maple Leafs", "Hockey", _game("Toronto", "Shibuya", sport=""))
+    assert sports.follows("Toronto Maple Leafs", "Hockey", _game("Maple Leafs", "Wild", sport=""))
+    assert sports.follows("Toronto Maple Leafs", "Hockey", _game("Toronto Maple Leafs", "Wild", sport=""))
+    assert sports.follows("Toronto Maple Leafs", "Hockey", _game("Toronto", "Minnesota Wild", sport="Hockey"))
 
 
 def test_followed_teams_and_favourite_channels_come_first(admin, provider):
