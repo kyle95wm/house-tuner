@@ -291,7 +291,8 @@ async def catchup_stream(lease_id: str, request: Request, device: Device = Depen
     hub.drop_viewers(lambda lid: not slots.is_active(lid), "ended")
     others = sum(1 for x in slots.active(lease.source_id) if (x.catchup_title or not x.upstream_url) and x.id != lease.id)
     hub.make_room(lease.source_id, slots.capacity(lease.source_id, lease.max_streams) - others, keep=None)
-    headers = {"User-Agent": lease.user_agent} if lease.user_agent else {}
+    # Uncompressed: the length and ranges passed on are the provider's own.
+    headers = {"Accept-Encoding": "identity", **({"User-Agent": lease.user_agent} if lease.user_agent else {})}
     if rng := request.headers.get("range"):
         headers["Range"] = rng
     try:

@@ -763,7 +763,10 @@ class Upstream:
 
     async def _stream(self) -> None:
         self.got_data = False
-        headers = {"User-Agent": self.user_agent, "Accept": "*/*", "Connection": "keep-alive"}
+        # Uncompressed, please: some providers' streams come through Cloudflare, which gzips
+        # them otherwise. (If one does anyway, aiter_bytes unpacks it.)
+        headers = {"User-Agent": self.user_agent, "Accept": "*/*", "Accept-Encoding": "identity",
+                   "Connection": "keep-alive"}
         async with self.client.stream("GET", self.url, headers=headers) as r:
             if r.status_code != 200:
                 raise UpstreamFailed(f"the provider said HTTP {r.status_code}", r.status_code)
@@ -771,7 +774,7 @@ class Upstream:
             if "mpegurl" in ctype.lower() or "text/html" in ctype.lower():
                 raise UpstreamFailed(f"the provider sent {ctype}, not a TS stream", 415)
             carry = b""
-            async for chunk in r.aiter_raw():  # as it arrives; a chunk size would wait to fill it
+            async for chunk in r.aiter_bytes():  # as it arrives; a chunk size would wait to fill it
                 data = carry + chunk
                 # Re-align on the sync byte if needed (start of stream, or corruption).
                 if data and data[0] != SYNC:

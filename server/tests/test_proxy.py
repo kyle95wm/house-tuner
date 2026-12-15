@@ -221,3 +221,26 @@ def test_vpn_sources_go_through_the_vpn_proxy(monkeypatch):
         assert h.client_for(True) is not h.client_for(False)
     finally:
         get_settings.cache_clear()
+
+
+def test_a_gzipped_stream_is_unpacked():
+    """Titanium's streams come through Cloudflare, which gzips them: the proxy asks for them
+    uncompressed, and unpacks them when they come compressed anyway."""
+    import gzip
+
+    asked = []
+
+    def handler(request: httpx.Request):
+        asked.append(request.headers.get("accept-encoding"))
+        body = gzip.compress(PAT + PMT + IDR + P)
+        return httpx.Response(200, headers={"content-type": "text/plain", "content-encoding": "gzip"}, content=body)
+
+    async def main():
+        h = ProxyHub(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        up, v = await h.join(key=(1, 9), url="http://p/9.ts", user_agent="VLC", max_streams=2, lease_id="a")
+        await asyncio.sleep(0.05)
+        assert v.take().startswith(PAT + PMT + IDR)
+        await h.aclose()
+
+    _run(main())
+    assert asked[0] == "identity"
