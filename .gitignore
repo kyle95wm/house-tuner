@@ -30,5 +30,6 @@ backups/
 vpn.env
 vpn2.env
 
-# demo provider renders (publish/demo/demo.py media)
-publish/demo/media/
+# the demo's rendered channels and its data (server/demo)
+server/demo/media/
+server/demo/data/

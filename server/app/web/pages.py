@@ -19,6 +19,7 @@ from ..config import get_settings
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=str(HERE))
 templates.env.globals["static_v"] = STATIC_VERSION
+templates.env.globals["demo_mode"] = lambda: get_settings().demo
 
 # (slug, title, one-line summary). The order is the order on the guides page.
 TV_GUIDES = [

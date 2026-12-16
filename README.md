@@ -36,6 +36,16 @@ each provider allows, so a TV asks before taking a stream from another one.
 > House Tuner doesn't come with any channels. Bring your own Xtream Codes or M3U subscription,
 > or add Pluto TV or Plex, which are free.
 
+### 🎮 Try the demo
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/kyle95wm/house-tuner?quickstart=1)
+
+Try the server, the admin page and the web player in your browser, with made-up channels and a
+few pretend TVs that watch them: approve a new TV, stop a stream, browse the guide, watch
+catch-up. It runs in a codespace of your own on GitHub (free hours on a personal account; only
+you can see it) and opens by itself in a few minutes. Sign in as `admin`, password `demo`.
+[What's in it](server/demo/README.md).
+
 ## ✨ What it does
 
 <table>
@@ -298,6 +308,7 @@ house-tuner/
 │   │   ├── streams/           Stream limits, the proxy, HLS relay, catch-up, web player
 │   │   └── web/               /watch (the web player), /guides and the landing page
 │   ├── tests/                 pytest, with a fake provider
+│   ├── demo/                  The demo: a made-up provider, pretend TVs (Codespaces runs it)
 │   ├── Dockerfile
 │   └── docker-compose.yml     The server, plus the optional gluetun VPN
 ├── android/                   The TV app: Kotlin, Compose for TV, Media3 ExoPlayer
@@ -307,6 +318,7 @@ house-tuner/
 │       ├── ui/                Player HUD, guide, drawer, search, pairing, overlays
 │       └── update/            The in-app updater
 ├── build/                     Builds the APK in Docker
+├── .devcontainer/             The demo in GitHub Codespaces
 ├── design/                    Logo and banner
 └── docs/                      Setup guide and screenshots
 ```

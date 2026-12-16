@@ -7,6 +7,17 @@
     </div>
     <a class="button" href="/admin">Sign in to manage</a>
   </div>
+  {% if demo_mode() %}
+  <section class="card" id="demo">
+    <h2>This is a demo</h2>
+    <p>Everything here is made up: twelve channels with their programme guide and catch-up, a few TVs in the house watching them, and the people who use it. Only you can see it, so change anything you like.</p>
+    <ul>
+      <li><a href="/watch"><strong>Watch TV in this browser</strong></a>: the channels, the guide and catch-up.</li>
+      <li><a href="/admin"><strong>The admin page</strong></a>: what the TVs are watching, approving a new TV (one is waiting with a pairing code), the lineup, favourites and accounts.</li>
+    </ul>
+    <p class="muted">Sign in as <strong>admin</strong>, password <strong>demo</strong>. The TV app itself isn't part of the demo: it needs an Android TV on the same network.</p>
+  </section>
+  {% endif %}
   <nav class="toc">
     <a href="/guides"><strong>Guides</strong></a><a href="#tv">Set up a TV</a><a href="#remote">Using the remote</a><a href="#features">What it can do</a>
     <a href="#manage">Managing House Tuner</a><a href="#help">If something's wrong</a>

@@ -17,7 +17,7 @@ from .main import app
 async def main() -> None:
     tls = os.path.join(os.environ.get("DATA_DIR", "/data"), "tls")
     tvs = uvicorn.Server(uvicorn.Config(
-        app, host="0.0.0.0", port=int(os.environ.get("TV_PORT", "8787")),
+        app, host=os.environ.get("TV_HOST", "0.0.0.0"), port=int(os.environ.get("TV_PORT", "8787")),
         ssl_keyfile=f"{tls}/server.key", ssl_certfile=f"{tls}/server.crt",
         timeout_graceful_shutdown=5,  # streams don't end by themselves
     ))

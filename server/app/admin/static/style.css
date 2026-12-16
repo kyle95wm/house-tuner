@@ -61,6 +61,7 @@ img.logo { height: 28px; max-width: 60px; object-fit: contain; display: block; }
 .tag { font-size: 11px; padding: 1px 6px; border-radius: 10px; background: var(--card-2); color: var(--muted); font-weight: 600; border: 1px solid var(--line-2); }
 .flash { padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok-line); }
 .flash.error { background: var(--err-bg); color: var(--err); border-color: var(--err-line); }
+.flash.demo { background: rgba(252, 163, 17, 0.1); color: #fcd38a; border-color: rgba(252, 163, 17, 0.4); }
 .filters { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
 .toolbar { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 8px 0 12px; flex-wrap: wrap; }
 .stats { display: flex; gap: 12px; margin: 16px 0; }

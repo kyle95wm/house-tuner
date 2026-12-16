@@ -99,6 +99,7 @@ def _static_version() -> str:
 STATIC_VERSION = _static_version()
 templates.env.globals["static_v"] = STATIC_VERSION
 templates.env.globals["app_version"] = __version__
+templates.env.globals["demo_mode"] = lambda: get_settings().demo
 templates.env.globals["cert_checks"] = seen_checks
 templates.env.globals["server_check"] = lambda: tls.check_code(get_settings().data_dir)
 templates.env.globals["night_category_on"] = nightmode.category_on

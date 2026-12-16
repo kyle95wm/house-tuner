@@ -17,6 +17,7 @@ server, then the TVs, phones and computers, with a backup offered first.
 | `android/` | The Android TV app (`io.github.kyle95wm.housetuner`) | Kotlin, Compose for TV, Media3 ExoPlayer, minSdk 24 |
 | `build/` | Builds the signed APK inside Docker (no Android SDK needed) | Docker, Gradle |
 | `server/app/web/guides/` | Illustrated how-to pages served at `/guides`, for people in the house | Jinja2 |
+| `server/demo/`, `.devcontainer/` | The demo: a made-up provider, pretend TVs and starting data; Codespaces runs it | Python, bash |
 | `docs/` | The setup guide and README screenshots | |
 
 ## Commands
@@ -27,10 +28,15 @@ server, then the TVs, phones and computers, with a backup offered first.
 | Run the server | `cd server && docker compose up -d --build` |
 | Server logs | `cd server && docker compose logs -f housetuner` |
 | Build the APK | `build/build-apk.sh` (needs a signing key; see docs/SETUP.md) |
+| Run the demo | `server/demo/start.sh` (`stop`, `reset`), then http://localhost:8789 |
 
 - The server tests use a fake provider (`server/tests/fake_provider.py`) that enforces real
   connection limits. Add or update tests with every server change, and run the whole suite.
 - There are no Android unit tests. Check app changes by building the APK.
+- The demo (`server/demo/`, opened from the README's Codespaces button) runs the real server
+  with a made-up provider and pretend TVs that use the TV app's API. `tests/test_demo.py` keeps
+  it working. A new feature only shows in the demo if it has something to show: when it needs
+  a new kind of data, add some to `demo/seed.py` or `demo/provider.py`.
 
 ## How it works, briefly
 

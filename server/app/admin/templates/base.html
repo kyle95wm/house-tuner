@@ -35,6 +35,7 @@
   {% endif %}
 </header>
 <main>
+  {% if demo_mode() %}<div class="flash demo">This is a <strong>demo</strong>: the channels, TVs and people are made up, and only you can see it. Change anything you like.</div>{% endif %}
   {% if is_standby() %}<div class="flash error">This is the <strong>backup server</strong>. TVs use it only while the main server is down. Anything changed here is replaced by the main server's data once it's back.</div>{% endif %}
   {% for f in flashes %}<div class="flash {{ f.kind }}">{{ f.message }}</div>{% endfor %}
   {% block content %}{% endblock %}

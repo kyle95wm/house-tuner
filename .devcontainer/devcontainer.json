@@ -1,0 +1,21 @@
+// Try House Tuner in GitHub Codespaces: the server with made-up channels and pretend TVs
+// (server/demo). The demo opens in a browser tab once it's ready; it's only visible to
+// whoever made the codespace.
+{
+  "name": "House Tuner demo",
+  "build": { "dockerfile": "Dockerfile" },
+  "init": true,
+  "hostRequirements": { "cpus": 2 },
+  // Once: the server's requirements, and the demo channels' video (a minute or two).
+  "postCreateCommand": "python3 -m venv server/.venv && server/.venv/bin/pip install -q -r server/requirements.txt && server/.venv/bin/python server/demo/provider.py media",
+  // Every time the codespace starts: the demo, in the background.
+  "postStartCommand": "server/demo/start.sh",
+  "forwardPorts": [8789],
+  "portsAttributes": {
+    "8789": { "label": "House Tuner demo", "onAutoForward": "openBrowser" }
+  },
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "customizations": {
+    "codespaces": { "openFiles": ["server/demo/README.md"] }
+  }
+}
