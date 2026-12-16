@@ -70,7 +70,11 @@ object Servers {
 }
 
 @Serializable
-private data class Hello(val service: String = "", val version: String = "", val role: String = "", val check: String = "")
+private data class Hello(
+    val service: String = "", val version: String = "", val role: String = "", val check: String = "",
+    /** Other apps' servers this one also serves (so their TVs can use it too). */
+    val also: List<String> = emptyList(),
+)
 
 /** A server that answered on the network. [certDer] is the certificate it gave. */
 data class FoundServer(val url: String, val version: String, val backup: Boolean, val certDer: ByteArray) {
@@ -96,7 +100,7 @@ class ServerFinder(private val net: Net) {
                 // check against an authority, and this server's signs its own.
                 val cert = certificateOf(url) ?: return@use fail("it gave no certificate")
                 val h = json.decodeFromString(Hello.serializer(), r.body?.string().orEmpty())
-                if (h.service != "housetuner") return@use fail("something else answered there")
+                if (h.service != "housetuner" && "housetuner" !in h.also) return@use fail("something else answered there")
                 lastProblem = null
                 FoundServer(url, h.version, h.role == "standby", cert.encoded)
             }

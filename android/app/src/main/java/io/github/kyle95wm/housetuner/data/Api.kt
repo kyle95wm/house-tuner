@@ -121,6 +121,7 @@ class Api(private val client: OkHttpClient, private val prefs: Prefs) {
             val builder = Request.Builder()
                 .url(url + path)
                 .header("X-App-Version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                .header("X-App-Package", BuildConfig.APPLICATION_ID)
             localIp()?.let { builder.header("X-Local-IP", it) }
             io.github.kyle95wm.housetuner.update.UpdateAbility.current?.let { builder.header("X-Silent-Update", it) }
             if (auth) prefs.token?.let { builder.header("Authorization", "Bearer $it") }

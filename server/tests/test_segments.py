@@ -1,6 +1,7 @@
 """HLS segments cut at keyframes, timed by the video's own clock."""
 
 import asyncio
+
 import re
 import time
 
@@ -10,6 +11,7 @@ from app.streams.proxy import Segmenter, TsInspector, hub
 from .conftest import XTREAM_SOURCE
 from .test_proxy import PAT, PMT, _pkt, _provider
 from .test_slots import pair, tune
+
 
 
 def _pes(pts: int, nal: int) -> bytes:

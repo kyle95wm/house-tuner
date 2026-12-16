@@ -1,6 +1,7 @@
 """HLS segments with several audio tracks: video and each audio track as separate renditions."""
 
 import asyncio
+
 import re
 
 from app.streams import proxy as proxy_module
@@ -10,6 +11,7 @@ from .conftest import XTREAM_SOURCE
 from .test_proxy import PAT, _pkt, _provider
 from .test_slots import pair, tune
 from .test_segments import frame, key
+
 
 
 def _pmt(*entries: bytes, pcr: int = 0x100) -> bytes:

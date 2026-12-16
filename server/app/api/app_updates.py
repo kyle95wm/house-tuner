@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Response
 from fastapi.responses import FileResponse
 
 from .. import releases
@@ -16,9 +16,15 @@ from ..models import Device
 
 router = APIRouter(prefix="/api/v1/app", tags=["app"], dependencies=[Depends(current_device)])
 
+# The app this server publishes. Another app (which sends its own name in X-App-Package) can't
+# install these APKs, so it isn't offered them. Older apps send no name: they're this one.
+PACKAGE = "io.github.kyle95wm.housetuner"
+
 
 @router.get("/latest")
-def latest(device: Device = Depends(current_device)):
+def latest(device: Device = Depends(current_device), x_app_package: str = Header(default="")):
+    if x_app_package and x_app_package != PACKAGE:
+        return Response(status_code=204)
     r = releases.latest()
     if r is None:
         return Response(status_code=204)

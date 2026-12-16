@@ -106,3 +106,15 @@ def test_tv_reports_whether_it_can_update_silently(admin):
     assert "next update asks once" in admin.get("/admin/devices").text
     admin.get("/api/v1/devices/me", headers={**headers, "X-Silent-Update": "silent"})
     assert "installs silently" in admin.get("/admin/devices").text
+
+
+def test_another_app_is_not_offered_this_servers_apk(admin):
+    from app.api.app_updates import PACKAGE
+
+    headers = paired_headers(admin)
+    releases = get_settings().data_dir / "releases"
+    releases.mkdir(parents=True, exist_ok=True)
+    (releases / "HouseTuner-0.5.0-5.apk").write_bytes(b"five!")
+    assert admin.get("/api/v1/app/latest", headers={**headers, "X-App-Package": PACKAGE}).status_code == 200
+    assert admin.get("/api/v1/app/latest", headers=headers).status_code == 200  # older apps send none
+    assert admin.get("/api/v1/app/latest", headers={**headers, "X-App-Package": "some.other.app"}).status_code == 204
