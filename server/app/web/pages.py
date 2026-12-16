@@ -34,7 +34,7 @@ TV_GUIDES = [
     ("new-tv", "Setting up a new TV", "Installing House Tuner on another TV in the house."),
 ]
 PHONE_GUIDES = [
-    ("watch", "Watching on a phone or computer", "Live TV in a browser, at home or away, and setting up a device the first time."),
+    ("watch", "Watching on a phone or computer", "Live TV and catch-up in a browser, at home or away, and setting up a device the first time."),
     ("signing-in", "Signing in and your password", "Using the admin page from your phone, and changing your password."),
     ("approve-tv", "Approving a new TV", "Letting a TV in when it shows a pairing code."),
     ("whats-playing", "What's playing and what's been watched", "See which TVs are watching what, stop a stream, and look back."),

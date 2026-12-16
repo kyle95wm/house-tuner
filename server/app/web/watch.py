@@ -43,6 +43,7 @@ from ..lineup import (FavouriteError, fav_label, has_own_lists, lists_owner, may
 from ..models import Device, FavGroup, Source, SourceChannel, User, utcnow
 from ..streams import health, reconcile, remote, webplay
 from ..api.streams import _relay as relay_for, _relay_failed, ranged
+from ..streams.catchup import CatchupError, catchup_url
 from ..streams.hls_relay import MPEGURL, RelayError, is_hls_url
 from ..streams.watching import others_watching
 from ..streams.slots import HEARTBEAT_S, Lease, SourceFull, TakeoverRefused, slots
@@ -427,7 +428,8 @@ def set_star(group_id: int, channel_id: int, body: StarIn, request: Request,
 
 
 def _channel_json(c: SourceChannel) -> dict:
-    return {"id": c.id, "number": c.number, "name": c.name, "logo": c.logo, "source_id": c.source_id}
+    return {"id": c.id, "number": c.number, "name": c.name, "logo": c.logo, "source_id": c.source_id,
+            "catchup_days": c.catchup_days}
 
 
 @router.get("/api/channels")
@@ -552,6 +554,10 @@ class TuneIn(BaseModel):
     takeover_lease_id: str | None = None
     dolby: bool = False  # the browser plays Dolby audio itself (Safari)
     native: bool = False  # the browser's own HLS player (Safari), not hls.js
+    # A past programme (catch-up), as the TVs ask for one (api/streams.py).
+    catchup_start: int | None = None
+    catchup_end: int | None = None
+    catchup_title: str = Field("", max_length=200)
 
 
 def _in_use(leases: list[Lease], viewer_priority: int) -> list[dict]:
@@ -569,6 +575,8 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
     if ch is None:
         raise HTTPException(404, {"reason": "no_such_channel"})
     device = v.device
+    if body.catchup_start is not None:
+        return _tune_catchup(body, ch, v, s)
 
     def acquire(src: Source, c: SourceChannel, name: str):
         # HLS-only channels (Pluto TV, say) go through the same relay as the TVs: the
@@ -635,6 +643,52 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
         "heartbeat_s": HEARTBEAT_S,
         "channel": _channel_json(ch),
         "fallback": fallback,
+        "took_over": victim.device_name if victim else None,
+    }, v)
+
+
+def _tune_catchup(body: TuneIn, ch: SourceChannel, v: Viewer, s: Session) -> JSONResponse:
+    """A past programme: the server fetches it and converts it (webplay.CatchupStream)."""
+    src, device = ch.source, v.device
+    end = body.catchup_end or body.catchup_start + 3600
+    try:
+        past = catchup_url(src, ch, body.catchup_start, end, int(time.time()))
+    except CatchupError as e:
+        return _json({"reason": "catchup", "message": str(e)}, v, 400)
+    if src.via_vpn and is_hls_url(past):
+        return _json({"reason": "catchup", "message": "Catch-up on this channel isn't available through the VPN yet"}, v, 400)
+    title = body.catchup_title or "past programme"
+    try:
+        reconcile.check_up(src)
+        reconcile.before_tune(s, src, device_id=device.id, channel_id=ch.id)
+        lease, victim = slots.acquire(
+            device_id=device.id, device_name=device.name or "A browser", priority=device.priority,
+            source_id=src.id, source_name=src.name, max_streams=src.max_streams,
+            channel_id=ch.id, channel_name=f"{ch.name} (catch-up: {title})", channel_number=ch.number,
+            takeover_lease_id=body.takeover_lease_id,
+            upstream_url=past, user_agent=user_agent_for(s, src), via_vpn=src.vpn, catchup_title=title,
+        )
+    except SourceFull as e:
+        slots.note_full(src.id, src.name, device.name or "A browser")
+        return _json({"reason": "full", "source": src.name,
+                      "max_streams": slots.capacity(src.id, src.max_streams) or src.max_streams,
+                      "in_use": _in_use(e.in_use, device.priority)}, v, 409)
+    except TakeoverRefused as e:
+        return _json({"reason": "lower_priority", "device": str(e)}, v, 403)
+    except reconcile.ProviderDown as e:
+        return _json({"reason": "provider_down", "source": e.source, "message": str(e)}, v, 503)
+    if victim is not None:
+        lease.took_over = victim.device_name
+        if not victim.upstream_url:
+            slots.wait_until_stopped(victim)  # a TV's own connection: wait until it lets go
+    anyio.from_thread.run_sync(lambda: webplay.start_catchup(lease, native=body.native))
+    return _json({
+        "lease_id": lease.id,
+        "playlist": f"/watch/api/streams/{lease.id}/index.m3u8",
+        "heartbeat_s": HEARTBEAT_S,
+        "channel": _channel_json(ch),
+        "catchup": {"title": title, "start": body.catchup_start, "end": end},
+        "fallback": None,
         "took_over": victim.device_name if victim else None,
     }, v)
 
@@ -785,6 +839,8 @@ async def send_to_tv(lease_id: str, body: SendIn, request: Request, v: Viewer = 
     (whatever its priority); this page stops when the TV has it (heartbeat: handed_off)."""
     _check_csrf(request)
     lease = _my_lease(lease_id, v)
+    if lease.catchup_title:
+        raise HTTPException(409, {"reason": "catchup", "message": "Past programmes can't be sent to a TV yet."})
     if lease.handed_to and lease.handed_to != body.device_id:
         remote.cancel(lease.handed_to, lease_id)
     lease.handed_to = body.device_id

@@ -94,6 +94,7 @@ each provider allows, so a TV asks before taking a stream from another one.
 ### 🌐 The web player
 - **`/watch`** plays live TV on phones and computers, in Safari, Chrome, Edge or Firefox.
 - A browser counts like a TV: same stream limits, takeovers and priorities.
+- **Catch-up**: past programmes play from the start, from the guide.
 - **Send to TV** hands what you're watching over to a TV.
 - The ☆ star adds the channel you're watching to your favourites.
 - Dolby sound is converted for browsers that can't play it.

@@ -15,6 +15,7 @@
   const dolby = nativeHls && !isIos && (!!video.canPlayType('audio/mp4; codecs="ac-3"') || !!video.canPlayType('audio/mp4; codecs="ec-3"'));
 
   let lists = null, channels = [], guide = {}, current = null, lease = null, hls = null;
+  let catchup = null;  // the past programme playing ({title, start, end}), or null for live
   let watching = [], watchingSeen = "[]";  // "On other TVs": live channels others are watching
   // Phones: the list picker and search stay just under the picture while the list scrolls.
   const playerEl = document.querySelector(".player");
@@ -209,10 +210,19 @@
     return (guide[id] || []).find((p) => p.start > t) || null;
   }
   const hm = (s) => new Date(s * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  // A programme that has started, on a channel that keeps past programmes long enough.
+  function canCatchUp(ch, p) {
+    const now = Date.now() / 1000;
+    return !!ch && ch.catchup_days > 0 && p.start <= now && p.start >= now - ch.catchup_days * 86400;
+  }
 
   function showNow() {
     if (!current) return;
     $("info").hidden = false;
+    if (catchup) {
+      $("now-prog").innerHTML = `<b>${esc(catchup.title)}</b> <span>${dayWord(catchup.start)}: ${hm(catchup.start)} – ${hm(catchup.end)} · catch-up</span>`;
+      return;
+    }
     const on = nowOf(current.id), next = nextOf(current.id);
     const el = $("now-prog");
     if (!on) { el.textContent = next ? `Next ${hm(next.start)} · ${next.title}` : ""; return; }
@@ -425,7 +435,8 @@
       btn.style.left = `${((a - start) / span) * 100}%`;
       btn.style.width = `calc(${((b - a) / span) * 100}% - 2px)`;
       btn.title = `${p.title} · ${hm(p.start)} – ${hm(p.stop)}`;
-      btn.innerHTML = `<small>${hm(p.start)}</small><b>${esc(p.title)}</b>`;  // the full times are in the tooltip and details
+      const back = p.stop <= now && canCatchUp(channels.find((c) => c.id === id), p) ? "⟲ " : "";
+      btn.innerHTML = `<small>${back}${hm(p.start)}</small><b>${esc(p.title)}</b>`;  // the full times are in the tooltip and details
       if (p.start <= now && p.stop > now) btn.style.setProperty("--done", `${((now - a) / (b - a)) * 100}%`);
       btn.addEventListener("click", () => pickProgramme(id, p));
       line.append(btn);
@@ -501,13 +512,19 @@
         (!x.icon && on ? `<div class="p-bar alone"><span style="width:${pct}%"></span></div>` : "") +
         (ep ? `<div class="p-ep">${esc(ep)}</div>` : "") +
         (x.description ? `<div class="p-desc">${esc(x.description)}</div>` : "") +
-        (on && !playing ? `<button class="primary">▶ Watch</button>` : "");
+        (on && !playing ? `<button class="primary" data-do="live">▶ Watch</button> ` : "") +
+        (canCatchUp(ch, x) ? `<button class="${past ? "primary" : ""}" data-do="past">⟲ Watch from the start</button>` : "");
       const img = card.querySelector(".p-art img");
       if (img) img.onerror = () => {  // no picture after all: the progress bar on its own
         img.parentElement.remove();
         if (on) card.querySelector(".p-when").insertAdjacentHTML("afterend", `<div class="p-bar alone"><span style="width:${pct}%"></span></div>`);
       };
-      card.querySelector("button")?.addEventListener("click", () => { closeSheet(); watchFromGuide(ch); });
+      card.querySelector('[data-do="live"]')?.addEventListener("click", () => { closeSheet(); watchFromGuide(ch); });
+      card.querySelector('[data-do="past"]')?.addEventListener("click", () => {
+        closeSheet();
+        openGuide(false);
+        tune(ch, null, false, { title: x.title, start: x.start, end: x.stop });
+      });
       if (x.start === p.start) card.dataset.picked = "1";
       sheetList.append(card);
     }
@@ -829,9 +846,11 @@
   }
 
   // ---- playing --------------------------------------------------------------------
-  async function tune(ch, takeover = null, forGame = false) {
+  async function tune(ch, takeover = null, forGame = false, past = null) {
+    // [past]: a programme to play from the start ({title, start, end}); null for live.
     if (!forGame) endGameTry(); // picked something else
     stopPlayer();
+    catchup = past;
     // Another channel (not a retry or a takeover of this one): the one before is "last".
     if (current && current.id !== ch.id) {
       previous = current;
@@ -843,7 +862,7 @@
     tunedAt = performance.now();
     store.setItem("housetuner.channel", JSON.stringify(ch));
     $("now-channel").textContent = ch.name;
-    document.title = `${ch.name} · House Tuner`;
+    document.title = `${past ? past.title + " · " : ""}${ch.name} · House Tuner`;
     for (const li of chanlist.querySelectorAll("li.playing")) li.classList.remove("playing");
     chanlist.querySelector(`li[data-id="${ch.id}"]`)?.classList.add("playing");
     showNow();
@@ -854,14 +873,16 @@
     try {
       ({ status: code, data } = await api("/watch/api/tune", {
         method: "POST",
-        body: JSON.stringify({ channel_id: ch.id, takeover_lease_id: takeover, dolby, native: nativeHls }),
+        body: JSON.stringify({ channel_id: ch.id, takeover_lease_id: takeover, dolby, native: nativeHls,
+                               ...(past ? { catchup_start: past.start, catchup_end: past.end, catchup_title: past.title } : {}) }),
       }));
     } catch (_) {
       show("The server isn't answering.");
       checkFailover();
       return;
     }
-    if (current !== ch) return;
+    if (current !== ch || catchup !== past) return;
+    if (code === 400 && data.reason === "catchup") { show(esc(data.message)); return; }
     if (code === 503 && data.reason === "standby" && HouseTuner.other) { moveTo("back"); return; }
     if (code === 409) { endGameTry(); hide(); busy(ch, data); return; }
     if (code === 403 && data.reason === "lower_priority") { show(`${esc(data.device)} has a higher priority, so its stream can't be taken over.`); return; }
@@ -872,12 +893,13 @@
     if (code !== 200 && code !== 503 && nextGameChannel()) return;
     if (code !== 200) { show(esc(data.message || "This channel couldn't be played.")); return; }
     lease = data.lease_id;
-    sendBtn.hidden = false;
+    sendBtn.hidden = !!past;  // a past programme can't be sent to a TV yet
     let note = forGame && gameTry ? gameTry.note : "";
     if (data.fallback) note = `${data.fallback.from_source} ${data.fallback.why === "down" ? "isn't working" : "was full"}: playing from ${data.fallback.source}. `;
     if (data.took_over) note += `Took over ${data.took_over}'s stream.`;
+    if (past) note = `Catch-up: ${past.title}, from the start. ` + note;
     status(note);
-    loading("Starting…");
+    loading(past ? "Fetching the programme…" : "Starting…");
     play(data.playlist);
     beatTimer = setInterval(beat, (data.heartbeat_s || HouseTuner.heartbeatS) * 1000);
     loadInfo(lease);
@@ -948,7 +970,7 @@
 
   let playedLease = null, askedAgain = { id: null, at: 0 };
   async function explainFailure() {
-    const mine = lease, ch = current;
+    const mine = lease, ch = current, past = catchup;
     let message = "";
     try {
       const { status: code, data } = await api(`/watch/api/streams/${mine}/index.m3u8`);
@@ -960,12 +982,12 @@
     // provider, if it has it (it notes channels that don't play).
     if (playedLease !== mine && !(askedAgain.id === ch.id && performance.now() - askedAgain.at < 60000)) {
       askedAgain = { id: ch.id, at: performance.now() };
-      tune(ch);
+      tune(ch, null, false, past);
       return;
     }
     clearInterval(beatTimer); beatTimer = null; // let the provider slot go
     show(`<div>${esc(message || "The channel stopped.")}<br><button class="primary" id="retry">Try again</button></div>`);
-    $("retry").onclick = () => tune(ch);
+    $("retry").onclick = () => tune(ch, null, false, past);
   }
   let stallTimer = null;
   video.addEventListener("waiting", () => {
@@ -1011,13 +1033,13 @@
       else if (data.reason === "taken_over") show(`${esc(data.by || "Another TV")} took over this stream.<br><button id="again">Watch again</button>`);
       else if (data.reason === "stopped") show(`The stream was stopped${data.message ? ": " + esc(data.message) : "."}<br><button id="again">Watch again</button>`);
       else show('Stopped.<br><button id="again">Watch again</button>');
-      $("again").onclick = () => tune(current);
+      $("again").onclick = () => tune(current, null, false, catchup);
     } else if (code === 404) {
-      tune(current); // the server restarted
+      tune(current, null, false, catchup); // the server restarted
     } else if (data.error) {
       stopPlayer();
       show(`${esc(data.error)}<br><button id="again">Try again</button>`);
-      $("again").onclick = () => tune(current);
+      $("again").onclick = () => tune(current, null, false, catchup);
     }
   }
 
@@ -1135,7 +1157,7 @@
         const b = document.createElement("button");
         b.className = "primary";
         b.textContent = "Take over";
-        b.onclick = () => { $("busy").hidden = true; tune(ch, x.lease_id); };
+        b.onclick = () => { $("busy").hidden = true; tune(ch, x.lease_id, false, catchup); };
         li.append(b);
       } else {
         li.insertAdjacentHTML("beforeend", '<span class="muted">(higher priority)</span>');

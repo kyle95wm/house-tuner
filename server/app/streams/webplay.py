@@ -343,6 +343,149 @@ class WebStream:
         self.task.cancel()
 
 
+# -- catch-up: a past programme, from its own provider connection ---------------------
+
+# How fast ffmpeg reads a past programme: ahead of playback, so rewinding and skipping a
+# little forward work, without fetching (and keeping on disk) the whole programme at once.
+CATCHUP_READRATE = "2"
+CATCHUP_BURST_S = "30"  # read this much at full speed first, so the picture comes quickly
+CATCHUP_SEGMENT_S = 2  # short: the picture comes sooner from a provider that sends slowly
+CATCHUP_START_SEGMENTS = 2
+
+
+def room_for_catchup(lease: Lease) -> None:
+    """Before opening a catch-up connection, which the hub doesn't count: let go of
+    streams whose leases have ended and of lingering channels, so the provider never sees
+    more connections than it allows (as for a TV's catch-up, api/streams.py)."""
+    hub.drop_viewers(lambda lid: not slots.is_active(lid), "ended")
+    others = sum(1 for x in slots.active(lease.source_id) if (x.catchup_title or not x.upstream_url) and x.id != lease.id)
+    hub.make_room(lease.source_id, slots.capacity(lease.source_id, lease.max_streams) - others, keep=None)
+
+
+class CatchupStream(WebStream):
+    """A past programme for the /watch page. The server fetches it from the provider (the
+    browser can't: the provider wants the server's address, the VPN or a user agent) and
+    ffmpeg turns it into an HLS playlist that keeps every segment, so the page can rewind
+    to the start. The sound is converted to stereo AAC, as browsers need."""
+
+    def ready_to_start(self) -> bool:
+        if (self.dir / "index.m3u8").is_file() and "#EXT-X-ENDLIST" in self.playlist().read_text():
+            return True  # a short programme, all there already
+        return len(self.durations()) >= CATCHUP_START_SEGMENTS
+
+    def start_playlist(self) -> str:
+        return with_start(self.playlist().read_text(), 0)  # from the start of the programme
+
+    def _command(self, url: str | None = None) -> list[str]:
+        self.converting = True
+        source = (["-user_agent", self.lease.user_agent] if url and self.lease.user_agent else []) + ["-i", url or "pipe:0"]
+        return [
+            FFMPEG, "-hide_banner", "-nostats", "-loglevel", "fatal",
+            "-fflags", "+genpts+discardcorrupt",
+            "-readrate", CATCHUP_READRATE, "-readrate_initial_burst", CATCHUP_BURST_S,
+            *source,
+            "-map", "0:v:0?", "-map", "0:a:0?", "-c:v", "copy", "-c:a", "aac", "-ac", "2", "-b:a", "160k",
+            "-sn", "-dn",
+            "-f", "hls", "-hls_time", str(CATCHUP_SEGMENT_S), "-hls_list_size", "0",
+            "-hls_playlist_type", "event", "-hls_flags", "independent_segments+temp_file",
+            "-hls_segment_type", "mpegts", "-hls_segment_filename", str(self.dir / "s%06d.ts"),
+            str(self.playlist()),
+        ]
+
+    async def _run(self) -> None:
+        from .hls_relay import is_hls_url
+
+        lease = self.lease
+        shutil.rmtree(self.dir, ignore_errors=True)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        up = None
+        stderr_task = None
+        try:
+            room_for_catchup(lease)
+            self.ready.set()  # no tracks to list: the sound is always converted
+            if is_hls_url(lease.upstream_url):
+                # A playlist: ffmpeg fetches it itself (the tune refuses these through the VPN).
+                self.proc = await asyncio.create_subprocess_exec(
+                    *self._command(lease.upstream_url), stdin=asyncio.subprocess.DEVNULL,
+                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+                stderr_task = asyncio.create_task(self._log_errors())
+                while self.proc.returncode is None:
+                    try:
+                        await asyncio.wait_for(self.proc.wait(), 1.0)
+                    except asyncio.TimeoutError:
+                        pass
+                    if not slots.is_active(lease.id):
+                        return
+                if self.proc.returncode != 0:
+                    self.error = "Couldn't play this programme in the browser"
+                return
+            client = hub.client_for(lease.via_vpn)
+            headers = {"Accept-Encoding": "identity", **({"User-Agent": lease.user_agent} if lease.user_agent else {})}
+            up = await client.send(client.build_request("GET", lease.upstream_url, headers=headers), stream=True)
+            if up.status_code >= 400:
+                log.warning("catch-up refused by %s: HTTP %s", lease.source_name, up.status_code)
+                self.error = f"The provider wouldn't send this programme (HTTP {up.status_code})"
+                return
+            self.mark("provider")
+            self.proc = await asyncio.create_subprocess_exec(
+                *self._command(), stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+            self.mark("ffmpeg")
+            stderr_task = asyncio.create_task(self._log_errors())
+            checked = time.monotonic()
+            assert self.proc.stdin is not None
+            async for chunk in up.aiter_bytes():
+                self.proc.stdin.write(chunk)
+                await self.proc.stdin.drain()  # ffmpeg reads at CATCHUP_READRATE: so does this
+                if self.proc.returncode is not None:
+                    self.error = "Couldn't play this programme in the browser"
+                    return
+                if time.monotonic() - checked >= 1.0:
+                    checked = time.monotonic()
+                    if not slots.is_active(lease.id):
+                        return  # another channel, taken over, stopped, or the tab closed
+            # All fetched: ffmpeg finishes the playlist, and the page plays on to the end.
+            self.proc.stdin.close()
+            await up.aclose()
+            up = None
+            while slots.is_active(lease.id):
+                await asyncio.sleep(1.0)
+        except UpstreamFailed as e:
+            self.error = f"The provider didn't send this programme ({e})"
+        except (BrokenPipeError, ConnectionResetError):
+            self.error = self.error or "Couldn't play this programme in the browser"
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:  # noqa: BLE001 - never leave the page hanging on a bug
+            if type(e).__module__.startswith("httpx"):
+                self.error = f"The provider didn't send this programme ({type(e).__name__})"
+            else:
+                log.exception("catch-up web stream %s failed", lease.id)
+                self.error = f"Server error: {type(e).__name__}"
+        finally:
+            if self.error:
+                log.warning("catch-up for %s (%s) failed: %s", lease.device_name, lease.channel_name, self.error)
+                failed[lease.id] = (time.monotonic(), self.error)
+            self.ready.set()
+            if up is not None:
+                await up.aclose()
+            await self._stop_ffmpeg()
+            if stderr_task:
+                stderr_task.cancel()
+            shutil.rmtree(self.dir, ignore_errors=True)
+            if streams.get(lease.id) is self:
+                del streams[lease.id]
+
+
+def start_catchup(lease: Lease, native: bool = False) -> CatchupStream:
+    old = streams.pop(lease.id, None)
+    if old is not None:
+        old.stop()
+    ws = CatchupStream(lease, native=native)
+    streams[lease.id] = ws
+    return ws
+
+
 streams: dict[str, WebStream] = {}
 # Why recent web streams failed (lease id -> (when, message)), so the page can say why.
 failed: dict[str, tuple[float, str]] = {}
