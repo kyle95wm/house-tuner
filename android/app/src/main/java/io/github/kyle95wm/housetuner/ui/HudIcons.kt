@@ -36,7 +36,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class HudIcon { Guide, Search, Sports, Captions, Audio, Favourite, Previous, Info, Update }
+enum class HudIcon { Guide, Search, Sports, Captions, Audio, Favourite, Previous, TwoPictures, Info, Update }
 
 /**
  * A round icon button for the player HUD. Its name (with any state, like "Captions on")
@@ -166,6 +166,13 @@ private fun DrawScope.drawHudIcon(icon: HudIcon, c: Color, active: Boolean) {
             drawPath(Path().apply { moveTo(w * 0.04f, h * 0.32f); lineTo(w * 0.3f, h * 0.14f); lineTo(w * 0.3f, h * 0.5f); close() }, c)
             drawLine(c, Offset(w * 0.18f, h * 0.7f), Offset(w * 0.88f, h * 0.7f), sw, StrokeCap.Round)
             drawPath(Path().apply { moveTo(w * 0.96f, h * 0.7f); lineTo(w * 0.7f, h * 0.52f); lineTo(w * 0.7f, h * 0.88f); close() }, c)
+        }
+        HudIcon.TwoPictures -> {
+            // Two screens side by side; the second filled while it's showing.
+            val sz = Size(w * 0.44f, h * 0.44f)
+            drawRoundRect(c, Offset(sw / 2, h * 0.28f), sz, CornerRadius(w * 0.06f), style = line)
+            if (active) drawRoundRect(c, Offset(w * 0.56f - sw / 2, h * 0.28f), sz, CornerRadius(w * 0.06f))
+            else drawRoundRect(c, Offset(w * 0.56f - sw / 2, h * 0.28f), sz, CornerRadius(w * 0.06f), style = line)
         }
         HudIcon.Info -> {
             drawCircle(c, radius = w * 0.44f, style = line)

@@ -177,8 +177,8 @@
         `<div class="prog"></div></span>`;
       const img = li.querySelector("img");
       if (img) img.onerror = () => { img.style.visibility = "hidden"; };
-      li.addEventListener("click", () => tune(c));
-      li.addEventListener("keydown", (e) => { if (e.key === "Enter") tune(c); });
+      li.addEventListener("click", () => pick(c));
+      li.addEventListener("keydown", (e) => { if (e.key === "Enter") pick(c); });
       if (current && current.id === c.id) li.classList.add("playing");
       frag.append(li);
     }
@@ -537,7 +537,7 @@
   function watchFromGuide(ch) {
     if (!ch) return;
     openGuide(false);
-    tune(ch);
+    pick(ch);
   }
 
   function placeNowLine() {
@@ -857,6 +857,8 @@
       store.setItem("housetuner.previous", JSON.stringify(previous));
     }
     current = ch;
+    pic2Btn.hidden = !!p2.ch;
+    if (p2.ch) setSound(p2.sound);
     document.body.classList.add("tuned");  // a phone turned sideways fills the screen (watch.css)
     showLast();
     tunedAt = performance.now();
@@ -1332,6 +1334,182 @@
   sendBtn.onclick = openTvs;
   $("tvs-close").onclick = () => { $("tvs").hidden = true; };
 
+  // ---- a second picture (multi view) ------------------------------------------------------
+  // "+ 2nd picture", then a channel from the list or the guide: it plays beside the main
+  // picture, on a stream of its own (only a free one: it never takes over anyone's). One
+  // picture has the sound at a time. The rest of the page (info, captions, audio tracks,
+  // Send to TV) is about the main picture.
+  const video2 = $("video2"), overlay2 = $("overlay2"), screen2 = $("screen2"), pic2Btn = $("pic2");
+  const p2 = { ch: null, lease: null, hls: null, beat: null, picking: false, sound: 1 };
+
+  function show2(html) { overlay2.innerHTML = html; overlay2.hidden = false; }
+  function hide2() { overlay2.hidden = true; overlay2.innerHTML = ""; }
+
+  // A channel picked in the list or the guide: for the second picture when it's waiting for one.
+  function pick(ch) {
+    if (p2.picking) { picking2(false); tune2(ch); return; }
+    tune(ch);
+  }
+
+  function picking2(on) {
+    p2.picking = on;
+    pic2Btn.textContent = on ? "Cancel" : "+ 2nd picture";
+    $("pic2-change").textContent = on ? "Cancel" : "Change";
+    pic2Btn.classList.toggle("on", on);
+    screen2.classList.toggle("picking", on && !!p2.ch);
+    status(on ? `Pick a channel for the ${p2.ch ? "right" : "second"} picture.` : "");
+  }
+
+  function setSound(which) {
+    p2.sound = p2.ch ? which : 1;
+    video.muted = p2.sound !== 1;
+    video2.muted = p2.sound !== 2;
+    const multi = !!p2.ch;
+    $("screen1").classList.toggle("has-sound", multi && p2.sound === 1);
+    screen2.classList.toggle("has-sound", multi && p2.sound === 2);
+    for (const [n, ch] of [[1, current], [2, p2.ch]]) {
+      const b = $(`sound${n}`);
+      b.textContent = ch ? ch.name : "";
+      b.classList.toggle("on", p2.sound === n);
+      b.setAttribute("aria-pressed", String(p2.sound === n));
+    }
+  }
+  $("sound1").addEventListener("click", () => setSound(1));
+  $("sound2").addEventListener("click", () => setSound(2));
+  // Unmuting one picture with its own controls moves the sound to it.
+  video.addEventListener("volumechange", () => { if (p2.ch && !video.muted && p2.sound !== 1) setSound(1); });
+  video2.addEventListener("volumechange", () => { if (p2.ch && !video2.muted && p2.sound !== 2) setSound(2); });
+
+  function open2(on) {
+    screen2.hidden = !on;
+    $("multi-bar").hidden = !on;
+    document.body.classList.toggle("multi", on);
+    pic2Btn.hidden = on || !current;
+    if (!on) p2.ch = null;
+  }
+
+  function stop2() {
+    clearInterval(p2.beat);
+    p2.beat = null;
+    if (p2.hls) { p2.hls.destroy(); p2.hls = null; }
+    video2.removeAttribute("src");
+    video2.load();
+    p2.lease = null;
+  }
+
+  function close2() {
+    if (p2.lease) api(`/watch/api/streams/${p2.lease}/stop?csrf=${encodeURIComponent(HouseTuner.csrf)}`, { method: "POST" }).catch(() => {});
+    stop2();
+    hide2();
+    open2(false);
+    picking2(false);
+    setSound(1);
+  }
+
+  async function tune2(ch) {
+    stop2();
+    const first = !p2.ch;
+    p2.ch = ch;
+    open2(true);
+    if (first) setSound(1);  // the main picture keeps the sound
+    else setSound(p2.sound);
+    show2(`<div><div class="spinner"></div>Tuning…</div>`);
+    let code, data;
+    try {
+      ({ status: code, data } = await api("/watch/api/tune", {
+        method: "POST", body: JSON.stringify({ channel_id: ch.id, dolby, native: nativeHls, second: true }),
+      }));
+    } catch (_) {
+      show2("The server isn't answering.");
+      return;
+    }
+    if (p2.ch !== ch) return;
+    if (code === 409) {
+      show2(`<div>All of ${esc(data.source)}'s streams are in use, so there isn't one for a second picture.` +
+            `<br><button id="p2-other">Pick another channel</button></div>`);
+      $("p2-other").onclick = () => picking2(true);
+      return;
+    }
+    if (code === 403 && data.reason === "revoked") { show2("This browser was removed on the Devices page, so it can't play."); return; }
+    if (code === 503 && data.reason === "provider_down") { show2(`${esc(data.message)}. Try another channel.`); return; }
+    if (code !== 200) { show2(esc(data.message || "This channel couldn't be played.")); return; }
+    p2.lease = data.lease_id;
+    show2(`<div><div class="spinner"></div>Starting…</div>`);
+    play2(data.playlist);
+    p2.beat = setInterval(beat2, (data.heartbeat_s || HouseTuner.heartbeatS) * 1000);
+  }
+
+  function play2(url) {
+    if (nativeHls) video2.src = url;
+    else if (window.Hls && Hls.isSupported()) {
+      const h = p2.hls = new Hls({ liveSyncDurationCount: 2, manifestLoadingMaxRetry: 2, manifestLoadingTimeOut: 30000,
+                                   levelLoadingTimeOut: 30000, fragLoadingMaxRetry: 6, backBufferLength: 30 });
+      h.subtitleDisplay = false;
+      h.on(Hls.Events.ERROR, (_e, d) => {
+        if (!d.fatal || h !== p2.hls) return;
+        if (d.type === Hls.ErrorTypes.MEDIA_ERROR) { h.recoverMediaError(); return; }
+        if (d.type === Hls.ErrorTypes.NETWORK_ERROR && d.details !== "manifestLoadError") { h.startLoad(); return; }
+        failed2();
+      });
+      h.loadSource(url);
+      h.attachMedia(video2);
+    } else return;
+    const mine = p2.lease;
+    video2.play().catch((e) => {
+      // Stopped meanwhile (another channel, or it failed): not a tap needed.
+      if (p2.lease !== mine || e.name === "AbortError") return;
+      show2('<div>Ready to play<br><button class="primary" id="tap-play2">▶ Play</button></div>');
+      $("tap-play2").onclick = () => { hide2(); video2.play(); };
+    });
+  }
+  video2.addEventListener("playing", () => { if (!overlay2.querySelector("#tap-play2")) hide2(); });
+  video2.addEventListener("waiting", () => { if (p2.lease) show2(`<div><div class="spinner"></div>Loading…</div>`); });
+  video2.addEventListener("error", () => { if (nativeHls && p2.lease && video2.getAttribute("src")) failed2(); });
+
+  function again2(text) {
+    const ch = p2.ch;
+    stop2();
+    show2(`<div>${text}<br><button id="p2-again">Try again</button></div>`);
+    $("p2-again").onclick = () => tune2(ch);
+  }
+
+  async function failed2() {
+    const mine = p2.lease;
+    let message = "";
+    try {
+      const { status: code, data } = await api(`/watch/api/streams/${mine}/index.m3u8`);
+      if (code !== 200) message = data.message || "";
+    } catch (_) { /* say it stopped */ }
+    if (p2.lease === mine) again2(esc(message || "The channel stopped."));
+  }
+
+  async function beat2() {
+    const mine = p2.lease;
+    if (!mine) return;
+    let code, data;
+    try { ({ status: code, data } = await api(`/watch/api/streams/${mine}/heartbeat`, { method: "POST" })); } catch (_) { return; }
+    if (mine !== p2.lease) return;
+    if (code === 410) {
+      if (data.reason === "taken_over") again2(`${esc(data.by || "Another TV")} took over this stream.`);
+      else if (data.reason === "stopped") again2(`The stream was stopped${data.message ? ": " + esc(data.message) : "."}`);
+      else again2("Stopped.");
+    } else if (code === 404) {
+      tune2(p2.ch);  // the server restarted
+    } else if (data.error) {
+      again2(esc(data.error));
+    }
+  }
+
+  pic2Btn.addEventListener("click", () => picking2(!p2.picking));
+  $("pic2-change").addEventListener("click", () => picking2(!p2.picking));
+  $("pic2-close").addEventListener("click", close2);
+  $("pic2-big").addEventListener("click", () => {
+    const ch = p2.ch;
+    close2();
+    tune(ch);
+  });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && p2.picking) picking2(false); });
+
   // ---- main server <-> backup -------------------------------------------------------
   // The main page moves to the backup when the main server stops answering, and the backup
   // page moves back once the main server answers again. A signed handoff (refreshed every
@@ -1356,7 +1534,9 @@
     if (switching || !HouseTuner.other || !handoffToken) return;
     switching = true;
     if (lease) navigator.sendBeacon(`/watch/api/streams/${lease}/stop?csrf=${encodeURIComponent(HouseTuner.csrf)}`);
+    if (p2.lease) navigator.sendBeacon(`/watch/api/streams/${p2.lease}/stop?csrf=${encodeURIComponent(HouseTuner.csrf)}`);
     stopPlayer();
+    stop2();
     loading(why === "failover" ? "The main server isn't answering: moving to the backup…" : "The main server is back: moving to it…");
     const f = document.createElement("form");
     f.method = "POST";
@@ -1399,7 +1579,7 @@
 
   // ---- leaving ------------------------------------------------------------------------
   window.addEventListener("pagehide", () => {
-    if (lease) navigator.sendBeacon(`/watch/api/streams/${lease}/stop?csrf=${encodeURIComponent(HouseTuner.csrf)}`);
+    for (const l of [lease, p2.lease]) if (l) navigator.sendBeacon(`/watch/api/streams/${l}/stop?csrf=${encodeURIComponent(HouseTuner.csrf)}`);
   });
 
   guideTimer = setInterval(() => {
@@ -1422,6 +1602,7 @@
       const last = JSON.parse(store.getItem("housetuner.channel") || "null");
       if (last && last.id) {
         current = last;
+        pic2Btn.hidden = false;
         $("now-channel").textContent = last.name;
         show(`<div>${esc(last.name)}<br><button class="primary" id="resume">▶ Watch</button></div>`);
         $("resume").onclick = () => tune(last);

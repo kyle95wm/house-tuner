@@ -44,8 +44,10 @@ def get_lineup(device: Device = Depends(current_device), s: Session = Depends(ge
 @router.get("/lineup/version")
 def get_lineup_version(device: Device = Depends(current_device), s: Session = Depends(get_session)) -> dict:
     """Cheap poll: TVs refetch /lineup only when this number changes. Also carries an
-    update offer from the admin page."""
-    return {**_version(s), "offer_update": releases.take_offer(device.id)}
+    update offer from the admin page, and what this server can do for the app."""
+    # second_picture: tune accepts "second" (multi view). Older servers would have taken it
+    # for a channel change and stopped the main picture, so apps only offer it when this says so.
+    return {**_version(s), "offer_update": releases.take_offer(device.id), "second_picture": True}
 
 
 class NewGroupIn(BaseModel):

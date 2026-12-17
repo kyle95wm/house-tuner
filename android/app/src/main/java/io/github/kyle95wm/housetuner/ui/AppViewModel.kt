@@ -46,6 +46,7 @@ import kotlinx.serialization.decodeFromString
 import io.github.kyle95wm.housetuner.data.SourceFull
 import io.github.kyle95wm.housetuner.player.AudioPref
 import io.github.kyle95wm.housetuner.player.PlayerController
+import io.github.kyle95wm.housetuner.player.SecondPlayer
 import io.github.kyle95wm.housetuner.update.ShizukuInstaller
 import io.github.kyle95wm.housetuner.update.UpdateAbility
 import io.github.kyle95wm.housetuner.update.Updater
@@ -86,6 +87,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var pairJob: Job? = null
     private val cache = LineupCache(app)
     val player = PlayerController(app, net.public, net.server) { prefs.token }
+    /** The second picture (multi view), beside the main one. */
+    val player2 = SecondPlayer(app, net.public, net.server) { prefs.token }
     /** What's on now and next (TV guide), fetched as screens need it. */
     val nowNext = NowNextCache(api, viewModelScope)
     /** Guide grid programmes, loaded as the grid scrolls. */
@@ -170,6 +173,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _tuneError = MutableStateFlow<String?>(null)
     /** The error showing is that the server can't be reached (apps that find their own server
      *  then offer to look for it). */
+    private val _secondOffered = MutableStateFlow(false)
+    /** The server can play a second picture (older servers would stop the main one). */
+    val secondOffered: StateFlow<Boolean> = _secondOffered
+    private val _handover = MutableStateFlow(false)
+    /** The second picture is full size, covering the main one while it starts. */
+    val handover: StateFlow<Boolean> = _handover
     private val _serverUnreachable = MutableStateFlow(false)
     val serverUnreachable: StateFlow<Boolean> = _serverUnreachable.asStateFlow()
     val tuneError: StateFlow<String?> = _tuneError.asStateFlow()
@@ -280,7 +289,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
-        player.onFirstFrame = { gameTry?.takeIf { it.started }?.let { gamePlayed(it) } }
+        player.onFirstFrame = {
+            gameTry?.takeIf { it.started }?.let { gamePlayed(it) }
+            mainShowsPicture()
+        }
         api.onServerChanged = { backup -> viewModelScope.launch { serverChanged(backup) } }
         api.onCertificateChanged = { viewModelScope.launch { certificateChanged() } }
         when {
@@ -321,6 +333,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         pauseJob?.cancel()
         player.stop()
         releaseLease()
+        closeSecond()
         _shifted.value = false
         shiftLeaseId = null
     }
@@ -328,6 +341,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         runCatching { connectivity?.unregisterNetworkCallback(networkCallback) }
         player.release()
+        player2.release()
     }
 
     // ---- pairing and lineup ----------------------------------------------------
@@ -538,6 +552,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // for a moment, so say why.
                 if ((night != null) != wasOn) _messages.tryEmit(if (night != null) "Night Mode on" else "Night Mode off")
             }
+            _second.value?.let { player2.setNightMode(nightModeFor(it.id)) }
             // Channels can appear after start-up (e.g. the first source was just added).
             if (foreground && _current.value == null) startupChannel()?.let { tune(it, null, countZap = false, why = "first channels arrived") }
         } catch (e: ApiException) {
@@ -624,10 +639,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         pollJob?.cancel()
         pollJob = viewModelScope.launch {
+            var first = true
             while (true) {
                 // Check often while there's nothing to watch, so a new source shows up quickly.
-                delay(if (_index.value?.lineup?.channels.isNullOrEmpty()) 10_000 else 60_000)
+                // The first check straight away: it says whether a second picture is offered.
+                if (!first) delay(if (_index.value?.lineup?.channels.isNullOrEmpty()) 10_000 else 60_000)
+                first = false
                 runCatching { api.lineupVersion() }.onSuccess { v ->
+                    _secondOffered.value = v.secondPicture
                     if (v.version != _index.value?.lineup?.version) refreshLineup()
                     if (v.offerUpdate) checkForUpdate(offered = true)
                 }
@@ -650,6 +669,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         nowNext.clear()
         gridCache.clear()
         cache.clear()
+        closeSecond()
         player.stop()
         _current.value = null
         _index.value = null
@@ -1031,8 +1051,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         catchup: Catchup? = null,
         keepPause: Boolean = false,
         forGame: Boolean = false,
+        handingOver: Boolean = false,
     ) {
+        // Another channel picked while the second picture was covering this one.
+        if (!handingOver) endHandover()
         if (countZap && !forGame) endGameTry() // picked something else
+        // Catch-up is one picture: Left and Right skip through it.
+        if (catchup != null) closeSecond()
         val idx = _index.value
         // "On other TVs" changes as people come and go: Up/Down use the channel's usual list.
         val key = listKey?.takeIf { it != WATCHING_KEY }
@@ -1272,6 +1297,207 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val p = _takeover.value ?: return
         _takeover.value = null
         if (leaseId == null) _stopped.value = Stopped("Every ${p.full.source} stream is in use")
+    }
+
+    // ---- the second picture (multi view) -------------------------------------------
+    // A live channel beside the main one, on a stream of its own (a free one only: it never
+    // takes over another TV's). One picture plays its sound; Left and Right move it, and
+    // Up/Down change the channel of the picture with the sound.
+
+    private val _second = MutableStateFlow<Channel?>(null)
+    val second: StateFlow<Channel?> = _second
+    private val _soundRight = MutableStateFlow(false)
+    /** The second picture (on the right) has the sound. */
+    val soundRight: StateFlow<Boolean> = _soundRight
+    private var secondLeaseId: String? = null
+    /** The channel list the second picture was picked from: its Up/Down go through it, and
+     *  so does the main picture's once the second one is made full size. */
+    private var secondListKey: String? = null
+    private val _secondBig = MutableStateFlow(false)
+    /** Large and small instead of side by side: the picture with the sound is the large one. */
+    val secondBig: StateFlow<Boolean> = _secondBig
+
+    fun toggleSecondBig() {
+        if (_second.value != null) _secondBig.value = !_secondBig.value
+    }
+    private var secondJob: Job? = null
+    private var secondBeatJob: Job? = null
+
+    init {
+        player2.onFatalError = { message ->
+            _second.value?.let { EventLog.add("Second picture stopped: ${it.name}") }
+            _messages.tryEmit("Second picture: $message")
+            closeSecond()
+        }
+    }
+
+    fun tuneSecond(ch: Channel, listKey: String? = secondListKey) {
+        if (!foreground) return
+        secondListKey = listKey
+        val wasOpen = _second.value != null
+        _second.value = ch
+        if (!wasOpen) setSoundRight(false)
+        EventLog.add("Second picture: tuning ${ch.name}")
+        secondJob?.cancel()
+        secondBeatJob?.cancel()
+        secondJob = viewModelScope.launch {
+            try {
+                val r = api.tune(ch.id, second = true)
+                if (_second.value != ch) { r.leaseId?.let { id -> launch { runCatching { api.release(id) } } }; return@launch }
+                secondLeaseId = r.leaseId
+                player2.play(r.url, r.userAgent, r.proxied, night = nightModeFor(ch.id))
+                r.leaseId?.let { startSecondHeartbeat(it, r.heartbeatS) }
+                r.fallback?.let {
+                    val why = if (it.why == "down") "isn't working" else "was full"
+                    _messages.tryEmit("Second picture: ${it.fromSource} $why, playing from ${it.source}")
+                }
+            } catch (e: ApiException) {
+                EventLog.add("Second picture: tune failed: ${e.message}")
+                _messages.tryEmit(
+                    when {
+                        e.code == 409 -> "Every ${api.fullDetail(e)?.source ?: "provider"} stream is in use, so there isn't one for a second picture"
+                        e.code == 404 -> "${ch.name} is no longer available"
+                        else -> "Can't start ${ch.name}: ${e.message}"
+                    }
+                )
+                closeSecond()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _messages.tryEmit("Can't reach the House Tuner server")
+                closeSecond()
+            }
+        }
+    }
+
+    private fun startSecondHeartbeat(id: String, everyS: Int) {
+        secondBeatJob?.cancel()
+        if (everyS <= 0) return
+        secondBeatJob = viewModelScope.launch {
+            while (true) {
+                delay(everyS * 1_000L)
+                if (secondLeaseId != id) return@launch
+                try {
+                    api.heartbeat(id)
+                } catch (e: ApiException) {
+                    if (secondLeaseId != id) return@launch
+                    when (e.code) {
+                        404 -> { secondLeaseId = null; _second.value?.let { tuneSecond(it) }; return@launch }
+                        410 -> {
+                            val by = e.detail?.get("by")?.jsonPrimitive?.content.orEmpty()
+                            secondLeaseId = null
+                            _messages.tryEmit(
+                                when (e.reason) {
+                                    "taken_over" -> "${by.ifBlank { "Another TV" }} took over the second picture's stream"
+                                    "stopped" -> "The second picture was stopped from ${by.ifBlank { "the admin page" }}"
+                                    "expired" -> { _second.value?.let { tuneSecond(it) }; return@launch }
+                                    else -> "The second picture stopped"
+                                }
+                            )
+                            closeSecond()
+                            return@launch
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // The server didn't answer: keep playing, and try again.
+                }
+            }
+        }
+    }
+
+    /** Back to one picture. [keepRight]: the second picture's channel becomes the main one. */
+    fun closeSecond(keepRight: Boolean = false) {
+        val ch = _second.value
+        _secondBig.value = false
+        if (keepRight && ch != null && foreground) { handOver(ch); return }
+        endHandover()
+        secondJob?.cancel()
+        secondBeatJob?.cancel()
+        secondLeaseId?.let { id -> viewModelScope.launch { runCatching { api.release(id) } } }
+        secondLeaseId = null
+        player2.stop()
+        _second.value = null
+        setSoundRight(false)
+        if (keepRight && ch != null) tune(ch, secondListKey ?: _listKey.value, why = "second picture made full size")
+    }
+
+    // Back with the sound on the right: that picture becomes the only one without starting
+    // again. It stays on screen, full size and with its sound, while the main player starts
+    // the same channel behind it; once that shows a picture, the second one goes.
+    private var handoverJob: Job? = null
+    private var handoverTuned = false
+
+    private fun handOver(ch: Channel) {
+        EventLog.add("Second picture: making ${ch.name} the only picture")
+        _handover.value = true
+        handoverTuned = false
+        seenFirstFrame = false
+        _second.value = null
+        _soundRight.value = false
+        player.setSound(false)
+        player2.setSound(true)
+        tune(ch, secondListKey ?: _listKey.value, why = "second picture made full size", handingOver = true)
+        val job = tuneJob
+        handoverJob?.cancel()
+        handoverJob = viewModelScope.launch {
+            job?.join()
+            // It didn't start (an error, or another channel picked meanwhile): stop covering it.
+            if (tuneJob !== job || _tuneError.value != null || leaseId == null) { endHandover(); return@launch }
+            handoverTuned = true
+            // Never cover the main picture for long, even if it never settles.
+            withTimeoutOrNull(20_000) {
+                // Its first frame isn't enough: it often stalls just after, as it jumps to
+                // where live is. Wait until it has played smoothly for a moment.
+                var smoothFor = 0
+                while (smoothFor < 1_500) {
+                    val st = player.state.value
+                    smoothFor = if (seenFirstFrame && st.playing && !st.buffering) smoothFor + 100 else 0
+                    delay(100)
+                }
+            }
+            endHandover()
+        }
+    }
+
+    /** The main picture showed its first frame. */
+    private var seenFirstFrame = false
+
+    private fun mainShowsPicture() {
+        if (_handover.value && handoverTuned) seenFirstFrame = true
+    }
+
+    private fun endHandover() {
+        if (!_handover.value) return
+        _handover.value = false
+        handoverJob?.cancel()
+        secondJob?.cancel()
+        secondBeatJob?.cancel()
+        secondLeaseId?.let { id -> viewModelScope.launch { runCatching { api.release(id) } } }
+        secondLeaseId = null
+        player2.stop()
+        player2.setSound(false)
+        player.setSound(true)
+    }
+
+    fun setSoundRight(right: Boolean) {
+        val r = right && _second.value != null
+        _soundRight.value = r
+        player.setSound(!r)
+        player2.setSound(r)
+    }
+
+    /** Up/Down with two pictures: the channel of the one with the sound. */
+    fun zapSecond(delta: Int) {
+        val idx = _index.value ?: return
+        val cur = _second.value ?: return
+        val list = (secondListKey ?: _listKey.value)?.let { idx.listsByKey[it] }?.takeIf { it.channels.isNotEmpty() }
+            ?: idx.defaultListFor(cur) ?: return
+        if (list.channels.isEmpty()) return
+        val i = list.channels.indexOfFirst { it.id == cur.id }
+        val next = if (i < 0) list.channels.first() else list.channels[(i + delta).mod(list.channels.size)]
+        if (next.id != cur.id) tuneSecond(next)
     }
 
     // ---- app updates -------------------------------------------------------------

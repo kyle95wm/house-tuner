@@ -26,6 +26,21 @@ video::cue { background: rgba(0, 0, 0, 0.85); color: #fff; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .overlay button { margin-top: 12px; }
 
+/* Two pictures side by side (multi view). The one with the sound has a gold edge; the bar
+   underneath moves the sound and looks after the right picture. */
+.screens { display: grid; gap: 8px; }
+body.multi .screens { grid-template-columns: 1fr 1fr; align-items: start; }
+.screen[hidden], .multi-bar[hidden] { display: none; }
+.screen.has-sound::after, .screen.picking::after { content: ""; position: absolute; inset: 0; z-index: 1;
+  border: 2px solid var(--gold); border-radius: inherit; pointer-events: none; }
+.screen.picking::after { border-style: dashed; }
+body.multi .overlay { font-size: 14px; padding: 10px; }
+.multi-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
+.mb-group { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.mb-label { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.multi-bar button { padding: 4px 10px; font-size: 13px; white-space: nowrap; max-width: 180px;
+  overflow: hidden; text-overflow: ellipsis; }
+
 .now-title { font-size: 20px; font-weight: 700; }
 .now-title { display: flex; align-items: center; gap: 8px; }
 .star { background: none; border: 0; padding: 4px; line-height: 0; color: var(--muted); border-radius: 50%; }
@@ -177,6 +192,12 @@ body.guide-open .channels { display: none; }
   .layout { display: block; height: auto; }
   .player { padding: 0; gap: 0; position: sticky; top: 0; z-index: 2; background: var(--bg); overflow: visible; }
   .screen { border-radius: 0; }
+  body.multi .screens { gap: 2px; }
+  body.multi .overlay { font-size: 12px; padding: 6px; }
+  body.multi .overlay .spinner { width: 24px; height: 24px; border-width: 3px; margin-bottom: 6px; }
+  body.multi .overlay button { margin-top: 6px; padding: 3px 8px; font-size: 12px; }
+  .multi-bar { padding: 8px 14px 0; gap: 6px 14px; }
+  .multi-bar button { max-width: 130px; }
   .now { padding: 10px 14px; border-bottom: 1px solid var(--line); }
   .now-title { font-size: 17px; }
   .channels { border-left: 0; }
@@ -215,4 +236,7 @@ body.guide-open .channels { display: none; }
   body.tuned .screen { position: fixed; inset: 0; z-index: 50; width: 100vw; height: 100dvh;
     aspect-ratio: auto; border-radius: 0; }
   body.tuned video { object-fit: contain; }
+  /* Both pictures, side by side, filling the screen. */
+  body.tuned.multi .screens { position: fixed; inset: 0; z-index: 50; background: #000; align-items: center; }
+  body.tuned.multi .screen { position: relative; inset: auto; width: 100%; height: auto; aspect-ratio: 16 / 9; }
 }

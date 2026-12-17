@@ -159,6 +159,9 @@ fun HudButtons(
     onInfo: () -> Unit,
     onClose: () -> Unit,
     showRecent: Boolean,
+    /** Multi view: open a second picture, or close it (null: not offered here). */
+    secondOpen: Boolean? = null,
+    onSecond: () -> Unit = {},
     onShowRecent: (Boolean) -> Unit,
     showTransport: Boolean = false,
     onShowTransport: (Boolean) -> Unit = {},
@@ -216,6 +219,12 @@ fun HudButtons(
             if (audioTrackCount > 1) HudIconButton(HudIcon.Audio, "Audio ($audioTrackCount tracks)", onAudio)
             HudIconButton(HudIcon.Favourite, if (isFavourite) "In favourites" else "Add to favourites", onFavourite, active = isFavourite)
             HudIconButton(HudIcon.Previous, "Previous channel", onPrevious)
+            if (secondOpen != null) HudIconButton(
+                HudIcon.TwoPictures,
+                if (secondOpen) "Close the second picture" else "Second picture: two channels at once",
+                onSecond,
+                active = secondOpen,
+            )
             HudIconButton(HudIcon.Info, "Info", onInfo)
             if (updateAvailable) HudIconButton(HudIcon.Update, "Update available", onUpdate, badge = true)
             if (recent.isNotEmpty()) Text("▼ Recent", color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 6.dp))

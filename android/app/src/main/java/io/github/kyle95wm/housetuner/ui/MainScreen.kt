@@ -6,6 +6,7 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.Canvas
@@ -17,6 +18,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -44,6 +47,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -95,6 +99,13 @@ fun MainScreen(vm: AppViewModel) {
     val recentIds by vm.recent.collectAsStateWithLifecycle()
     val catchup by vm.catchup.collectAsStateWithLifecycle()
     val shifted by vm.shifted.collectAsStateWithLifecycle() // playing the recording of a pause
+    val second by vm.second.collectAsStateWithLifecycle() // multi view: the right-hand picture
+    val soundRight by vm.soundRight.collectAsStateWithLifecycle()
+    val secondOffered by vm.secondOffered.collectAsStateWithLifecycle()
+    val secondBig by vm.secondBig.collectAsStateWithLifecycle() // two pictures, large and small
+    var okInMulti by remember { mutableStateOf(false) } // OK went down with two pictures up
+    val handover by vm.handover.collectAsStateWithLifecycle() // the second picture covers the main one while it starts
+    var pickingSecond by remember { mutableStateOf(false) } // the channel list is picking for it
     var seekShownAt by remember { mutableLongStateOf(0L) }
 
     var overlay by remember { mutableStateOf<Overlay>(Overlay.None) }
@@ -127,7 +138,7 @@ fun MainScreen(vm: AppViewModel) {
         if (overlay == Overlay.None) runCatching { rootFocus.requestFocus() }
     }
 
-    fun close() { overlay = Overlay.None; recentOpen = false; transportOpen = false }
+    fun close() { overlay = Overlay.None; recentOpen = false; transportOpen = false; pickingSecond = false }
     LaunchedEffect(Unit) { vm.showVideo.collect { close() } }
     LaunchedEffect(overlay) {
         if (overlay != Overlay.Hud) { recentOpen = false; transportOpen = false }
@@ -144,6 +155,8 @@ fun MainScreen(vm: AppViewModel) {
     // live first); in the guide, Back twice exits.
     BackHandler(enabled = overlay == Overlay.None) {
         when {
+            // Two pictures: back to one, the one with the sound.
+            second != null -> vm.closeSecond(keepRight = soundRight)
             catchup != null || shifted -> vm.backToLive()
             current != null && index != null -> { bannerVisible = false; overlay = Overlay.Grid }
             else -> backToExit()
@@ -213,6 +226,22 @@ fun MainScreen(vm: AppViewModel) {
                     }
                     if (handled) { if (catchup != null || shifted) seekShownAt = SystemClock.elapsedRealtime(); return@onPreviewKeyEvent true }
                 }
+                // Two pictures: OK makes the one with the sound large and the other small (or
+                // back to side by side); held, it opens the OK menu instead.
+                if (second != null && overlay == Overlay.None && takeover == null && !updateDialog &&
+                    ev.nativeKeyEvent.keyCode in OK_KEYS
+                ) {
+                    val e = ev.nativeKeyEvent
+                    when {
+                        ev.type == KeyEventType.KeyDown && e.repeatCount == 0 -> okInMulti = true
+                        ev.type == KeyEventType.KeyDown && okInMulti && (e.isLongPress || e.eventTime - e.downTime >= OK_HOLD_MS) -> {
+                            okInMulti = false
+                            overlay = Overlay.Hud; okOpenedHud = true; okHoldDone = true
+                        }
+                        ev.type == KeyEventType.KeyUp && okInMulti -> { okInMulti = false; vm.toggleSecondBig() }
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 if (overlay != Overlay.None || takeover != null || updateDialog || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 if (catchup != null || shifted) {
                     // Catch-up, and the recording of a pause: Left/Right skip back 10 s / ahead 30 s (held: faster). OK opens the HUD with
@@ -230,6 +259,17 @@ fun MainScreen(vm: AppViewModel) {
                         else -> false
                     }
                     if (handled) { seekShownAt = SystemClock.elapsedRealtime(); return@onPreviewKeyEvent true }
+                }
+                if (second != null) {
+                    // Two pictures: Left/Right move the sound, Up/Down change that picture's channel.
+                    val handled = when (ev.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_LEFT -> { vm.setSoundRight(false); true }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> { vm.setSoundRight(true); true }
+                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (soundRight) vm.zapSecond(+1) else vm.zap(+1); true }
+                        KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> { if (soundRight) vm.zapSecond(-1) else vm.zap(-1); true }
+                        else -> false
+                    }
+                    if (handled) return@onPreviewKeyEvent true
                 }
                 when (ev.nativeKeyEvent.keyCode) {
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { vm.zap(+1); true }
@@ -258,7 +298,7 @@ fun MainScreen(vm: AppViewModel) {
                 }
             },
     ) {
-        VideoSurface(vm, inGuide = overlay == Overlay.Grid)
+        Pictures(vm, current, second, soundRight, secondBig, handover, inGuide = overlay == Overlay.Grid)
         // The banner (and with it the clock) is up.
         val bannerUp = current != null && (bannerVisible || overlay == Overlay.Hud) &&
             overlay !in listOf(Overlay.Drawer, Overlay.Grid, Overlay.Search, Overlay.Sports, Overlay.Info)
@@ -301,7 +341,7 @@ fun MainScreen(vm: AppViewModel) {
                     )
                 }
             }
-        } else if (playback.buffering && current != null) {
+        } else if (playback.buffering && current != null && !handover) {
             Text(
                 "Loading…",
                 color = Tuner.Text,
@@ -354,12 +394,26 @@ fun MainScreen(vm: AppViewModel) {
                             onShowRecent = { recentOpen = it },
                             showTransport = transportOpen,
                             onShowTransport = { transportOpen = it },
+                            // Not during catch-up or a pause's recording: Left/Right skip there.
+                            secondOpen = if (secondOffered && catchup == null && !shifted) second != null else null,
+                            onSecond = {
+                                if (second != null) { vm.closeSecond(); close() }
+                                else { overlay = Overlay.Drawer; pickingSecond = true }
+                            },
                         )
                     }
                 } else null,
             )
         }
 
+        if (pickingSecond && overlay == Overlay.Drawer) Text(
+            "Pick a channel for the second picture",
+            color = Tuner.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+            // Bottom right: the channel list's own heading is along the top.
+            // Narrow enough to stay clear of the list, which takes the left ~60%.
+            modifier = Modifier.align(Alignment.BottomEnd).padding(32.dp).widthIn(max = 300.dp)
+                .background(Tuner.Panel, RoundedCornerShape(10.dp)).padding(horizontal = 18.dp, vertical = 10.dp),
+        )
         // The group list opens with "On other TVs" up to date (it's also polled every 15 s).
         LaunchedEffect(overlay) {
             if (overlay == Overlay.Drawer) vm.refreshWatching()
@@ -369,7 +423,7 @@ fun MainScreen(vm: AppViewModel) {
             Overlay.Drawer -> index?.let { idx ->
                 ChannelDrawer(
                     vm = vm, index = idx, current = current, listKey = listKey,
-                    onPick = { ch, key -> vm.tune(ch, key); close() },
+                    onPick = { ch, key -> if (pickingSecond) vm.tuneSecond(ch, key) else vm.tune(ch, key); close() },
                     onLongPress = { ch -> overlay = Overlay.Favourites(ch) },
                     onSports = { overlay = Overlay.Sports },
                     onClose = ::close,
@@ -499,7 +553,7 @@ fun MainScreen(vm: AppViewModel) {
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-private fun VideoSurface(vm: AppViewModel, inGuide: Boolean) {
+private fun VideoSurface(vm: AppViewModel, modifier: Modifier) {
     val look by vm.captionLook.collectAsStateWithLifecycle()
     val captions = remember { mutableStateOf<CaptionRenderer?>(null) }
     DisposableEffect(Unit) {
@@ -518,11 +572,128 @@ private fun VideoSurface(vm: AppViewModel, inGuide: Boolean) {
             }
         },
         update = { captions.value?.setLook(look) },
-        // In the guide the same view shrinks into the preview window, so playback never restarts.
-        modifier = if (inGuide) {
-            Modifier.padding(start = GuideLayout.previewX, top = GuideLayout.previewY)
+        modifier = modifier,
+    )
+}
+
+/** The pictures: the main one, and the second picture when there is one. Each video view
+ *  stays where it is in the layout and only changes size (full screen, the guide's preview,
+ *  half the screen), so going between one and two pictures never restarts either of them.
+ *  Side by side, the one playing its sound has a gold frame; Left/Right move the sound. [big]:
+ *  large and small instead, the large one being the one with the sound. With
+ *  [handover] the second picture is full size, covering the main one while that starts. */
+@Composable
+private fun Pictures(
+    vm: AppViewModel, main: Channel?, second: Channel?, soundRight: Boolean, big: Boolean, handover: Boolean,
+    inGuide: Boolean,
+) {
+    val split = second != null && !inGuide
+    val secondShown = split || (handover && !inGuide)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val side = 24.dp
+        val gap = 16.dp
+        val nameRow = 44.dp
+        val room = maxWidth - side * 2 - gap
+        // Where each picture goes: x, y, width (16:9).
+        fun place(right: Boolean): Triple<Dp, Dp, Dp> {
+            if (!big) {
+                val w = room / 2
+                return Triple(side + if (right) w + gap else 0.dp, (maxHeight - w * 9f / 16f - nameRow) / 2, w)
+            }
+            // Large on the left, small on its right lined up with its bottom edge.
+            val bigW = room * 0.74f
+            val smallW = room - bigW
+            val bigTop = (maxHeight - bigW * 9f / 16f - nameRow) / 2
+            return if (right == soundRight) Triple(side, bigTop, bigW)
+            else Triple(side + bigW + gap, bigTop + (bigW - smallW) * 9f / 16f, smallW)
+        }
+        fun tile(right: Boolean) = place(right).let { (x, y, w) -> Modifier.offset(x = x, y = y).size(w, w * 9f / 16f) }
+
+        // In the guide the main view shrinks into the preview window, so playback never restarts.
+        VideoSurface(vm, when {
+            inGuide -> Modifier.padding(start = GuideLayout.previewX, top = GuideLayout.previewY)
                 .size(GuideLayout.previewW, GuideLayout.previewH)
-        } else Modifier.fillMaxSize(),
+            split -> tile(false).padding(3.dp)
+            else -> Modifier.fillMaxSize()
+        })
+        if (secondShown) SecondSurface(vm, if (split) tile(true).padding(3.dp) else Modifier.fillMaxSize())
+
+        if (split && second != null) {
+            val state2 by vm.player2.state.collectAsStateWithLifecycle()
+            val playback by vm.player.state.collectAsStateWithLifecycle()
+            // How to use it, for a few seconds after it opens.
+            var hint by remember { mutableStateOf(true) }
+            LaunchedEffect(Unit) { delay(8_000); hint = false }
+            for (right in listOf(false, true)) {
+                val ch = if (right) second else main
+                val withSound = right == soundRight
+                Box(tile(right).border(3.dp, if (withSound) Tuner.Gold else Color.Transparent, RoundedCornerShape(6.dp))) {
+                    val loading = if (right) state2.buffering else playback.buffering
+                    if (loading) Text(
+                        "Loading…", color = Tuner.Text, fontSize = 16.sp,
+                        modifier = Modifier.align(Alignment.Center).background(Tuner.Panel, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+                Row(
+                    place(right).let { (x, y, w) -> Modifier.offset(x = x, y = y + w * 9f / 16f + 10.dp).width(w) },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(if (withSound) "🔈" else "", color = Tuner.Gold, fontSize = 18.sp)
+                    OneLine(ch?.name.orEmpty(), scroll = false, color = if (withSound) Tuner.Text else Tuner.Muted, fontSize = 20.sp,
+                        fontWeight = if (withSound) FontWeight.SemiBold else FontWeight.Normal)
+                }
+            }
+            if (hint) Text(
+                "◀ ▶ move the sound  ·  ▲ ▼ change its channel  ·  OK larger  ·  Back for one picture",
+                color = Tuner.Muted, fontSize = 16.sp,
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp)
+                    .background(Tuner.Panel, RoundedCornerShape(8.dp)).padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+    }
+}
+
+/** The second picture's video. It's drawn in the app's own window (a TextureView), not on a
+ *  video layer of its own like the main picture: some TVs (the Google TV Streamer) stop
+ *  showing the main picture's layer when a second one above it goes away, so the picture
+ *  froze when the second picture was made full size and then handed over. */
+@androidx.annotation.OptIn(UnstableApi::class)
+@Composable
+private fun SecondSurface(vm: AppViewModel, modifier: Modifier) {
+    val player = vm.player2.player
+    AndroidView(
+        factory = { ctx ->
+            val texture = android.view.TextureView(ctx)
+            AspectRatioFrameLayout(ctx).apply {
+                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                setBackgroundColor(android.graphics.Color.BLACK)
+                isFocusable = false
+                addView(texture, android.widget.FrameLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.Gravity.CENTER,
+                ))
+                fun fit(v: androidx.media3.common.VideoSize) {
+                    if (v.width > 0 && v.height > 0) setAspectRatio(v.width * v.pixelWidthHeightRatio / v.height)
+                }
+                val sizes = object : androidx.media3.common.Player.Listener {
+                    override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) = fit(videoSize)
+                }
+                fit(player.videoSize)
+                player.addListener(sizes)
+                player.setVideoTextureView(texture)
+                tag = texture to sizes
+            }
+        },
+        onRelease = { view ->
+            @Suppress("UNCHECKED_CAST")
+            val parts = view.tag as Pair<android.view.TextureView, androidx.media3.common.Player.Listener>
+            val (texture, sizes) = parts
+            player.removeListener(sizes)
+            player.clearVideoTextureView(texture)
+        },
+        modifier = modifier,
     )
 }
 

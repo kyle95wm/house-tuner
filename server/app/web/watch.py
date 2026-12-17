@@ -46,7 +46,7 @@ from ..api.streams import _relay as relay_for, _relay_failed, ranged
 from ..streams.catchup import CatchupError, catchup_url
 from ..streams.hls_relay import MPEGURL, RelayError, is_hls_url
 from ..streams.watching import others_watching
-from ..streams.slots import HEARTBEAT_S, Lease, SourceFull, TakeoverRefused, slots
+from ..streams.slots import HEARTBEAT_S, SECOND_PICTURE, Lease, SourceFull, TakeoverRefused, slots
 from ..streams.urls import live_url
 from ..useragents import user_agent_for
 from ..users import can, perms_of
@@ -558,6 +558,21 @@ class TuneIn(BaseModel):
     catchup_start: int | None = None
     catchup_end: int | None = None
     catchup_title: str = Field("", max_length=200)
+    # For the second picture (multi view): a stream of its own beside the main one.
+    second: bool = False
+
+
+def _holder(body: TuneIn, v: Viewer) -> tuple[str, str]:
+    """Who the stream is for: the browser, or its second picture (a viewer of its own, so
+    changing channel in one picture doesn't stop the other)."""
+    name = v.device.name or "A browser"
+    if body.second:
+        return v.device.id + SECOND_PICTURE, f"{name} (2nd picture)"
+    return v.device.id, name
+
+
+def _lease_holder(lease_id: str, v: Viewer) -> str:
+    return slots.holder_for(lease_id, v.device.id)
 
 
 def _in_use(leases: list[Lease], viewer_priority: int) -> list[dict]:
@@ -575,6 +590,9 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
     if ch is None:
         raise HTTPException(404, {"reason": "no_such_channel"})
     device = v.device
+    holder_id, holder_name = _holder(body, v)
+    if body.second:
+        body.takeover_lease_id = None  # a second picture only uses a free stream
     if body.catchup_start is not None:
         return _tune_catchup(body, ch, v, s)
 
@@ -583,9 +601,9 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
         # browser plays the provider's own playlist, with links pointing back here.
         url = live_url(src, c)
         reconcile.check_up(src)
-        reconcile.before_tune(s, src, device_id=device.id, channel_id=c.id)
+        reconcile.before_tune(s, src, device_id=holder_id, channel_id=c.id)
         return slots.acquire(
-            device_id=device.id, device_name=device.name or "A browser", priority=device.priority,
+            device_id=holder_id, device_name=holder_name, priority=device.priority,
             source_id=src.id, source_name=src.name, max_streams=src.max_streams,
             channel_id=c.id, channel_name=name, channel_number=c.number,
             takeover_lease_id=body.takeover_lease_id,
@@ -621,7 +639,7 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
                     raise
                 lease, victim = acquire(src, ch, ch.name)  # none of the others: this one (it may be back)
     except SourceFull as e:
-        slots.note_full(src.id, src.name, device.name or "A browser")
+        slots.note_full(src.id, src.name, holder_name)
         return _json({"reason": "full", "source": src.name,
                       "max_streams": slots.capacity(src.id, src.max_streams) or src.max_streams,
                       "in_use": _in_use(e.in_use, device.priority)}, v, 409)
@@ -650,6 +668,7 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
 def _tune_catchup(body: TuneIn, ch: SourceChannel, v: Viewer, s: Session) -> JSONResponse:
     """A past programme: the server fetches it and converts it (webplay.CatchupStream)."""
     src, device = ch.source, v.device
+    holder_id, holder_name = _holder(body, v)
     end = body.catchup_end or body.catchup_start + 3600
     try:
         past = catchup_url(src, ch, body.catchup_start, end, int(time.time()))
@@ -660,16 +679,16 @@ def _tune_catchup(body: TuneIn, ch: SourceChannel, v: Viewer, s: Session) -> JSO
     title = body.catchup_title or "past programme"
     try:
         reconcile.check_up(src)
-        reconcile.before_tune(s, src, device_id=device.id, channel_id=ch.id)
+        reconcile.before_tune(s, src, device_id=holder_id, channel_id=ch.id)
         lease, victim = slots.acquire(
-            device_id=device.id, device_name=device.name or "A browser", priority=device.priority,
+            device_id=holder_id, device_name=holder_name, priority=device.priority,
             source_id=src.id, source_name=src.name, max_streams=src.max_streams,
             channel_id=ch.id, channel_name=f"{ch.name} (catch-up: {title})", channel_number=ch.number,
             takeover_lease_id=body.takeover_lease_id,
             upstream_url=past, user_agent=user_agent_for(s, src), via_vpn=src.vpn, catchup_title=title,
         )
     except SourceFull as e:
-        slots.note_full(src.id, src.name, device.name or "A browser")
+        slots.note_full(src.id, src.name, holder_name)
         return _json({"reason": "full", "source": src.name,
                       "max_streams": slots.capacity(src.id, src.max_streams) or src.max_streams,
                       "in_use": _in_use(e.in_use, device.priority)}, v, 409)
@@ -700,21 +719,21 @@ def _relayed(lease: Lease) -> bool:
 
 def _my_lease(lease_id: str, v: Viewer) -> Lease:
     """This browser's stream, relayed or ours (see [_mine])."""
-    lease = slots.get_active(lease_id, v.device.id)
+    lease = slots.get_active(lease_id, _lease_holder(lease_id, v))
     if lease is not None and _relayed(lease):
         return lease
     return _mine(lease_id, v).lease
 
 
 def _my_relay(lease_id: str, v: Viewer) -> Lease:
-    lease = slots.get_active(lease_id, v.device.id)
+    lease = slots.get_active(lease_id, _lease_holder(lease_id, v))
     if lease is None or not _relayed(lease):
         raise HTTPException(404, {"reason": "unknown_lease"})
     return lease
 
 
 def _mine(lease_id: str, v: Viewer) -> webplay.WebStream:
-    lease = slots.get_active(lease_id, v.device.id)
+    lease = slots.get_active(lease_id, _lease_holder(lease_id, v))
     ws = webplay.streams.get(lease_id)
     if ws is None and lease_id in webplay.failed:
         raise HTTPException(502, {"reason": "failed", "message": webplay.failed[lease_id][1]})
@@ -725,7 +744,7 @@ def _mine(lease_id: str, v: Viewer) -> webplay.WebStream:
 
 @router.get("/api/streams/{lease_id}/info")
 async def info(lease_id: str, v: Viewer = Depends(viewer)):
-    lease = slots.get_active(lease_id, v.device.id)
+    lease = slots.get_active(lease_id, _lease_holder(lease_id, v))
     if lease is not None and _relayed(lease):
         # The provider's own audio tracks: the page lists them from its player.
         return _json({"audio": [], "relayed": True, "converting": False, "error": None}, v)
@@ -755,7 +774,7 @@ async def pick_audio(lease_id: str, body: AudioIn, request: Request, v: Viewer =
 
 @router.post("/api/streams/{lease_id}/heartbeat")
 def heartbeat(lease_id: str, v: Viewer = Depends(viewer)):
-    lease = slots.heartbeat(lease_id, v.device.id)
+    lease = slots.heartbeat(lease_id, _lease_holder(lease_id, v))
     if lease is None:
         return _json({"reason": "unknown_lease"}, v, 404)
     if lease.ended_reason:
@@ -776,7 +795,7 @@ class StartedIn(BaseModel):
 @router.post("/api/streams/{lease_id}/started")
 def started(lease_id: str, body: StartedIn, v: Viewer = Depends(viewer)):
     """The page shows a picture: log how long it took, and where the time went."""
-    lease = slots.get_active(lease_id, v.device.id)
+    lease = slots.get_active(lease_id, _lease_holder(lease_id, v))
     if lease is None:
         return _json({"ok": False}, v, 404)
     ws = webplay.streams.get(lease_id)
@@ -797,7 +816,7 @@ class StallsIn(BaseModel):
 @router.post("/api/streams/{lease_id}/stalls")
 def stalls(lease_id: str, body: StallsIn, v: Viewer = Depends(viewer)):
     """How the first minute after the picture went: log the stalls (or that there were none)."""
-    lease = slots.get(lease_id, v.device.id)
+    lease = slots.get(lease_id, _lease_holder(lease_id, v))
     if lease is None:
         return _json({"ok": False}, v, 404)
     if body.count:
@@ -872,9 +891,9 @@ async def unsend(lease_id: str, request: Request, v: Viewer = Depends(viewer)):
 def stop(lease_id: str, request: Request, csrf: str = "", v: Viewer = Depends(viewer)):
     """Closing the tab (sendBeacon, which can't send headers: the token comes in the URL)."""
     _check_csrf(request, csrf or None)
-    slots.release(lease_id, v.device.id)
+    slots.release(lease_id, _lease_holder(lease_id, v))
     ws = webplay.streams.get(lease_id)
-    if ws is not None and ws.lease.device_id == v.device.id:
+    if ws is not None and ws.lease.device_id in (v.device.id, v.device.id + SECOND_PICTURE):
         ws.stop()
     return _json({"ok": True}, v)
 
@@ -883,7 +902,7 @@ def stop(lease_id: str, request: Request, csrf: str = "", v: Viewer = Depends(vi
 async def playlist(lease_id: str, v: Viewer = Depends(viewer)):
     """The rolling playlist, once a few segments are ready (so playback starts smoothly).
     For a relayed channel: the provider's playlist, its links pointing at hls/ below."""
-    lease = slots.get_active(lease_id, v.device.id)
+    lease = slots.get_active(lease_id, _lease_holder(lease_id, v))
     if lease is not None and _relayed(lease):
         try:
             text = await relay_for(lease, lease_id).index(prefix="hls/")

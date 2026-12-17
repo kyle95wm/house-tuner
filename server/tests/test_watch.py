@@ -133,6 +133,60 @@ def test_a_tv_can_take_over_a_browser(web):
     assert beat(web, tv, tune(web, tv, "102").json()["lease_id"]).status_code == 200
 
 
+@pytest.fixture
+def web2(admin, provider, started):
+    """Signed in as admin, with a proxied provider allowing 2 streams."""
+    admin.post_form("/admin/sources/new", {**XTREAM_SOURCE, "mode": "proxy", "max_streams": "2"})
+    admin.csrf = csrf_of(admin, "/admin/settings")
+    return admin
+
+
+def test_a_second_picture_plays_beside_the_first(web2, started):
+    main = wtune(web2, "101").json()
+    second = wtune(web2, "102", second=True)
+    assert second.status_code == 200, second.text
+    second = second.json()
+    assert second["lease_id"] != main["lease_id"] and len(started) == 2
+    # Both keep playing, each with its own heartbeat.
+    for d in (main, second):
+        assert web2.post(f"/watch/api/streams/{d['lease_id']}/heartbeat").status_code == 200
+    # It's named as the browser's second picture where others see it.
+    tv = pair(web2, 7, "Living Room", 80)
+    full = tune(web2, tv, "201")
+    assert full.status_code == 409, full.text
+    full = full.json()["detail"]
+    assert sorted(x["device"] for x in full["in_use"]) == ["Owner · a browser", "Owner · a browser (2nd picture)"]
+    # Changing the second picture's channel leaves the main one playing, and the other way round.
+    again = wtune(web2, "101", second=True).json()
+    assert web2.post(f"/watch/api/streams/{second['lease_id']}/heartbeat").json()["reason"] == "replaced"
+    assert web2.post(f"/watch/api/streams/{main['lease_id']}/heartbeat").status_code == 200
+    main2 = wtune(web2, "102").json()
+    assert web2.post(f"/watch/api/streams/{again['lease_id']}/heartbeat").status_code == 200
+    # Closing it frees its stream for a TV.
+    assert web2.post(f"/watch/api/streams/{again['lease_id']}/stop?csrf={web2.csrf}").status_code == 200
+    assert web2.post(f"/watch/api/streams/{main2['lease_id']}/heartbeat").status_code == 200
+    assert tune(web2, tv, "201").status_code == 200
+
+
+def test_a_second_picture_only_uses_a_free_stream(web, started):
+    main = wtune(web, "101").json()
+    # One stream allowed, and the main picture has it: the second picture can't take it over.
+    full = wtune(web, "102", second=True)
+    assert full.status_code == 409
+    [entry] = full.json()["in_use"]
+    taken = wtune(web, "102", second=True, takeover_lease_id=entry["lease_id"])
+    assert taken.status_code == 409
+    assert web.post(f"/watch/api/streams/{main['lease_id']}/heartbeat").status_code == 200
+
+
+def test_removing_a_browser_stops_both_pictures(web2, started):
+    leases = [wtune(web2, "101").json()["lease_id"], wtune(web2, "102", second=True).json()["lease_id"]]
+    from app.streams.slots import slots
+    device_id = slots.get_active(leases[0]).device_id
+    slots.end_device(device_id)
+    assert all(slots.get_active(x) is None for x in leases)
+
+
 def test_closing_the_tab_frees_the_stream(web, started):
     b = wtune(web).json()
     assert web.post(f"/watch/api/streams/{b['lease_id']}/stop").status_code == 400  # no token

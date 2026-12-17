@@ -227,11 +227,11 @@ class Api(private val client: OkHttpClient, private val prefs: Prefs) {
      * or 403 (the TV to take over has a higher priority). A takeover can take up to
      * ~12 s: the server waits for the other TV to stop first.
      */
-    suspend fun tune(channelId: Int, takeoverLeaseId: String? = null, catchup: Catchup? = null): TuneResponse {
+    suspend fun tune(channelId: Int, takeoverLeaseId: String? = null, catchup: Catchup? = null, second: Boolean = false): TuneResponse {
         val body = json.encodeToString(
             TuneRequest.serializer(),
             TuneRequest(channelId, takeoverLeaseId = takeoverLeaseId, catchupStart = catchup?.start, catchupEnd = catchup?.stop,
-                catchupTitle = catchup?.title.orEmpty()),
+                catchupTitle = catchup?.title.orEmpty(), second = second),
         )
         return json.decodeFromString(TuneResponse.serializer(), call("POST", "/api/v1/streams/tune", body))
     }

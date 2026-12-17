@@ -159,3 +159,45 @@ def test_a_refused_tune_keeps_the_current_stream(admin, house, monkeypatch):
 
     assert tune(admin, house["living"], "201").status_code == 409
     assert beat(admin, house["living"], living["lease_id"]).status_code == 200
+
+
+# ---- a second picture (multi view) ---------------------------------------------------
+
+
+def test_a_tv_can_watch_a_second_picture_on_a_free_stream(admin, house):
+    # The server says it can (apps don't offer it otherwise: older servers took it for a channel change).
+    assert admin.get("/api/v1/lineup/version", headers=house["living"]).json()["second_picture"] is True
+    main = tune(admin, house["living"], "101").json()
+    second = tune(admin, house["living"], "102", second=True)
+    assert second.status_code == 200, second.text
+    second = second.json()
+    assert second["lease_id"] != main["lease_id"]
+    # Each keeps its own heartbeat; only the main picture's carries update offers.
+    assert beat(admin, house["living"], main["lease_id"]).status_code == 200
+    r = beat(admin, house["living"], second["lease_id"])
+    assert r.status_code == 200 and r.json()["offer_update"] is False
+    # Changing the main channel leaves the second picture playing.
+    assert tune(admin, house["living"], "201").status_code == 200  # its own stream, changed
+    assert beat(admin, house["living"], second["lease_id"]).status_code == 200
+    # Another TV sees it as the second picture, and may take it over by priority as usual.
+    full = tune(admin, house["bedroom"], "201")
+    assert full.status_code == 409
+    names = sorted(x["device"] for x in full.json()["detail"]["in_use"])
+    assert names == ["Living Room", "Living Room (2nd picture)"]
+    # Another TV can't release it.
+    admin.delete(f"/api/v1/streams/{second['lease_id']}", headers=house["bedroom"])
+    assert beat(admin, house["living"], second["lease_id"]).status_code == 200
+    # Closing it frees the stream.
+    assert admin.delete(f"/api/v1/streams/{second['lease_id']}", headers=house["living"]).status_code == 200
+    assert tune(admin, house["bedroom"], "201").status_code == 200
+
+
+def test_a_second_picture_never_takes_over_and_is_live_only(admin, house):
+    a = tune(admin, house["bedroom"], "101").json()
+    tune(admin, house["kitchen"], "102")
+    main = tune(admin, house["living"], "201", takeover_lease_id=a["lease_id"])
+    assert main.status_code == 200
+    full = tune(admin, house["living"], "101", second=True, takeover_lease_id=a["lease_id"])
+    assert full.status_code == 409  # a free stream only, whatever the priority
+    r = tune(admin, house["living"], "101", second=True, catchup_start=1, catchup_end=2)
+    assert r.status_code in (400, 409)

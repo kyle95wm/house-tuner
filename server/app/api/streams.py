@@ -37,7 +37,7 @@ from ..models import Device, SourceChannel
 from ..streams.hls_relay import MPEGURL, RelayError, is_hls_url
 from ..streams.proxy import UpstreamFailed, hub
 from ..streams import health, reconcile, timeshift
-from ..streams.slots import HEARTBEAT_S, Lease, SourceFull, TakeoverRefused, slots
+from ..streams.slots import HEARTBEAT_S, SECOND_PICTURE, Lease, SourceFull, TakeoverRefused, slots
 from ..streams.tv_events import tv_events
 from ..streams.watching import others_watching
 from ..streams.catchup import CatchupError, catchup_url
@@ -57,6 +57,9 @@ class TuneIn(BaseModel):
     catchup_start: int | None = None
     catchup_end: int | None = None
     catchup_title: str = Field("", max_length=200)
+    # A second picture beside the main one (multi view): a viewer of its own, live only,
+    # on a free stream only.
+    second: bool = False
 
 
 def _in_use(leases: list[Lease], viewer_priority: int) -> list[dict]:
@@ -88,6 +91,12 @@ def tune(
         raise HTTPException(503, {"reason": "standby"})
     src = ch.source
     catchup = body.catchup_start is not None
+    holder_id, holder_name = device.id, device.name or "A TV"
+    if body.second:
+        if catchup:
+            raise HTTPException(400, {"reason": "catchup", "message": "A second picture plays live TV only"})
+        body.takeover_lease_id = None
+        holder_id, holder_name = device.id + SECOND_PICTURE, f"{holder_name} (2nd picture)"
     if catchup:
         try:
             past = catchup_url(src, ch, body.catchup_start, body.catchup_end or body.catchup_start + 3600, int(time.time()))
@@ -108,10 +117,10 @@ def tune(
 
     def acquire(src, ch, proxied: bool, upstream: str, hls_relay: bool, ua: str, channel_name: str):
         reconcile.check_up(src)
-        reconcile.before_tune(s, src, device_id=device.id, channel_id=ch.id)
+        reconcile.before_tune(s, src, device_id=holder_id, channel_id=ch.id)
         return slots.acquire(
-            device_id=device.id,
-            device_name=device.name or "A TV",
+            device_id=holder_id,
+            device_name=holder_name,
             priority=device.priority,
             source_id=src.id,
             source_name=src.name,
@@ -171,7 +180,7 @@ def tune(
                 # None of the others could be had: this one, then (it may be back).
                 lease, victim = acquire(src, ch, proxied, upstream, hls_relay, ua, ch.name)
     except SourceFull as e:
-        slots.note_full(src.id, src.name, device.name or "A TV")
+        slots.note_full(src.id, src.name, holder_name)
         raise HTTPException(
             409,
             {
@@ -256,7 +265,7 @@ class BeatIn(BaseModel):
 
 @router.post("/{lease_id}/heartbeat")
 def heartbeat(lease_id: str, body: BeatIn | None = None, device: Device = Depends(current_device)) -> dict:
-    lease = slots.heartbeat(lease_id, device.id)
+    lease = slots.heartbeat(lease_id, slots.holder_for(lease_id, device.id))
     if body is not None and body.events:
         record_events(device, body.events, body.device_time_ms)
     if lease is None:
@@ -266,19 +275,21 @@ def heartbeat(lease_id: str, body: BeatIn | None = None, device: Device = Depend
         if lease.ended_message:
             detail["message"] = lease.ended_message
         raise HTTPException(410, detail)
-    return {"ok": True, "offer_update": releases.take_offer(device.id)}
+    # The main picture's heartbeat carries the offer (a second picture's answer isn't read for it).
+    second = lease.device_id != device.id
+    return {"ok": True, "offer_update": not second and releases.take_offer(device.id)}
 
 
 @router.delete("/{lease_id}")
 def release(lease_id: str, device: Device = Depends(current_device)) -> dict:
-    slots.release(lease_id, device.id)
+    slots.release(lease_id, slots.holder_for(lease_id, device.id))
     return {"ok": True}
 
 
 @router.get("/{lease_id}/catchup.ts")
 async def catchup_stream(lease_id: str, request: Request, device: Device = Depends(current_device)):
     """A past programme, passed through (with seeking where the provider allows it)."""
-    lease = slots.get_active(lease_id, device.id)
+    lease = slots.get_active(lease_id, slots.holder_for(lease_id, device.id))
     if lease is None or not lease.catchup_title or not lease.upstream_url:
         raise HTTPException(404, {"reason": "unknown_lease"})
     try:
@@ -329,7 +340,7 @@ async def catchup_stream(lease_id: str, request: Request, device: Device = Depen
 @router.get("/{lease_id}/live.ts")
 async def live(lease_id: str, device: Device = Depends(current_device)):
     """Proxy mode: stream a channel to a TV through the server."""
-    lease = slots.get_active(lease_id, device.id)
+    lease = slots.get_active(lease_id, slots.holder_for(lease_id, device.id))
     if lease is None or not lease.upstream_url or lease.catchup_title:
         raise HTTPException(404, {"reason": "unknown_lease"})
     # Its old connection (a player reconnecting), and TVs whose leases just ended (switched
@@ -415,7 +426,7 @@ def ranged(request: Request, data: bytes, media_type: str, headers: dict) -> Res
 
 
 def _relay_lease(lease_id: str, device: Device) -> Lease:
-    lease = slots.get_active(lease_id, device.id)
+    lease = slots.get_active(lease_id, slots.holder_for(lease_id, device.id))
     if lease is None or lease.catchup_title or not is_hls_url(lease.upstream_url):
         raise HTTPException(404, {"reason": "unknown_lease"})
     return lease
@@ -484,7 +495,7 @@ async def pause(lease_id: str, body: PauseIn | None = None, device: Device = Dep
     /shift/index.m3u8 to play when the TV carries on. Calling it again while recording
     changes nothing."""
     at_ms = body.at_ms if body is not None else None
-    lease = slots.get_active(lease_id, device.id)
+    lease = slots.get_active(lease_id, slots.holder_for(lease_id, device.id))
     if lease is None:
         raise HTTPException(404, {"reason": "unknown_lease"})
     rec = timeshift.get(lease_id)
@@ -526,7 +537,7 @@ async def pause(lease_id: str, body: PauseIn | None = None, device: Device = Dep
 
 
 def _recording(lease_id: str, device: Device) -> timeshift.Recording:
-    if slots.get_active(lease_id, device.id) is None:
+    if slots.get_active(lease_id, slots.holder_for(lease_id, device.id)) is None:
         raise HTTPException(404, {"reason": "unknown_lease"})
     rec = timeshift.get(lease_id)
     if rec is None:

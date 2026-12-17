@@ -138,6 +138,8 @@ data class TuneRequest(
     @SerialName("catchup_start") val catchupStart: Long? = null,
     @SerialName("catchup_end") val catchupEnd: Long? = null,
     @SerialName("catchup_title") val catchupTitle: String = "",
+    /** A second picture beside the main one (multi view). */
+    val second: Boolean = false,
 )
 
 /** A past programme being played back (catch-up). Times in epoch seconds. */
@@ -223,6 +225,8 @@ data class VersionResponse(
     val version: Int,
     /** The admin pressed "Offer update" for this TV. */
     @SerialName("offer_update") val offerUpdate: Boolean = false,
+    /** The server can play a second picture (multi view). Older ones would stop the main one. */
+    @SerialName("second_picture") val secondPicture: Boolean = false,
 )
 
 @Serializable

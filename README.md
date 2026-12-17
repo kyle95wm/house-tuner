@@ -62,6 +62,8 @@ you can see it) and opens by itself in a few minutes. Sign in as `admin`, passwo
 - **Reminders** for future programmes: the TV counts down and switches when they start.
 - **Search** programmes and channels by typing or by voice.
 - **Sports**: the games on now and coming up across every channel, by league, with the teams you follow first.
+- **Two channels at once**, side by side or large and small, with the sound on the one you
+  pick. The second picture uses a free stream and never takes one from another TV.
 - **Captions and every audio track**, including Dolby passthrough to a receiver.
 - **Night Mode** on chosen channels: a compressor and limiter even out the sound, so speech
   is clear and loud scenes don't jump out.
@@ -105,6 +107,7 @@ you can see it) and opens by itself in a few minutes. Sign in as `admin`, passwo
 - **`/watch`** plays live TV on phones and computers, in Safari, Chrome, Edge or Firefox.
 - A browser counts like a TV: same stream limits, takeovers and priorities.
 - **Catch-up**: past programmes play from the start, from the guide.
+- **Two channels side by side**, with the sound on the one you pick.
 - **Send to TV** hands what you're watching over to a TV.
 - The ☆ star adds the channel you're watching to your favourites.
 - Dolby sound is converted for browsers that can't play it.

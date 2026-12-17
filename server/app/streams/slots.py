@@ -29,6 +29,16 @@ REMEMBER_ENDED_S = 600
 TAKEOVER_WAIT_S = 12.0
 
 
+# A browser's second picture (the web player's multi view) tunes as a viewer of its own,
+# under the browser's id with this added, so its stream follows the same rules.
+SECOND_PICTURE = "~2"
+
+
+def owner_device(device_id: str) -> str:
+    """The device a lease belongs to: a second picture's is its browser's."""
+    return device_id.removesuffix(SECOND_PICTURE)
+
+
 @dataclass
 class Lease:
     id: str
@@ -136,7 +146,7 @@ class SlotManager:
             gone = max(0.0, lease.ended_at - lease.last_beat) if reason == "expired" else 0.0
             ended_wall = time.time() - gone
             self.finished.append({
-                "device_id": lease.device_id, "device_name": lease.device_name,
+                "device_id": owner_device(lease.device_id), "device_name": lease.device_name,
                 "source_id": lease.source_id, "source_name": lease.source_name,
                 "channel_id": lease.asked_channel_id or lease.channel_id,
                 "channel_name": lease.asked_channel_name or lease.channel_name,
@@ -274,6 +284,14 @@ class SlotManager:
         """Block until the TV that held [lease] has been told it ended (or it expires)."""
         return lease.ack_event.wait(TAKEOVER_WAIT_S if timeout is None else timeout)
 
+    def holder_for(self, lease_id: str, device_id: str) -> str:
+        """The id [lease_id] is held under when it's [device_id]'s second picture; else [device_id].
+        (Lookups by lease then find the device's own pictures, and nobody else's.)"""
+        second = device_id + SECOND_PICTURE
+        with self._lock:
+            lease = self._active.get(lease_id) or self._ended.get(lease_id)
+        return second if lease is not None and lease.device_id == second else device_id
+
     def get_active(self, lease_id: str, device_id: str | None = None) -> Lease | None:
         with self._lock:
             lease = self._active.get(lease_id)
@@ -328,7 +346,7 @@ class SlotManager:
     def end_device(self, device_id: str, reason: str = "stopped") -> None:
         """End every lease of a TV (revoked or deleted)."""
         with self._lock:
-            for lease in [x for x in self._active.values() if x.device_id == device_id]:
+            for lease in [x for x in self._active.values() if owner_device(x.device_id) == device_id]:
                 self._end(lease, reason, by="the admin page")
 
 

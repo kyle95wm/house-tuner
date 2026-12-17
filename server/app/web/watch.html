@@ -20,9 +20,28 @@
 {% if is_standby %}<div class="banner">You're on the backup server. This page moves back to the main server by itself when it's up again.</div>{% endif %}
 <div class="layout">
   <section class="player">
-    <div class="screen">
-      <video id="video" playsinline controls></video>
-      <div id="overlay" class="overlay" hidden></div>
+    <div class="screens">
+      <div class="screen" id="screen1">
+        <video id="video" playsinline controls></video>
+        <div id="overlay" class="overlay" hidden></div>
+      </div>
+      <div class="screen" id="screen2" hidden>
+        <video id="video2" playsinline controls muted></video>
+        <div id="overlay2" class="overlay" hidden></div>
+      </div>
+    </div>
+    <div id="multi-bar" class="multi-bar" hidden>
+      <span class="mb-group" role="group" aria-label="Which picture has the sound">
+        <span class="mb-label">🔈 Sound</span>
+        <button id="sound1" class="toggle" title="Play the left picture's sound"></button>
+        <button id="sound2" class="toggle" title="Play the right picture's sound"></button>
+      </span>
+      <span class="mb-group">
+        <span class="mb-label">Right picture</span>
+        <button id="pic2-change" class="secondary" title="Pick another channel for the right picture">Change</button>
+        <button id="pic2-big" class="secondary" title="Watch it full size, as the only picture">Full size</button>
+        <button id="pic2-close" class="secondary" title="Close the right picture">Close</button>
+      </span>
     </div>
     <div class="now">
       <div class="now-title"><span id="now-channel">Pick a channel</span><button id="star" class="star" hidden aria-haspopup="dialog" aria-pressed="false" title="Favourites" aria-label="Favourites"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.8l2.8 5.8 6.3.9-4.6 4.4 1.1 6.3L12 17.2l-5.6 3 1.1-6.3-4.6-4.4 6.3-.9z"/></svg></button></div>
@@ -33,6 +52,7 @@
         <button id="cc" class="toggle" title="Captions">CC</button>
         <select id="audio" hidden title="Audio track"></select>
         <button id="send" class="secondary" hidden title="Play this on a TV">Send to TV</button>
+        <button id="pic2" class="secondary" hidden title="Watch a second channel beside this one">+ 2nd picture</button>
         <span id="status" class="status"></span>
       </div>
     </div>

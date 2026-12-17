@@ -421,6 +421,14 @@ class PlayerController(
         player.clearMediaItems()
     }
 
+    /** Multi view: only one picture plays its sound. Switched off, not turned down (Dolby
+     *  sent to a soundbar ignores the volume). Kept across channel changes. */
+    fun setSound(on: Boolean) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, !on)
+            .build()
+    }
+
     fun setCaptions(on: Boolean) {
         val language = Locale.getDefault().language
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()

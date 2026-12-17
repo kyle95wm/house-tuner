@@ -50,7 +50,8 @@ enum class NightStatus {
  * and Night Mode can't apply (better than no sound at all).
  */
 @OptIn(UnstableApi::class)
-class NightMode : AnalyticsListener {
+/** [logPrefix] marks its lines in the event log (the second picture has its own). */
+class NightMode(private val logPrefix: String = "") : AnalyticsListener {
     /** The values in use, or null while Night Mode is off. */
     @Volatile
     var params: NightModeParams? = null
@@ -59,7 +60,7 @@ class NightMode : AnalyticsListener {
     private val _status = MutableStateFlow(NightStatus.Off)
     val status: StateFlow<NightStatus> = _status.asStateFlow()
 
-    private val effect = NightModeEffect()
+    private val effect = NightModeEffect(logPrefix)
     private var player: ExoPlayer? = null
     private var pcmOutput = false
     private var outputChannels: Int? = null
@@ -99,7 +100,7 @@ class NightMode : AnalyticsListener {
             effect.setParameters(value) // retuned in place
             return
         }
-        EventLog.add(if (value != null) "Night Mode on" else "Night Mode off")
+        EventLog.add(logPrefix + if (value != null) "Night Mode on" else "Night Mode off")
         if (value != null) effect.setParameters(value)
         attachEffect()
         val p = player ?: return
@@ -136,10 +137,10 @@ class NightMode : AnalyticsListener {
         pcmOutput = audioTrackConfig.encoding in PCM && !audioTrackConfig.tunneling && !audioTrackConfig.offload
         outputChannels = Integer.bitCount(audioTrackConfig.channelConfig).takeIf { it > 0 }
         if (params != null) {
-            EventLog.add(
+            EventLog.add(logPrefix + (
                 if (pcmOutput) "Night Mode: decoded sound, ${outputChannels ?: "?"} channels"
                 else "Night Mode can't apply: this TV has no decoder for this sound, so it goes out undecoded"
-            )
+            ))
         }
         attachEffect()
         if (params != null && !pcmOutput) _status.value = NightStatus.CantApply
@@ -185,7 +186,7 @@ class NightModeAudioSink(sink: AudioSink, private val night: NightMode) : Forwar
 }
 
 /** The compressor and limiter, bound to one audio session. */
-private class NightModeEffect {
+private class NightModeEffect(private val logPrefix: String) {
     private var dynamics: DynamicsProcessing? = null
     private var enhancer: LoudnessEnhancer? = null
     private var session = 0
@@ -256,10 +257,10 @@ private class NightModeEffect {
         val d = DynamicsProcessing(0, session, config)
         dynamics = d
         check(d.setEnabled(true) == AudioEffect.SUCCESS && d.enabled) { "didn't enable" }
-        EventLog.add("Night Mode: compressor and limiter on ($channels channels)")
+        EventLog.add(logPrefix + "Night Mode: compressor and limiter on ($channels channels)")
         true
     } catch (e: Exception) {
-        EventLog.add("Night Mode: DynamicsProcessing unavailable (${e.javaClass.simpleName}: ${e.message})")
+        EventLog.add(logPrefix + "Night Mode: DynamicsProcessing unavailable (${e.javaClass.simpleName}: ${e.message})")
         dynamics?.let { runCatching { it.release() } }
         dynamics = null
         false
@@ -271,9 +272,9 @@ private class NightModeEffect {
             enhancer = e
             e.setTargetGain(900) // +9 dB, limited by the effect itself
             check(e.setEnabled(true) == AudioEffect.SUCCESS && e.enabled) { "didn't enable" }
-            EventLog.add("Night Mode: this Android has no DynamicsProcessing, using a +9 dB loudness boost")
+            EventLog.add(logPrefix + "Night Mode: this Android has no DynamicsProcessing, using a +9 dB loudness boost")
         } catch (e: Exception) {
-            EventLog.add("Night Mode: no sound effect available on this TV (${e.javaClass.simpleName})")
+            EventLog.add(logPrefix + "Night Mode: no sound effect available on this TV (${e.javaClass.simpleName})")
             enhancer?.let { runCatching { it.release() } }
             enhancer = null
             session = 0
