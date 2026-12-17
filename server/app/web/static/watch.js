@@ -114,6 +114,10 @@
     renderList(null);
     const { data } = await api(`/watch/api/channels?${kind === "fav" ? "favourites" : "category"}=${id}`);
     channels = data.channels || [];
+    // A favourites list with more than one provider's channels says whose each one is.
+    if (kind === "fav" && lists.providers.length > 1) {
+      channels = channels.map((c) => (c.provider ? { ...c, where: c.provider } : c));
+    }
     renderList(channels, "No channels in this list.");
     if (guideOpen) renderGuide();
   }

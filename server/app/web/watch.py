@@ -442,8 +442,13 @@ def channels(
         if g is None or g.user_id != lists_owner(s, v.device):
             raise HTTPException(404, {"reason": "no_such_list"})
         order = [m.channel_id for m in g.members]
-        found = {c.id: c for c in s.scalars(visible_channels_stmt().where(SourceChannel.id.in_(order)))}
+        found = {c.id: c for c in s.scalars(visible_channels_stmt().where(SourceChannel.id.in_(order))
+                                            .options(selectinload(SourceChannel.source)))}
         chans = [found[i] for i in order if i in found]
+        # A list of one provider's channels says which in its name; the others say it on
+        # each channel.
+        if g.source_id is None:
+            return _json({"channels": [{**_channel_json(c), "provider": c.source.name} for c in chans]}, v)
     elif category is not None:
         chans = s.scalars(
             visible_channels_stmt().where(SourceChannel.category_id == category)

@@ -406,6 +406,8 @@ def dashboard(request: Request):
     )
 
 
+
+
 @router.post("/vpn/location", dependencies=needs("vpn"))
 async def vpn_location(request: Request):
     """Pick the VPN's country (and city). Stored, so it survives gluetun restarting."""

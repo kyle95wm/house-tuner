@@ -242,3 +242,16 @@ def test_your_own_lists_are_described_as_yours(admin, provider):
     admin.post_form("/admin/favourites/accounts", {"user_id": str(me), "action": "remove"})
     page = admin.get("/admin/favourites").text
     assert "Deleted your own lists" in page and "Your TVs and browsers show the household&#39;s again" in page
+
+
+def test_the_web_player_says_which_provider_a_favourite_is_from(admin, provider):
+    household_with_lists(admin)
+    with session_scope() as s:
+        main = s.scalar(select(FavGroup).where(FavGroup.builtin == "favourites")).id
+        sports = s.scalar(select(FavGroup).where(FavGroup.name == "Sports")).id
+    # Favourites can hold any provider's channels, so each one says whose it is...
+    chans = admin.get(f"/watch/api/channels?favourites={main}").json()["channels"]
+    assert [(c["name"], c["provider"]) for c in chans] == [("News One", "Main")]
+    # ...but a list of one provider's channels already says so in its name.
+    chans = admin.get(f"/watch/api/channels?favourites={sports}").json()["channels"]
+    assert chans and all("provider" not in c for c in chans)
