@@ -630,14 +630,25 @@ def only_preferred(s: Session) -> bool:
     return get_setting(s, "sports_only_preferred") == "1"
 
 
+def league_choices() -> list[tuple[str, str]]:
+    """(id, name) of every league the hub knows, "Other sports" last."""
+    return [(lid, name) for lid, name, *_ in LEAGUES] + [OTHER[:2]]
+
+
+def hidden_leagues(s: Session) -> set[str]:
+    known = {lid for lid, _ in league_choices()}
+    return {x for x in (get_setting(s, "sports_hidden_leagues") or "").split(",") if x in known}
+
+
 def for_owner(s: Session, owner: int | None, airings: int | None = None) -> dict:
     """The games, with [owner]'s followed teams' games marked ("mine"), and in each game the
     channels in their favourite lists first ("fav"), then those from the household's
     countries; other countries' channels last ("other"). Channels that didn't play lately
     ("down") go after the rest showing it at the same time. With "only those countries" on,
-    games only on other countries' channels are left out."""
+    games only on other countries' channels are left out, and so are games in leagues the
+    household hid; a followed team's games always stay."""
     data = games(s)
-    countries, only = preferred_countries(s), only_preferred(s)
+    countries, only, hidden = preferred_countries(s), only_preferred(s), hidden_leagues(s)
     keep = max(1, airings) if airings else None
     teams = teams_of(s, owner)
     favs = set(s.scalars(_owned(
@@ -651,7 +662,7 @@ def for_owner(s: Session, owner: int | None, airings: int | None = None) -> dict
         # Unknown country: between the household's and the others.
         airings = [{**a, "fav": a["channel_id"] in favs, "down": a["channel_id"] in down,
                     "other": bool(a["country"]) and a["country"] not in countries} for a in g["airings"]]
-        if only and not mine and all(a["other"] for a in airings):
+        if not mine and (g["league"] in hidden or (only and all(a["other"] for a in airings))):
             continue
         # On now (or within half an hour) first, as before; within that, favourite channels,
         # then the household's countries. A favourite channel showing it again tomorrow
@@ -664,7 +675,11 @@ def for_owner(s: Session, owner: int | None, airings: int | None = None) -> dict
             more += len(airings) - keep
             airings = airings[:keep]
         out.append({**g, "airings": airings, "more": more, **({"mine": mine} if mine else {})})
-    return {**data, "games": out,
+    counts: dict[str, int] = {}
+    for g in out:
+        counts[g["league"]] = counts.get(g["league"], 0) + 1
+    leagues = [{**x, "count": counts[x["id"]]} for x in data["leagues"] if x["id"] in counts]
+    return {**data, "games": out, "leagues": leagues,
             "teams": [{"id": t.id, "name": t.name, "sport": t.sport} for t in teams]}
 
 

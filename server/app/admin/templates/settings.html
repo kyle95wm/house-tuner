@@ -19,6 +19,12 @@
     {% endfor %}
   </div>
   <label class="inline"><input type="checkbox" name="only" value="1" {{ 'checked' if sport_only }}> Only show games on these countries' channels <span class="muted">(your teams' games always show)</span></label>
+  <p class="muted">Hide these leagues from the Sports page on every TV and browser. Games of teams someone follows still show.</p>
+  <div class="country-picks">
+    {% for id, name in sport_leagues %}
+    <label class="inline"><input type="checkbox" name="hide" value="{{ id }}" {{ 'checked' if id in sport_hidden }}> {{ name }}</label>
+    {% endfor %}
+  </div>
   <div class="buttons"><button>Save</button></div>
 </form>
 {% if backup %}

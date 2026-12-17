@@ -303,6 +303,22 @@ def test_household_countries_come_first(admin, provider):
     games = admin.get("/api/v1/sports", headers=tv).json()["games"]
     assert sorted(g["title"] for g in games) == ["Lyon v Marseille", "Nice v Brest"]
 
+    # A hidden league goes from every TV, and from the league buttons, but a followed team's game stays.
+    admin.post("/admin/settings/sports", data={"csrf": csrf, "country": ["US", "UK", "FR"], "hide": ["ligue1", "nope"]})
+    assert 'value="ligue1" checked' in admin.get("/admin/settings").text
+    with session_scope() as s:
+        assert sports.hidden_leagues(s) == {"ligue1"}
+    data = admin.get("/api/v1/sports", headers=tv).json()
+    assert [g["title"] for g in data["games"]] == ["Nice v Brest"]
+    assert data["leagues"] == [{"id": "ligue1", "name": "Ligue 1", "count": 1}]
+    with session_scope() as s:
+        s.query(FavTeam).delete()
+    data = admin.get("/api/v1/sports", headers=tv).json()
+    assert data["games"] == [] and data["leagues"] == []
+    # Shown again.
+    admin.post("/admin/settings/sports", data={"csrf": csrf, "country": ["US", "UK", "FR"]})
+    assert len(admin.get("/api/v1/sports", headers=tv).json()["games"]) == 2
+
 
 def test_tvs_get_a_lighter_list_and_one_game_in_full(admin, provider):
     now = int(time.time())

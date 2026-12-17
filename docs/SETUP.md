@@ -226,7 +226,7 @@ the server every 6 hours, and when the app comes to the front.
 | Up / Down (nothing open) | Next / previous channel |
 | Right | Info: the programme's description and what's on next |
 | Left | The channel list, then the groups (favourites, then each provider's categories) |
-| OK, then the ball | Sports: games on now and in the next two days. OK watches a game (trying the next channel if one doesn't start) or sets a reminder; holding OK shows every channel with it and follows a team |
+| OK, then the ball | Sports: games on now and in the next two days. OK watches a game (trying the next channel if one doesn't start) or sets a reminder; holding OK shows every channel with it and follows a team. The admin page's Settings can hide leagues nobody watches |
 | Back | Closes what's open; in catch-up, back to live; otherwise opens the guide |
 
 In the guide, past programmes on catch-up channels (⟲) play from the start, and OK on a future

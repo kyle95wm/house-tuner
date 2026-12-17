@@ -1328,10 +1328,12 @@ def settings_page(request: Request):
         countries = sports.countries_found(s)
         chosen = sports.preferred_countries(s)
         only = sports.only_preferred(s)
+        hidden = sports.hidden_leagues(s)
     backup = None if standby.is_standby() else standby.backup_status()
     return render(
         request, "settings.html", ua_vlc=ua_vlc, data_dir=str(get_settings().data_dir),
         sport_countries=countries, sport_chosen=chosen, sport_only=only,
+        sport_leagues=sports.league_choices(), sport_hidden=hidden,
         backup=backup, synced=standby.sync_status() if standby.is_standby() else None,
         restart=restart.status() if restart.supported() else None, playing=restart.playing(),
         max_wait_h=restart.MAX_WAIT_S // 3600,
@@ -1361,6 +1363,8 @@ async def sports_settings_save(request: Request):
     with session_scope() as s:
         set_setting(s, "sports_countries", ",".join(chosen))
         set_setting(s, "sports_only_preferred", "1" if as_bool(form.get("only")) else "0")
+        known = {lid for lid, _ in sports.league_choices()}
+        set_setting(s, "sports_hidden_leagues", ",".join(x for x in form.getlist("hide") if x in known))
     flash(request, "Sports settings saved.")
     return back("/admin/settings")
 
