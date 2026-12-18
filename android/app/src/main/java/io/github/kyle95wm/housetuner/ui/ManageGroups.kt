@@ -94,7 +94,7 @@ fun ManageGroupsOverlay(
                             modifier = Modifier.weight(1f).then(if (g == groups.first()) Modifier.focusRequester(first) else Modifier),
                         ) {
                             Text(g.label, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                            Text("${g.channelIds.size}", fontSize = 14.sp, color = Tuner.Muted)
+                            Text("${g.channelIds.size}", fontSize = 14.sp, color = inRow(Tuner.Muted))
                         }
                         if (g.builtin == null) {
                             if (pos > 0) IconButton("↑", { onMove(g, -1) }) else Spacer(Modifier.width(48.dp))

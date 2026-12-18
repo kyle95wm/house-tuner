@@ -90,7 +90,7 @@ private fun Tooltip(text: String) {
     ) {
         Box(
             Modifier
-                .background(Color(0xFF0B1220), RoundedCornerShape(6.dp))
+                .background(Tuner.Tip, RoundedCornerShape(6.dp))
                 .border(1.dp, Tuner.Gold.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
         ) {

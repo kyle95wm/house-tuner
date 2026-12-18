@@ -1,10 +1,11 @@
 /* House Tuner admin: dark theme only (no light flash). */
 :root {
   color-scheme: dark;
-  --gold: #fca311; --gold-dim: #c98209;
+  --gold: #fca311; --gold-rgb: 252, 163, 17; --gold-dim: #c98209; --on-gold: #14213d; --attn: #fca311; --attn-dim: #c98209;
   --bg: #0e1320; --header: #0a0e18; --card: #161d2e; --card-2: #1c2438; --input: #0f1524;
-  --text: #e6e9ef; --muted: #8b94a7; --line: #263049; --line-2: #33405e;
-  --link: #8ab4ff; --ok: #4ade80; --err: #f87171;
+  --text: #e6e9ef; --muted: #8b94a7; --line: #263049; --line-2: #33405e; --faint: #5d6780;
+  --link: #8ab4ff;
+  --ok: #4ade80; --err: #f87171;
   --ok-bg: #12301f; --ok-line: #1f5a37; --err-bg: #3a1618; --err-line: #6b2a2d;
 }
 * { box-sizing: border-box; }
@@ -28,7 +29,7 @@ a { color: var(--link); }
 .heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; margin: 16px 0; }
 .card.narrow { max-width: 420px; margin: 60px auto; }
-.card.attention { border-color: var(--gold-dim); background: #2a2110; }
+.card.attention { border-color: var(--attn-dim); background: #2a2110; }
 .card.danger { border-color: var(--err-line); }
 .form label { display: block; margin: 0 0 12px; font-weight: 600; }
 .form label.inline, label.inline { display: inline-flex; align-items: center; gap: 6px; font-weight: 400; margin-right: 16px; }
@@ -38,11 +39,11 @@ fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 12px; 
 legend { font-weight: 600; padding: 0 4px; }
 .row { display: flex; gap: 16px; } .row > label { flex: 1; }
 input, select { font: inherit; color: var(--text); padding: 7px 9px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--input); }
-input::placeholder { color: #5d6780; }
+input::placeholder { color: var(--faint); }
 input:focus, select:focus { outline: 2px solid var(--gold-dim); outline-offset: 0; border-color: var(--gold-dim); }
 input[type=checkbox], input[type=radio] { accent-color: var(--gold); width: 16px; height: 16px; }
 input.short { width: 90px !important; display: inline-block !important; }
-button, .button { font: inherit; display: inline-block; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--gold); background: var(--gold); color: #14213d; font-weight: 600; cursor: pointer; text-decoration: none; }
+button, .button { font: inherit; display: inline-block; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--gold); background: var(--gold); color: var(--on-gold); font-weight: 600; cursor: pointer; text-decoration: none; }
 button:hover, .button:hover { filter: brightness(1.08); }
 button.secondary, .button.secondary { background: var(--card-2); color: var(--text); border-color: var(--line-2); font-weight: 500; }
 button.danger { background: #b42318; border-color: #b42318; color: #fff; }
@@ -57,11 +58,11 @@ td.num { font-variant-numeric: tabular-nums; font-weight: 600; width: 50px; }
 td.code { font: 600 18px ui-monospace, Menlo, monospace; letter-spacing: 1px; color: var(--gold); }
 img.logo { height: 28px; max-width: 60px; object-fit: contain; display: block; }
 .small { font-size: 13px; } .muted { color: var(--muted); }
-.ok-text { color: var(--ok); } .error-text { color: var(--err); } .warn { color: var(--err); } .warn-text { color: var(--gold); }
+.ok-text { color: var(--ok); } .error-text { color: var(--err); } .warn { color: var(--err); } .warn-text { color: var(--attn); }
 .tag { font-size: 11px; padding: 1px 6px; border-radius: 10px; background: var(--card-2); color: var(--muted); font-weight: 600; border: 1px solid var(--line-2); }
 .flash { padding: 10px 14px; border-radius: 8px; margin-bottom: 12px; background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok-line); }
 .flash.error { background: var(--err-bg); color: var(--err); border-color: var(--err-line); }
-.flash.demo { background: rgba(252, 163, 17, 0.1); color: #fcd38a; border-color: rgba(252, 163, 17, 0.4); }
+.flash.demo { background: rgba(var(--gold-rgb), 0.1); color: #fcd38a; border-color: rgba(var(--gold-rgb), 0.4); }
 .filters { display: flex; gap: 8px; align-items: center; margin: 8px 0; flex-wrap: wrap; }
 .toolbar { display: flex; gap: 12px; align-items: center; justify-content: space-between; margin: 8px 0 12px; flex-wrap: wrap; }
 .stats { display: flex; gap: 12px; margin: 16px 0; }

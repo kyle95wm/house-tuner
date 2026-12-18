@@ -51,21 +51,26 @@ def install():
     )
 
 
+# These pages' colours: the same as style.css and watch.css.
+COLOURS = (":root{--bg:#0e1320;--text:#e6e9ef;--muted:#8b94a7;--card:#161d2e;--line:#263049;"
+           "--accent:#fca311;--on-accent:#10131c;--attn:#fca311}")
+
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     host = html.escape(request.url.hostname or "this-server")
     found = latest_apk()
     version = found[1] if found else None
     return f"""<!doctype html><meta name="viewport" content="width=device-width">
-<meta name="color-scheme" content="dark"><title>Install House Tuner</title>
-<body style="background:#0e1320;color:#e6e9ef;font-family:system-ui;max-width:40em;margin:3em auto;padding:0 1em">
-<h1 style="color:#fca311">Install House Tuner</h1>
-{f'<p>Latest version: <b>{version}</b> &middot; <a style="color:#fca311" href="/install">download the APK</a></p>' if version else '<p>No app published yet.</p>'}
+<meta name="color-scheme" content="dark"><title>Install House Tuner</title><style>{COLOURS}</style>
+<body style="background:var(--bg);color:var(--text);font-family:system-ui;max-width:40em;margin:3em auto;padding:0 1em">
+<h1 style="color:var(--accent)">Install House Tuner</h1>
+{f'<p>Latest version: <b>{version}</b> &middot; <a style="color:var(--accent)" href="/install">download the APK</a></p>' if version else '<p>No app published yet.</p>'}
 <p>On a TV, install the <i>Downloader</i> app, then enter this address:<br>
 <code style="font-size:1.4em">http://&lt;this server&gt;:8788/install</code></p>
 <p>Then open House Tuner and approve its pairing code in the admin page.</p>
-<p><a style="color:#fca311" href="/watch">Watch on a phone or computer</a> &middot;
-<a style="color:#fca311" href="https://{host}:8789/">How to use House Tuner</a></p></body>"""
+<p><a style="color:var(--accent)" href="/watch">Watch on a phone or computer</a> &middot;
+<a style="color:var(--accent)" href="https://{host}:8789/">How to use House Tuner</a></p></body>"""
 
 
 def _ca() -> tuple[bytes, str] | None:
@@ -221,6 +226,7 @@ def watch_setup(request: Request):
         page = page.replace(k, v)
     for k, v in sub.items():
         page = page.replace(k, v)
+    page = page.replace("{colours}", COLOURS)
     return HTMLResponse(page, headers={"Cache-Control": "no-cache"})
 
 
@@ -253,13 +259,14 @@ WATCH_SETUP = """<!doctype html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark">
 <title>Watch House Tuner on this device</title>
 <style>
-body{background:#0e1320;color:#e6e9ef;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:42em;margin:0 auto;padding:1.5em 1em 3em}
-h1{color:#fca311;font-size:1.6em;margin:.2em 0 .4em}h2{font-size:1.15em;margin:1.6em 0 .4em}h3{margin:.6em 0 .2em;font-size:1.05em}
-a{color:#fca311}.btn{display:inline-block;background:#fca311;color:#10131c;font-weight:700;padding:.6em 1.1em;border-radius:8px;text-decoration:none;margin:.3em .3em .3em 0}
-.card{background:#161d2e;border:1px solid #263049;border-radius:10px;padding:.4em 1.1em;margin:1em 0}
+{colours}
+body{background:var(--bg);color:var(--text);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:42em;margin:0 auto;padding:1.5em 1em 3em}
+h1{color:var(--accent);font-size:1.6em;margin:.2em 0 .4em}h2{font-size:1.15em;margin:1.6em 0 .4em}h3{margin:.6em 0 .2em;font-size:1.05em}
+a{color:var(--accent)}.btn{display:inline-block;background:var(--accent);color:var(--on-accent);font-weight:700;padding:.6em 1.1em;border-radius:8px;text-decoration:none;margin:.3em .3em .3em 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:.4em 1.1em;margin:1em 0}
 details summary{cursor:pointer;font-weight:600;padding:.5em 0}ol{padding-left:1.3em}li{margin:.5em 0}
-code{font-size:.85em;color:#8b94a7;word-break:break-all}.muted{color:#8b94a7}#checking{color:#8b94a7}
-.both{background:#2a2110;border:1px solid #fca311;border-radius:10px;padding:.7em 1.1em;margin:1em 0}
+code{font-size:.85em;color:var(--muted);word-break:break-all}.muted{color:var(--muted)}#checking{color:var(--muted)}
+.both{background:#2a2110;border:1px solid var(--attn);border-radius:10px;padding:.7em 1.1em;margin:1em 0}
 </style>
 <h1>Watch TV on this phone or computer</h1>
 <p id="checking">Checking whether this device is set up…</p>

@@ -133,7 +133,7 @@ fun SportsOverlay(
     val d = data
     Box(
         Modifier.fillMaxSize()
-            .background(Brush.horizontalGradient(listOf(Tuner.PanelSolid, Tuner.Panel, Color(0xE60E1320)))),
+            .background(Brush.horizontalGradient(listOf(Tuner.PanelSolid, Tuner.Panel, Tuner.PanelSolid.copy(alpha = 0.9f)))),
     ) {
         Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 24.dp, end = 24.dp)) {
             Row(verticalAlignment = Alignment.Bottom) {

@@ -80,7 +80,7 @@ private val RowShape = RoundedCornerShape(8.dp)
 internal fun SidePanel(width: Int, content: @Composable () -> Unit) {
     Box(
         Modifier.fillMaxHeight().width(width.dp)
-            .background(Brush.horizontalGradient(listOf(Tuner.PanelSolid, Tuner.Panel, Color(0xCC0E1320)))),
+            .background(Brush.horizontalGradient(listOf(Tuner.PanelSolid, Tuner.Panel, Tuner.PanelSolid.copy(alpha = 0.8f)))),
     ) { content() }
 }
 
@@ -504,7 +504,7 @@ fun SearchOverlay(
                         }
                         item(key = "clear") {
                             ListRow(onClick = { vm.clearSearches(); refocusQuietly() }, height = 44) {
-                                Text("Clear all", fontSize = 16.sp, color = Tuner.Muted)
+                                Text("Clear all", fontSize = 16.sp, color = inRow(Tuner.Muted))
                             }
                         }
                     }

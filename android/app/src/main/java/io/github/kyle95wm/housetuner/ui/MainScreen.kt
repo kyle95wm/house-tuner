@@ -112,6 +112,8 @@ fun MainScreen(vm: AppViewModel) {
     var okOpenedHud by remember { mutableStateOf(false) }
     var okHoldDone by remember { mutableStateOf(false) } // this OK press was held: went to live
     var backHoldDone by remember { mutableStateOf(false) } // this Back press was held: went full screen
+    var backPresses by remember { mutableIntStateOf(0) } // counts Back presses, to time a hold
+    var backDown by remember { mutableStateOf(false) }
     var bannerVisible by remember { mutableStateOf(false) }
     var recentOpen by remember { mutableStateOf(false) } // HUD collapsed to recent channels
     var transportOpen by remember { mutableStateOf(false) }
@@ -164,6 +166,20 @@ fun MainScreen(vm: AppViewModel) {
         }
     }
 
+    // Back held with the guide or anything else open: straight to full screen.
+    fun backHeld() {
+        if (backHoldDone || overlay == Overlay.None || takeover != null || updateDialog) return
+        backHoldDone = true
+        close()
+    }
+    // Timed here as well as from the key's repeats: not everything that holds Back sends
+    // repeats (scrcpy doesn't), and its release can claim it was never held.
+    LaunchedEffect(backPresses) {
+        if (backPresses == 0) return@LaunchedEffect
+        delay(OK_HOLD_MS)
+        if (backDown) backHeld()
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -199,16 +215,15 @@ fun MainScreen(vm: AppViewModel) {
                     val e = ev.nativeKeyEvent
                     if (ev.type == KeyEventType.KeyUp) {
                         // Letting go after a hold does nothing more.
+                        backDown = false
                         if (!backHoldDone) (activity as? ComponentActivity)?.onBackPressedDispatcher?.onBackPressed()
                         backHoldDone = false
                     } else if (e.repeatCount == 0) {
                         backHoldDone = false
-                    } else if (!backHoldDone && overlay != Overlay.None && takeover == null && !updateDialog &&
-                        (e.isLongPress || e.eventTime - e.downTime >= OK_HOLD_MS)
-                    ) {
-                        // Held with the guide or anything else open: straight to full screen.
-                        backHoldDone = true
-                        close()
+                        backDown = true
+                        backPresses++ // starts timing it (below)
+                    } else if (e.isLongPress || e.eventTime - e.downTime >= OK_HOLD_MS) {
+                        backHeld()
                     }
                     return@onPreviewKeyEvent true
                 }

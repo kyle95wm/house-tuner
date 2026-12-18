@@ -147,6 +147,9 @@ internal fun GroupList(
             }
         }
     }
+    // Where focus starts: the list in use, or the first one shown when that's hidden (another
+    // provider's, with the filter on). Without a row to land on, the arrows would do nothing.
+    val startAt = rows.firstOrNull { it.key == selectedKey }?.key ?: rows.firstOrNull { it is ListItemRow }?.key
     var focusedKey by remember { mutableStateOf<String?>(null) }
     var jumpKey by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
@@ -158,8 +161,7 @@ internal fun GroupList(
     }
     // On open, and again each time [refocus] changes (coming back from the channel column).
     LaunchedEffect(refocus) {
-        val at = rows.indexOfFirst { it.key == selectedKey }.takeIf { it >= 0 }
-            ?: rows.indexOfFirst { it is ListItemRow }.coerceAtLeast(0)
+        val at = rows.indexOfFirst { it.key == startAt }.coerceAtLeast(0)
         if (refocus == 0 || state.layoutInfo.visibleItemsInfo.none { it.index == at }) state.scrollToItem(maxOf(0, at - 2))
         delay(40)
         runCatching { focus.requestFocus() }
@@ -223,7 +225,7 @@ internal fun GroupList(
                     ) {
                         Text(if (row.open) "▾" else "▸", fontSize = 15.sp, modifier = Modifier.width(22.dp))
                         OneLine(row.title, scroll = LocalContentColor.current == Tuner.Navy, fontSize = 17.sp, modifier = Modifier.weight(1f))
-                        Text("${row.lists} lists", fontSize = 14.sp, color = Tuner.Muted)
+                        Text("${row.lists} lists", fontSize = 14.sp, color = inRow(Tuner.Muted))
                     }
                     is ListItemRow -> {
                         val l = lists[row.i]
@@ -233,14 +235,14 @@ internal fun GroupList(
                             height = rowHeight,
                             highlighted = selected,
                             modifier = (if (row.inFolder) Modifier.padding(start = 22.dp) else Modifier)
-                                .then(if (selected) Modifier.focusRequester(focus) else Modifier)
+                                .then(if (row.key == startAt) Modifier.focusRequester(focus) else Modifier)
                                 .then(if (row.key == jumpKey) Modifier.focusRequester(jumpFocus) else Modifier)
                                 .onFocusChanged { if (it.isFocused) { focusedKey = row.key; onFocusList(l.key) } },
                         ) {
                             // In a folder, just the group's own name (the folder row says the rest).
                             OneLine(if (row.inFolder) l.favGroup?.name ?: l.title else l.title,
                                 scroll = LocalContentColor.current == Tuner.Navy, fontSize = 17.sp, modifier = Modifier.weight(1f))
-                            Text("${l.channels.size}", fontSize = 14.sp, color = Tuner.Muted)
+                            Text("${l.channels.size}", fontSize = 14.sp, color = inRow(Tuner.Muted))
                         }
                     }
                 }
@@ -341,7 +343,7 @@ private fun ChannelColumn(
                         if (on != null) ProgressBar(on.progress(nowS), Modifier.fillMaxWidth(0.6f).padding(top = 2.dp), color = if (focused) Tuner.Navy else Tuner.Gold)
                     }
                 }
-                if (ch.id in favouriteIds) Text("★", fontSize = 16.sp, color = Tuner.Gold)
+                if (ch.id in favouriteIds) Text("★", fontSize = 16.sp, color = inRow(Tuner.Gold))
                 if (ch.id == current?.id) Text("  ▶", fontSize = 14.sp)
             }
         }

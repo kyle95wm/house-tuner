@@ -3,19 +3,9 @@ package io.github.kyle95wm.housetuner.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.darkColorScheme
-
-object Tuner {
-    val Navy = Color(0xFF14213D)
-    val Gold = Color(0xFFFCA311)
-    val Panel = Color(0xF20E1320)       // overlay panels, slightly see-through
-    val PanelSolid = Color(0xFF0E1320)
-    val Row = Color(0xFF1C2438)
-    val Text = Color(0xFFE6E9EF)
-    val Muted = Color(0xFF8B94A7)
-    val Error = Color(0xFFF87171)
-}
 
 @Composable
 fun TunerTheme(content: @Composable () -> Unit) {
@@ -25,7 +15,12 @@ fun TunerTheme(content: @Composable () -> Unit) {
     )
 }
 
-/** Row colours: navy-grey when idle, gold with navy text when focused. */
+/** [idle] for text in a row, except on the highlight, where greys and the highlight's own colour
+ *  vanish: dark there, like the row's other text. */
+@Composable
+internal fun inRow(idle: Color) = if (LocalContentColor.current == Tuner.Navy) Tuner.Navy else idle
+
+/** Row colours: clear when idle, the highlight with dark text when focused (Palette.kt). */
 @Composable
 fun rowColors() = ClickableSurfaceDefaults.colors(
     containerColor = Color.Transparent,
