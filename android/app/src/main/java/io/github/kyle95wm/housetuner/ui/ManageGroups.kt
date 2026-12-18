@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.ClickableSurfaceDefaults
+import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
@@ -129,6 +130,7 @@ fun GroupChannelsOverlay(
     BackHandler(onBack = onClose)
     val group = index.lineup.favourites.firstOrNull { it.id == groupId }
     val channels = group?.channelIds.orEmpty().mapNotNull { index.channelsById[it] }
+    val providers = remember(index, groupId) { index.providerLabels(group) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(40); runCatching { first.requestFocus() } }
 
@@ -153,7 +155,11 @@ fun GroupChannelsOverlay(
                             height = 44,
                             modifier = Modifier.weight(1f).then(if (i == 0) Modifier.focusRequester(first) else Modifier),
                         ) {
-                            Text(ch.name, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(ch.name, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            providers[ch.id]?.let {
+                                Text(it, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(start = 12.dp),
+                                    color = if (LocalContentColor.current == Tuner.Navy) Tuner.Navy else Tuner.Muted)
+                            }
                         }
                         if (i > 0) IconButton("↑", { onMove(group, ch, -1) }) else Spacer(Modifier.width(48.dp))
                         if (i < channels.size - 1) IconButton("↓", { onMove(group, ch, 1) }) else Spacer(Modifier.width(48.dp))

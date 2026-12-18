@@ -265,6 +265,8 @@ private fun ChannelColumn(
     takeFocus: Boolean = true,
     /** "On other TVs": who is on each channel, shown under its name. */
     watchers: Map<Int, String> = emptyMap(),
+    /** Favourites from any provider: whose each channel is, shown under its name. */
+    providers: Map<Int, String> = emptyMap(),
 ) {
     val channels = list?.channels.orEmpty()
     val state = rememberLazyListState()
@@ -319,13 +321,14 @@ private fun ChannelColumn(
                     Spacer(Modifier.width(12.dp))
                 }
                 val who = watchers[ch.id]
-                if (who == null) {
+                val under = who ?: providers[ch.id]
+                if (under == null) {
                     OneLine(ch.name, scroll = LocalContentColor.current == Tuner.Navy, fontSize = 18.sp, modifier = Modifier.weight(1f))
                 } else {
                     val focused = LocalContentColor.current == Tuner.Navy
                     Column(Modifier.weight(1f)) {
                         OneLine(ch.name, scroll = focused, fontSize = 17.sp)
-                        Text(who, fontSize = 13.sp, color = if (focused) Tuner.Navy else Tuner.Gold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(under, fontSize = 13.sp, color = if (focused) Tuner.Navy else if (who != null) Tuner.Gold else Tuner.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (showNow) {
@@ -416,6 +419,7 @@ fun ChannelDrawer(
                     onEmpty = { if (groups) { inChannels = false; refocusGroups++ } else { groups = true; focusedGroup = key } },
                     takeFocus = !groups || inChannels,
                     watchers = if (list?.key == WATCHING_KEY) index.watchersById else emptyMap(),
+                    providers = remember(index, list?.key) { index.providerLabels(list?.favGroup) },
                 )
             }
         }

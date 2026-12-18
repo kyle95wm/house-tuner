@@ -66,6 +66,16 @@ class LineupIndex(val lineup: Lineup, val watching: List<Watching> = emptyList()
 
     fun providerName(ch: Channel): String = providersById[ch.sourceId]?.name.orEmpty()
 
+    /**
+     * Whose each channel is, by channel id, for a favourites list that can hold any
+     * provider's channels. Empty for one provider's list (its name already says), and
+     * when there's only one provider.
+     */
+    fun providerLabels(group: FavGroup?): Map<Int, String> =
+        if (group == null || group.sourceId != null || lineup.providers.size < 2) emptyMap()
+        else group.channelIds.mapNotNull { channelsById[it] }
+            .associate { it.id to providerName(it) }.filterValues { it.isNotBlank() }
+
     /** Each channel's own category (the first its provider puts it in), by channel id. */
     private val categoryByChannel: Map<Int, ChannelList> = buildMap {
         for (p in lineup.providers) for (c in p.categories) {
