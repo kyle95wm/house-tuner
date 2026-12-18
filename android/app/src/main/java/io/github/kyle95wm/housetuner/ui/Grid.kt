@@ -101,10 +101,10 @@ fun GridOverlay(
     /** Back: by default closes the grid (MainScreen makes it "Back twice to exit"). */
     onBack: () -> Unit = onClose,
 ) {
-    // Back slides out the categories drawer, to switch list; with it out, Back (twice) is [onBack].
+    // Back returns to what's on now, if the highlight is elsewhere; then it slides out the
+    // categories drawer, to switch list; with that out, Back (twice) is [onBack].
     var drawer by remember { mutableStateOf(false) }
     var chosenKey by remember { mutableStateOf<String?>(null) } // picked in the drawer
-    BackHandler { if (drawer) onBack() else drawer = true }
     // Keyed on the lineup: "On other TVs" changing mustn't move the grid.
     val list: ChannelList? = remember(index.lineup, listKey, current?.id, chosenKey) {
         chosenKey?.let { index.listsByKey[it] }
@@ -150,15 +150,33 @@ fun GridOverlay(
     fun rowCells(i: Int): List<Cell> = channels.getOrNull(i)?.let { cells(it, winStart - 12 * 3600, winEnd + 12 * 3600) }.orEmpty()
 
     // The highlighted cell: the one starting at focusStart in this row, else the one at the anchor time.
+    fun cellAt(t: Long): Cell? {
+        val cs = rowCells(row)
+        return cs.firstOrNull { it.programme != null && t >= it.start && t < it.stop }
+            ?: cs.firstOrNull { it.programme == null }?.let { Cell(winStart, winEnd, null) }
+            ?: cs.minByOrNull { kotlin.math.abs(it.start - t) }
+    }
+
     fun focused(): Cell? {
         @Suppress("UNUSED_EXPRESSION") version // re-read when data arrives
-        val cs = rowCells(row)
         val fs = focusStart
-        return cs.firstOrNull { fs != null && it.start == fs && it.programme != null }
-            ?: cs.firstOrNull { it.programme != null && anchor >= it.start && anchor < it.stop }
-            ?: cs.firstOrNull { it.programme == null }?.let { Cell(winStart, winEnd, null) }
-            ?: cs.minByOrNull { kotlin.math.abs(it.start - anchor) }
+        return rowCells(row).firstOrNull { fs != null && it.start == fs && it.programme != null } ?: cellAt(anchor)
     }
+
+    /** Back to what's on now on the highlighted channel. False if the highlight is already there. */
+    fun returnToNow(): Boolean {
+        val now = System.currentTimeMillis() / 1000
+        val f = focused()
+        if (f?.programme?.isOn(now) == true) return false
+        // Nothing on now in this channel's guide: the nearest programme counts, so Back never gets stuck.
+        if (now in winStart until winStart + GridLayout.WINDOW_S && f?.start == cellAt(now)?.start) return false
+        winStart = floorStep(now)
+        anchor = now
+        focusStart = null
+        return true
+    }
+
+    BackHandler { if (drawer) onBack() else if (!returnToNow()) drawer = true }
 
     fun show(t: Long) {
         // Keep [t] on screen: scroll the window in 30-minute steps.

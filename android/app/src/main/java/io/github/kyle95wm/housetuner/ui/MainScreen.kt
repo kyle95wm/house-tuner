@@ -111,6 +111,7 @@ fun MainScreen(vm: AppViewModel) {
     var overlay by remember { mutableStateOf<Overlay>(Overlay.None) }
     var okOpenedHud by remember { mutableStateOf(false) }
     var okHoldDone by remember { mutableStateOf(false) } // this OK press was held: went to live
+    var backHoldDone by remember { mutableStateOf(false) } // this Back press was held: went full screen
     var bannerVisible by remember { mutableStateOf(false) }
     var recentOpen by remember { mutableStateOf(false) } // HUD collapsed to recent channels
     var transportOpen by remember { mutableStateOf(false) }
@@ -195,7 +196,20 @@ fun MainScreen(vm: AppViewModel) {
                 // Compose would spend the first Back press moving focus out of the focused item;
                 // send Back straight to the open screen's Back handler instead.
                 if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
-                    if (ev.type == KeyEventType.KeyUp) (activity as? ComponentActivity)?.onBackPressedDispatcher?.onBackPressed()
+                    val e = ev.nativeKeyEvent
+                    if (ev.type == KeyEventType.KeyUp) {
+                        // Letting go after a hold does nothing more.
+                        if (!backHoldDone) (activity as? ComponentActivity)?.onBackPressedDispatcher?.onBackPressed()
+                        backHoldDone = false
+                    } else if (e.repeatCount == 0) {
+                        backHoldDone = false
+                    } else if (!backHoldDone && overlay != Overlay.None && takeover == null && !updateDialog &&
+                        (e.isLongPress || e.eventTime - e.downTime >= OK_HOLD_MS)
+                    ) {
+                        // Held with the guide or anything else open: straight to full screen.
+                        backHoldDone = true
+                        close()
+                    }
                     return@onPreviewKeyEvent true
                 }
                 if (overlay != Overlay.None && ev.type == KeyEventType.KeyDown) {
