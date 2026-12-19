@@ -498,6 +498,53 @@ def test_send_to_a_tv_that_isnt_listening_and_unsend(web, started, no_listeners)
     assert web.get("/api/v1/devices/listen?wait=0", headers={"Authorization": "Bearer nope"}).status_code == 401
 
 
+# ---- all streams in use: send the channel to a TV that has one ---------------------------
+
+def play_on(c, device_id, external_id="102"):
+    return c.post(f"/watch/api/tvs/{device_id}/play", json={"channel_id": channel_id(external_id)}, headers={"X-CSRF": c.csrf})
+
+
+def test_when_full_the_channel_can_go_to_the_tv_using_the_stream(web, started, no_listeners):
+    tv = pair(web, 7, "Living Room", 90)  # a higher priority than the browser's
+    assert tune(web, tv, "101").status_code == 200
+    [x] = wtune(web, "102").json()["in_use"]
+    assert "send_to" not in x  # not open on House Tuner
+    listen(web, tv)
+    r = wtune(web, "102")
+    assert r.status_code == 409
+    [x] = r.json()["in_use"]
+    assert x["can_take_over"] is False and x["send_to"]
+    assert play_on(web, x["send_to"]).status_code == 200
+    cmd = listen(web, tv)
+    assert cmd == {"type": "play", "channel_id": channel_id("102"), "takeover_lease_id": None, "from": "Owner · a browser"}
+    assert tune(web, tv, "102").status_code == 200  # on the stream it already had
+    [t] = web.get("/watch/api/tvs").json()["tvs"]
+    assert t["id"] == x["send_to"] and t["channel_id"] == channel_id("102")
+
+
+def test_a_past_programme_isnt_offered_to_the_tv(web, started, no_listeners, monkeypatch):
+    from app.web import watch
+    monkeypatch.setattr(watch, "catchup_url", lambda *a: "http://provider.test/past.ts")
+    tv = pair(web, 7, "Living Room", 50)
+    tune(web, tv, "101")
+    listen(web, tv)
+    r = wtune(web, "102", catchup_start=1_700_000_000, catchup_end=1_700_003_600)
+    assert r.status_code == 409 and "send_to" not in r.json()["in_use"][0]
+
+
+
+
+def test_playing_on_a_tv_checks_who_asks_and_the_tv(web, started, no_listeners):
+    tv = pair(web, 7, "Living Room", 50)
+    listen(web, tv)
+    device_id = web.get("/watch/api/tvs").json()["tvs"][0]["id"]
+    assert web.post(f"/watch/api/tvs/{device_id}/play", json={"channel_id": channel_id("102")}).status_code in (400, 403)  # no CSRF
+    assert play_on(web, "nope").json()["detail"]["reason"] == "not_on_tv"
+    no_listeners._tvs.clear()
+    r = play_on(web, device_id)
+    assert r.status_code == 409 and r.json()["detail"]["reason"] == "not_listening"
+
+
 def test_a_failed_stream_says_why(web, started):
     lease = wtune(web).json()["lease_id"]
     # The stream gave up and removed itself; the page still learns the reason.

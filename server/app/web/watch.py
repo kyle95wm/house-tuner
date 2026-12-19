@@ -588,6 +588,26 @@ def _in_use(leases: list[Lease], viewer_priority: int) -> list[dict]:
     return tv_in_use(leases, viewer_priority)
 
 
+def _tv_can_play(s: Session, tv: Device | None, ch: SourceChannel) -> bool:
+    """A TV (not a browser) that has this channel in its lineup."""
+    return (tv is not None and tv.status == "approved" and tv.model != WEB_MODEL
+            and s.scalar(visible_channels_stmt(tv.user_id).where(SourceChannel.id == ch.id)) is not None)
+
+
+def _with_tvs(s: Session, ch: SourceChannel, entries: list[dict], leases: list[Lease]) -> list[dict]:
+    """Mark the streams whose TV could play [ch] itself ("send_to": its id): it has
+    House Tuner open, and changing its channel frees the stream it needs."""
+    holders = {x.id: x.device_id for x in leases}
+    listening = remote.listening()
+    src = ch.source
+    for e in entries:
+        tv_id = holders[e["lease_id"]]
+        if (tv_id in listening and slots.can_switch(src.id, src.max_streams, tv_id)
+                and _tv_can_play(s, s.get(Device, tv_id), ch)):
+            e["send_to"] = tv_id
+    return entries
+
+
 @router.post("/api/tune")
 def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
     _check_csrf(request)
@@ -650,7 +670,7 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
         slots.note_full(src.id, src.name, holder_name)
         return _json({"reason": "full", "source": src.name,
                       "max_streams": slots.capacity(src.id, src.max_streams) or src.max_streams,
-                      "in_use": _in_use(e.in_use, device.priority)}, v, 409)
+                      "in_use": _with_tvs(s, ch, _in_use(e.in_use, device.priority), e.in_use)}, v, 409)
     except TakeoverRefused as e:
         return _json({"reason": "lower_priority", "device": str(e)}, v, 403)
     except reconcile.ProviderDown as e:
@@ -852,12 +872,36 @@ def tvs(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
         if d.model == WEB_MODEL:
             continue
         playing = slots.for_device(d.id)
-        out.append({"id": d.id, "name": d.name or "A TV", "playing": playing.channel_name if playing else None})
+        out.append({"id": d.id, "name": d.name or "A TV", "playing": playing.channel_name if playing else None,
+                    # The channel it was asked for, if it's playing that from another provider.
+                    "channel_id": (playing.asked_channel_id or playing.channel_id) if playing else None})
     return _json({"tvs": out}, v)
 
 
 class SendIn(BaseModel):
     device_id: str = Field(max_length=80)
+
+
+class PlayOnIn(BaseModel):
+    channel_id: int
+
+
+@router.post("/api/tvs/{device_id}/play")
+async def play_on_tv(device_id: str, body: PlayOnIn, request: Request, v: Viewer = Depends(viewer),
+                     s: Session = Depends(get_session)):
+    """All streams in use: a TV that has one changes to this channel itself, so nothing is
+    taken over and nothing plays here. The page watches /api/tvs to see it happen."""
+    _check_csrf(request)
+    ch = s.scalar(visible_channels_stmt(v.device.user_id).where(SourceChannel.id == body.channel_id))
+    if ch is None:
+        raise HTTPException(404, {"reason": "no_such_channel"})
+    if not _tv_can_play(s, s.get(Device, device_id), ch):
+        raise HTTPException(409, {"reason": "not_on_tv", "message": "That TV doesn't get this channel."})
+    if not remote.send(device_id, {"type": "play", "channel_id": ch.id, "takeover_lease_id": None,
+                                   "from": v.device.name or "a browser"}):
+        raise HTTPException(409, {"reason": "not_listening", "message": "That TV isn't open on House Tuner any more."})
+    log.info("%s: asking a TV to play %s (all streams in use)", v.device.name, ch.name)
+    return _json({"ok": True, "wait_s": remote.COMMAND_TTL_S}, v)
 
 
 @router.post("/api/streams/{lease_id}/send")

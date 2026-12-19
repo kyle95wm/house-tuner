@@ -1160,18 +1160,27 @@
     ul.innerHTML = "";
     for (const x of data.in_use || []) {
       const li = document.createElement("li");
-      li.innerHTML = `<span>${esc(x.device)}<br><span class="muted">${esc(x.channel)}</span></span>`;
+      li.innerHTML = `<span>${esc(x.device)}<br><span class="muted">${esc(x.channel)}</span></span><span class="choices"></span>`;
+      const choices = li.lastElementChild;
       if (x.can_take_over) {
         const b = document.createElement("button");
         b.className = "primary";
         b.textContent = "Take over";
         b.onclick = () => { $("busy").hidden = true; tune(ch, x.lease_id, false, catchup); };
-        li.append(b);
+        choices.append(b);
       } else {
-        li.insertAdjacentHTML("beforeend", '<span class="muted">(higher priority)</span>');
+        choices.innerHTML = '<span class="muted">(higher priority)</span>';
+      }
+      if (x.send_to) {
+        const b = document.createElement("button");
+        b.textContent = "Send to this TV";
+        b.onclick = () => { $("busy").hidden = true; playOn({ id: x.send_to, name: x.device }, ch); };
+        choices.append(b);
       }
       ul.append(li);
     }
+    const canSend = (data.in_use || []).some((x) => x.send_to);
+    $("busy-send").textContent = canSend ? `Take over plays ${ch.name} here. Send to this TV plays it on that TV instead of what's on there.` : "";
     $("busy").hidden = false;
     show(`All of ${esc(data.source)}'s streams are in use.`);
   }
@@ -1335,6 +1344,34 @@
         status(`${tv.name} didn't pick it up. Still playing here.`);
       }, 15000),
     };
+  }
+
+  // All streams in use: the TV changes to [ch] on the stream it already has. Nothing plays
+  // here, so there's no heartbeat to say it worked: ask what the TV is playing.
+  async function playOn(tv, ch) {
+    endSending();
+    const mine = sending = {};
+    const again = (text, label) => {
+      endSending();
+      show(`${text}<br><button id="again">${label}</button>`);
+      $("again").onclick = () => tune(ch);
+    };
+    loading(`Sending to ${tv.name}…`);
+    let code, data;
+    try {
+      ({ status: code, data } = await api(`/watch/api/tvs/${encodeURIComponent(tv.id)}/play`, {
+        method: "POST", body: JSON.stringify({ channel_id: ch.id }),
+      }));
+    } catch (_) { code = 0; data = {}; }
+    if (sending !== mine) return; // picked something else meanwhile
+    if (code !== 200) { again(esc(data.message || `Couldn't send to ${tv.name}.`), "Try again"); return; }
+    mine.fast = setInterval(async () => {
+      let r;
+      try { r = await api("/watch/api/tvs"); } catch (_) { return; }
+      if (sending !== mine || r.status !== 200) return;
+      if (r.data.tvs.some((t) => t.id === tv.id && t.channel_id === ch.id)) again(`Playing on ${esc(tv.name)}.`, "Watch here");
+    }, 1000);
+    mine.giveUp = setTimeout(() => again(`${esc(tv.name)} didn't switch to ${esc(ch.name)}.`, "Try again"), data.wait_s * 1000);
   }
 
   sendBtn.onclick = openTvs;

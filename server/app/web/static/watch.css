@@ -95,6 +95,7 @@ select, input { background: var(--input); border: 1px solid var(--line); border-
 .dialog-box ul { list-style: none; padding: 0; margin: 12px 0; }
 .dialog-box li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); }
 .dialog-box li .muted { color: var(--muted); font-size: 13px; }
+.dialog-box .choices { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
 
 /* The guide: in the channel list's place, wider; the picture stays playing on the left. */
 body.guide-open .layout { grid-template-columns: minmax(300px, 30%) 1fr; }

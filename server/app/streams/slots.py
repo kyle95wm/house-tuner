@@ -202,6 +202,14 @@ class SlotManager:
             in_use = [x for x in self._active.values() if x.source_id == source_id and x.device_id != device_id]
             return self.connections(in_use) + 1 >= self.capacity(source_id, max_streams)
 
+    def can_switch(self, source_id: int, max_streams: int, device_id: str) -> bool:
+        """Could this TV change to any channel on this provider now? Counted as acquire()
+        counts: its own stream frees up."""
+        with self._lock:
+            self._prune()
+            in_use = [x for x in self._active.values() if x.source_id == source_id and x.device_id != device_id]
+            return self.connections(in_use) < self.capacity(source_id, max_streams)
+
     def acquire(
         self,
         *,
