@@ -44,10 +44,11 @@ def _pair(a: int, b: int) -> tuple[int, int]:
 WHY = {0: "linked by hand", 1: "same name and guide", 2: "same name", 3: "same guide"}
 
 
-def linked(s: Session, ch: SourceChannel, limit: int = 20) -> list[tuple[SourceChannel, str]]:
+def linked(s: Session, ch: SourceChannel, limit: int = 20, *, sources: frozenset[int] | None) -> list[tuple[SourceChannel, str]]:
     """The same channel on other enabled providers, closest match first: linked by hand,
     then same name and guide, same name, same guide. Hidden channels count (a category
-    hidden on the TVs still streams fine)."""
+    hidden on the TVs still streams fine). [sources]: only on these (what the viewer gets,
+    lineup.source_ids_for); None for the admin pages: on any."""
     manual = s.execute(
         select(ChannelLink.a_id, ChannelLink.b_id, ChannelLink.kind).where(
             or_(ChannelLink.a_id == ch.id, ChannelLink.b_id == ch.id)
@@ -65,6 +66,7 @@ def linked(s: Session, ch: SourceChannel, limit: int = 20) -> list[tuple[SourceC
         conds.append(SourceChannel.id.in_(added))
     if not conds:
         return []
+    among = [] if sources is None else [SourceChannel.source_id.in_(sources)]
     rows = s.scalars(
         select(SourceChannel)
         .join(Source, Source.id == SourceChannel.source_id)
@@ -73,6 +75,7 @@ def linked(s: Session, ch: SourceChannel, limit: int = 20) -> list[tuple[SourceC
             SourceChannel.present,
             SourceChannel.source_id != ch.source_id,
             or_(*conds),
+            *among,
         )
         .options(selectinload(SourceChannel.source))
         .limit(200)

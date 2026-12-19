@@ -52,7 +52,7 @@
 <p class="muted">Priority decides stream takeovers: a TV can take a stream from a TV or browser with the same or lower priority.</p>
 {% if not approved %}<p class="muted">No TVs approved yet.</p>{% else %}
 <table>
-  <tr><th>Name</th><th>Priority</th><th title="Whose favourites and groups the TV shows. Someone's own lists replace the household's on their TVs; owners see and manage everyone's on the Favourites page.">Lists</th><th title="Install app updates by itself: while the app is closed (checked about once an hour, so overnight in standby), or when nothing is playing. Works with Shizuku (Shield), or on Android 12+ once the TV has installed one update from inside the app; otherwise the TV offers updates as usual. The line under the box is what the TV reports (app 0.9.7+).">Auto-update</th><th>Model</th><th>Android</th><th>App</th><th>Watching</th><th>Last seen</th><th>IP</th><th></th></tr>
+  <tr><th>Name</th><th>Priority</th><th title="Whose TV it is. Someone's TV shows their own favourites instead of the household's, and gets any sources that are only for them as well as the household's (Sources page).">Whose</th><th title="Install app updates by itself: while the app is closed (checked about once an hour, so overnight in standby), or when nothing is playing. Works with Shizuku (Shield), or on Android 12+ once the TV has installed one update from inside the app; otherwise the TV offers updates as usual. The line under the box is what the TV reports (app 0.9.7+).">Auto-update</th><th>Model</th><th>Android</th><th>App</th><th>Watching</th><th>Last seen</th><th>IP</th><th></th></tr>
   {% for d in approved %}
   <tr>
     <td><input name="name" value="{{ d.name }}" form="dev-{{ loop.index }}"></td>
@@ -60,7 +60,7 @@
     <td><select name="user_id" form="dev-{{ loop.index }}">
       <option value="">Household</option>
       {% for u in people %}<option value="{{ u.id }}"{% if d.user_id == u.id %} selected{% endif %}>{{ u.display }}{% if me and u.id == me.id %} (you){% endif %}{% if u.id not in with_lists %}{% if 'owner' in perms or (me and u.id == me.id) %} — no lists yet; {{ 'they start empty' if household_empty else "they start as a copy of Household" }}{% else %} — no lists yet; an owner can give them some{% endif %}{% endif %}</option>{% endfor %}
-    </select></td>
+    </select>{% if d.user_id in own_sources %}<br><span class="small muted">also gets {{ own_sources[d.user_id]|join(', ') }}</span>{% endif %}</td>
     <td><input type="checkbox" name="auto_update" value="on" form="dev-{{ loop.index }}"{% if d.auto_update %} checked{% endif %} title="Install app updates by itself when nothing is playing">
       {% set su = silent_update_labels.get(d.silent_update) %}
       {% if su %}<br><span class="small {{ 'ok-text' if su[0] == 'ok' else ('warn-text' if su[0] == 'warn' else 'muted') }}" title="{{ su[2] }}">{{ su[1] }}</span>
@@ -94,7 +94,7 @@
   <tr>
     <td><input name="name" value="{{ d.name }}" form="dev-{{ loop.index }}"></td>
     <td><input type="number" name="priority" value="{{ d.priority }}" min="0" max="100" class="short" form="dev-{{ loop.index }}"></td>
-    <td class="small">{% if d.user_id in with_lists %}{% if me and d.user_id == me.id %}Yours{% else %}{{ names[d.user_id] }}'s{% endif %}{% else %}Household{% endif %}</td>
+    <td class="small">{% if d.user_id in with_lists %}{% if me and d.user_id == me.id %}Yours{% else %}{{ names[d.user_id] }}'s{% endif %}{% else %}Household{% endif %}{% if d.user_id in own_sources %}<br><span class="muted">also gets {{ own_sources[d.user_id]|join(', ') }}</span>{% endif %}</td>
     <td>{{ d.app_version or '—' }}</td>
     {{ watching_cell(d, "/admin/devices?show=browsers") }}
     <td class="small">{{ d.last_seen_at|local_time if d.last_seen_at else 'never' }}</td>

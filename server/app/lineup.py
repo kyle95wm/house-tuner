@@ -4,6 +4,11 @@ Favourites are the household's, or an account's own: a TV assigned to an account
 has its own lists shows only those (see lists_owner); "owner" below is that account's
 user id, or None for the household.
 
+Sources are the household's, or only some accounts' (Source.household): a TV or browser
+gets the household's and its own account's. Anything that shows or plays channels for
+someone goes through visible_channels_stmt or available, with their user id (None for a
+TV that's the household's). all_channels_stmt is for the admin pages.
+
 Order on a TV, top to bottom:
   1. Favourites (global, any provider)
   2. Custom favourite groups, each tied to one provider ("Provider A · Sports")
@@ -12,12 +17,12 @@ Order on a TV, top to bottom:
 
 from __future__ import annotations
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from . import nightmode
 from .db import bump_lineup_version, get_setting
-from .models import Device, FavGroup, FavGroupChannel, Source, SourceCategory, SourceChannel, User
+from .models import Device, FavGroup, FavGroupChannel, Source, SourceAccount, SourceCategory, SourceChannel, User
 
 HOUSEHOLD_MAIN = "favourites"
 
@@ -26,8 +31,45 @@ class FavouriteError(Exception):
     """A favourites change that isn't allowed; the message is shown to the user."""
 
 
-def visible_channels_stmt():
-    """Channels a TV may see: enabled source, still listed, not excluded, category included."""
+def available(user_id: int | None):
+    """SQL condition: sources [user_id]'s TVs and browsers get (None: the household's TVs)."""
+    if user_id is None:
+        return Source.household.is_(True)
+    theirs = select(SourceAccount.source_id).where(SourceAccount.user_id == user_id)
+    return or_(Source.household.is_(True), Source.id.in_(theirs))
+
+
+def source_ids_for(s: Session, user_id: int | None) -> frozenset[int]:
+    """The enabled sources [user_id]'s TVs and browsers get."""
+    return frozenset(s.scalars(select(Source.id).where(Source.enabled.is_(True), available(user_id))))
+
+
+def source_accounts(s: Session) -> dict[int, list[User]]:
+    """For each source that's only for some accounts, those accounts (possibly none)."""
+    out: dict[int, list[User]] = {i: [] for i in s.scalars(select(Source.id).where(Source.household.is_(False)))}
+    for sid, user in s.execute(
+        select(SourceAccount.source_id, User).join(User, User.id == SourceAccount.user_id)
+        .order_by(User.name, User.username)
+    ):
+        if sid in out:
+            out[sid].append(user)
+    return out
+
+
+def has_own_sources(s: Session, user_id: int | None) -> bool:
+    """Whether an account gets any source the rest of the household doesn't."""
+    return user_id is not None and s.scalar(
+        select(Source.id).join(SourceAccount, SourceAccount.source_id == Source.id)
+        .where(Source.household.is_(False), SourceAccount.user_id == user_id).limit(1)) is not None
+
+
+def visible_channels_stmt(user_id: int | None):
+    """Channels [user_id]'s TVs and browsers may see (None: the household's TVs)."""
+    return all_channels_stmt().where(available(user_id))
+
+
+def all_channels_stmt():
+    """Channels on anyone's TVs: enabled source, still listed, not excluded, category included."""
     return (
         select(SourceChannel)
         .join(Source, SourceChannel.source_id == Source.id)
@@ -80,6 +122,11 @@ def accounts_with_lists(s: Session) -> list[User]:
     return list(s.scalars(select(User).where(User.id.in_(ids)).order_by(User.name, User.username)))
 
 
+def _gets(s: Session, source: Source, user_id: int | None) -> bool:
+    """Whether [user_id]'s TVs get [source] (None: the household's TVs)."""
+    return source.household or (user_id is not None and s.get(SourceAccount, (source.id, user_id)) is not None)
+
+
 def ensure_own_lists(s: Session, user_id: int, copy_household: bool = True) -> bool:
     """Give an account its own lists (its main Favourites list), started as a copy of the
     household's groups, folders and channels unless [copy_household] is off. Returns
@@ -90,19 +137,27 @@ def ensure_own_lists(s: Session, user_id: int, copy_household: bool = True) -> b
     s.add(main)
     if copy_household:
         copies: dict[int, FavGroup] = {}
-        for g in ordered_fav_groups(s, None):
+        # Not the groups and channels of sources this account doesn't get.
+        groups = [g for g in ordered_fav_groups(s, None) if g.source is None or _gets(s, g.source, user_id)]
+        theirs = set(s.scalars(
+            select(FavGroupChannel.channel_id).join(FavGroup, FavGroup.id == FavGroupChannel.group_id)
+            .join(SourceChannel, SourceChannel.id == FavGroupChannel.channel_id)
+            .join(Source, Source.id == SourceChannel.source_id)
+            .where(FavGroup.user_id.is_(None), available(user_id))))
+        for g in groups:
             c = main if g.builtin else FavGroup(
                 name=g.name, source_id=g.source_id, sort=g.sort, folder=g.folder, user_id=user_id)
             if c is not main:
                 s.add(c)
             copies[g.id] = c
         s.flush()
-        for g in ordered_fav_groups(s, None):
+        for g in groups:
             c = copies[g.id]
             if g.parent_id in copies:
                 c.parent_id = copies[g.parent_id].id
             for m in g.members:
-                s.add(FavGroupChannel(group_id=c.id, channel_id=m.channel_id, sort=m.sort))
+                if m.channel_id in theirs:
+                    s.add(FavGroupChannel(group_id=c.id, channel_id=m.channel_id, sort=m.sort))
     s.flush()
     bump_lineup_version(s)
     return True
@@ -110,30 +165,32 @@ def ensure_own_lists(s: Session, user_id: int, copy_household: bool = True) -> b
 
 def clear_household_lists(s: Session) -> None:
     """Empty the household's lists: every group and folder goes, and the main Favourites
-    list is emptied (it always stays). Used to move them to an account."""
-    groups = ordered_fav_groups(s, None)
+    list is emptied (it always stays). Used to move them to an account. What's from a
+    source only some accounts get stays: no TV shows it, and it may not have been moved."""
+    groups = [g for g in ordered_fav_groups(s, None) if g.source is None or g.source.household]
     for g in groups:
         g.parent_id = None
     s.flush()
     for g in groups:
         if g.builtin:
-            g.members.clear()
+            g.members[:] = [m for m in g.members if not m.channel.source.household]
         else:
             s.delete(g)
     bump_lineup_version(s)
 
 
 def remove_own_lists(s: Session, user_id: int) -> int:
-    """Delete an account's own lists; its TVs go back to the household's. Returns how many
-    lists went."""
+    """Delete an account's own lists; its TVs go back to the household's (but stay its TVs
+    if it has sources of its own, so they keep those). Returns how many lists went."""
     groups = s.scalars(select(FavGroup).where(FavGroup.user_id == user_id)).all()
     for g in groups:
         g.parent_id = None
     s.flush()
     for g in groups:
         s.delete(g)
-    for d in s.scalars(select(Device).where(Device.user_id == user_id, ~Device.id.like("web-%"))):
-        d.user_id = None
+    if not has_own_sources(s, user_id):
+        for d in s.scalars(select(Device).where(Device.user_id == user_id, ~Device.id.like("web-%"))):
+            d.user_id = None
     bump_lineup_version(s)
     return len(groups)
 
@@ -201,7 +258,8 @@ def create_fav_group(s: Session, name: str, source_id: int, owner: int | None = 
     name = name.strip()
     if not name:
         raise FavouriteError("Give the group a name.")
-    if s.get(Source, source_id) is None:
+    src = s.get(Source, source_id)
+    if src is None or not _gets(s, src, owner):
         raise FavouriteError("Choose which provider the group is for.")
     g = FavGroup(name=name[:60], source_id=source_id, sort=next_fav_sort(s, source_id, owner), user_id=owner)
     s.add(g)
@@ -223,6 +281,9 @@ def set_membership(s: Session, group: FavGroup, channel_id: int, on: bool) -> bo
             raise FavouriteError("That channel no longer exists.")
         if group.source_id is not None and ch.source_id != group.source_id:
             raise FavouriteError("This group only holds channels from its own provider.")
+        if not _gets(s, ch.source, group.user_id):
+            raise FavouriteError("These lists can't hold that channel: its provider is only for some accounts. "
+                                 "Put it in an account's own lists instead.")
         max_sort = s.scalar(
             select(func.max(FavGroupChannel.sort)).where(FavGroupChannel.group_id == group.id)
         )
@@ -306,9 +367,10 @@ def next_number_start(s: Session) -> int:
     return (max(ends) // 1000 + 1) * 1000 + 1 if ends else 1
 
 
-def lineup_payload(s: Session, owner: int | None = None) -> dict:
+def lineup_payload(s: Session, owner: int | None = None, user_id: int | None = None) -> dict:
+    """The lineup for a TV of [user_id]'s (None: the household's), showing [owner]'s lists."""
     channels = s.scalars(
-        visible_channels_stmt()
+        visible_channels_stmt(user_id)
         .options(selectinload(SourceChannel.source), selectinload(SourceChannel.category).selectinload(SourceCategory.source))
         .order_by(Source.sort, Source.name, SourceChannel.position)
     ).all()
@@ -318,9 +380,10 @@ def lineup_payload(s: Session, owner: int | None = None) -> dict:
         by_category.setdefault(c.category_id, []).append(c.id)
 
     providers = []
+    sources = source_ids_for(s, user_id)
     for src in s.scalars(
         select(Source)
-        .where(Source.enabled.is_(True))
+        .where(Source.enabled.is_(True), available(user_id))
         .options(selectinload(Source.categories))
         .order_by(Source.sort, Source.name)
     ):
@@ -331,7 +394,7 @@ def lineup_payload(s: Session, owner: int | None = None) -> dict:
         ]
         providers.append({"id": src.id, "name": src.name, "categories": cats})
 
-    groups = [g for g in ordered_fav_groups(s, owner) if g.source is None or g.source.enabled]
+    groups = [g for g in ordered_fav_groups(s, owner) if g.source_id is None or g.source_id in sources]
     folder_ids = {g.id for g in groups if g.folder}
 
     def ids_of(g: FavGroup) -> list[int]:

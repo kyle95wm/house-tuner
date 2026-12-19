@@ -38,8 +38,8 @@ from ..api.epg import now_next as epg_now_next
 from ..auth import Forbidden, csrf_token, current_user
 from ..config import get_settings
 from ..db import get_session, get_setting, session_scope, set_setting
-from ..lineup import (FavouriteError, fav_label, has_own_lists, lists_owner, may_manage_lists, ordered_fav_groups,
-                      set_membership, visible_channels_stmt)
+from ..lineup import (FavouriteError, available, fav_label, has_own_lists, lists_owner, may_manage_lists, ordered_fav_groups,
+                      set_membership, source_ids_for, visible_channels_stmt)
 from ..models import Device, FavGroup, Source, SourceChannel, User, utcnow
 from ..streams import health, reconcile, remote, webplay
 from ..api.streams import _relay as relay_for, _relay_failed, ranged
@@ -323,7 +323,7 @@ def fresh_handoff(request: Request, v: Viewer = Depends(viewer), s: Session = De
 
 @router.get("/api/channel/{channel_id}")
 def one_channel(channel_id: int, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
-    c = s.scalar(visible_channels_stmt().where(SourceChannel.id == channel_id).options(selectinload(SourceChannel.source)))
+    c = s.scalar(visible_channels_stmt(v.device.user_id).where(SourceChannel.id == channel_id).options(selectinload(SourceChannel.source)))
     if c is None:
         raise HTTPException(404, {"reason": "no_such_channel"})
     return _json(_channel_json(c), v)
@@ -335,21 +335,21 @@ def one_channel(channel_id: int, v: Viewer = Depends(viewer), s: Session = Depen
 @router.get("/api/lists")
 def lists(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
     counts = dict(s.execute(
-        visible_channels_stmt().with_only_columns(SourceChannel.category_id, func.count())
+        visible_channels_stmt(v.device.user_id).with_only_columns(SourceChannel.category_id, func.count())
         .group_by(SourceChannel.category_id)
     ).all())
     providers = []
     for src in s.scalars(
-        select(Source).where(Source.enabled.is_(True)).options(selectinload(Source.categories))
+        select(Source).where(Source.enabled.is_(True), available(v.device.user_id)).options(selectinload(Source.categories))
         .order_by(Source.sort, Source.name)
     ):
         cats = [{"id": c.id, "name": c.name, "count": counts[c.id]}
                 for c in src.categories if c.present and not c.excluded and counts.get(c.id)]
         if cats:
             providers.append({"id": src.id, "name": src.name, "categories": cats})
-    visible = set(s.scalars(visible_channels_stmt().with_only_columns(SourceChannel.id)))
+    visible = set(s.scalars(visible_channels_stmt(v.device.user_id).with_only_columns(SourceChannel.id)))
     favourites = []
-    for g, label in _fav_lists(s, lists_owner(s, v.device)):
+    for g, label in _fav_lists(s, v):
         n = sum(1 for m in g.members if m.channel_id in visible)
         if n:
             favourites.append({"id": g.id, "label": label, "count": n})
@@ -357,14 +357,15 @@ def lists(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
                   "device": {"name": v.device.name, "priority": v.device.priority}}, v)
 
 
-def _fav_lists(s: Session, owner: int | None) -> list[tuple[FavGroup, str]]:
-    """One owner's lists that hold channels, in order, each with its label: a folder's
+def _fav_lists(s: Session, v: Viewer) -> list[tuple[FavGroup, str]]:
+    """The lists this browser shows that hold channels, in order, each with its label: a folder's
     groups as "Provider · Folder › Group" (folders themselves hold no channels)."""
-    groups = ordered_fav_groups(s, owner)
+    groups = ordered_fav_groups(s, lists_owner(s, v.device))
+    sources = source_ids_for(s, v.device.user_id)
     folders = {g.id: g.name for g in groups if g.folder}
     out = []
     for g in groups:
-        if (g.source is not None and not g.source.enabled) or g.folder:
+        if (g.source_id is not None and g.source_id not in sources) or g.folder:
             continue
         label = fav_label(g)
         if g.parent_id in folders:
@@ -380,8 +381,8 @@ def _fav_lists(s: Session, owner: int | None) -> list[tuple[FavGroup, str]]:
 # with the Favourites permission.
 
 
-def _visible_channel(s: Session, channel_id: int) -> SourceChannel:
-    c = s.scalar(visible_channels_stmt().where(SourceChannel.id == channel_id))
+def _visible_channel(s: Session, v: Viewer, channel_id: int) -> SourceChannel:
+    c = s.scalar(visible_channels_stmt(v.device.user_id).where(SourceChannel.id == channel_id))
     if c is None:
         raise HTTPException(404, {"reason": "no_such_channel"})
     return c
@@ -390,14 +391,16 @@ def _visible_channel(s: Session, channel_id: int) -> SourceChannel:
 def _star_lists(s: Session, v: Viewer, c: SourceChannel) -> dict:
     owner = lists_owner(s, v.device)
     lists = [{"id": g.id, "label": label, "on": any(m.channel_id == c.id for m in g.members)}
-             for g, label in _fav_lists(s, owner) if g.source_id is None or g.source_id == c.source_id]
+             for g, label in _fav_lists(s, v) if g.source_id is None or g.source_id == c.source_id]
+    if owner is None and not c.source.household:
+        lists = []  # only this account gets the channel: the household's lists can't hold it
     return {"editable": may_manage_lists(v.user, owner), "lists": lists}
 
 
 @router.get("/api/favourites/{channel_id}")
 def star(channel_id: int, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
     """The lists [channel_id] could go in, ticked where it is already."""
-    return _json(_star_lists(s, v, _visible_channel(s, channel_id)), v)
+    return _json(_star_lists(s, v, _visible_channel(s, v, channel_id)), v)
 
 
 class StarIn(BaseModel):
@@ -414,7 +417,7 @@ def set_star(group_id: int, channel_id: int, body: StarIn, request: Request,
         raise HTTPException(404, {"reason": "no_such_list"})
     if not may_manage_lists(v.user, owner):
         raise HTTPException(403, {"reason": "no_permission"})
-    c = _visible_channel(s, channel_id)
+    c = _visible_channel(s, v, channel_id)
     try:
         changed = set_membership(s, g, c.id, body.on)
     except FavouriteError as e:
@@ -442,7 +445,7 @@ def channels(
         if g is None or g.user_id != lists_owner(s, v.device):
             raise HTTPException(404, {"reason": "no_such_list"})
         order = [m.channel_id for m in g.members]
-        found = {c.id: c for c in s.scalars(visible_channels_stmt().where(SourceChannel.id.in_(order))
+        found = {c.id: c for c in s.scalars(visible_channels_stmt(v.device.user_id).where(SourceChannel.id.in_(order))
                                             .options(selectinload(SourceChannel.source)))}
         chans = [found[i] for i in order if i in found]
         # A list of one provider's channels says which in its name; the others say it on
@@ -451,7 +454,7 @@ def channels(
             return _json({"channels": [{**_channel_json(c), "provider": c.source.name} for c in chans]}, v)
     elif category is not None:
         chans = s.scalars(
-            visible_channels_stmt().where(SourceChannel.category_id == category)
+            visible_channels_stmt(v.device.user_id).where(SourceChannel.category_id == category)
             .order_by(SourceChannel.position).limit(MAX_LIST)
         ).all()
     else:
@@ -463,7 +466,7 @@ def channels(
 def watching(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
     """Live channels other devices are watching, for the "On other TVs" list."""
     return _json({"channels": [{**_channel_json(ch), "devices": names}
-                               for ch, names in others_watching(s, v.device.id)]}, v)
+                               for ch, names in others_watching(s, v.device)]}, v)
 
 
 @router.get("/api/find")
@@ -471,13 +474,13 @@ def find(q: str = Query(..., min_length=1, max_length=60), source: int | None = 
          v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
     """Channels by name or number; [source]: only that provider's (the provider filter)."""
     q = q.strip()
-    stmt = visible_channels_stmt()
+    stmt = visible_channels_stmt(v.device.user_id)
     if source is not None:
         stmt = stmt.where(SourceChannel.source_id == source)
     if q.isdigit():
         # A channel number: the source's first number plus the provider's number or position.
         n, picks = int(q), []
-        for src in s.scalars(select(Source).where(Source.enabled.is_(True))):
+        for src in s.scalars(select(Source).where(Source.enabled.is_(True), available(v.device.user_id))):
             k = n - src.number_start + 1
             if k >= 1:
                 picks.append((Source.id == src.id) & (
@@ -500,20 +503,20 @@ def find(q: str = Query(..., min_length=1, max_length=60), source: int | None = 
 
 @router.get("/api/now-next")
 def now_next(channels: str = Query(...), v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
-    return _json(epg_now_next(channels, s), v)
+    return _json(epg_now_next(channels, v.device, s), v)
 
 
 @router.get("/api/grid")
 def grid(channels: str = Query(...), start: int | None = None, end: int | None = None,
          v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
     """The guide grid's programmes, as the TVs get them (/api/v1/epg/grid)."""
-    return _json(epg_grid(channels, start, end, s), v)
+    return _json(epg_grid(channels, start, end, v.device, s), v)
 
 
 @router.get("/api/sports")
 def sports_games(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
     """The sports hub's games, as the TVs get them (/api/v1/sports)."""
-    return _json(sports.for_owner(s, lists_owner(s, v.device)), v)
+    return _json(sports.for_owner(s, lists_owner(s, v.device), v.device.user_id), v)
 
 
 class TeamIn(BaseModel):
@@ -590,7 +593,7 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
     _check_csrf(request)
     if standby.is_standby() and standby.primary_up():
         raise HTTPException(503, {"reason": "standby"})
-    ch = s.scalar(visible_channels_stmt().where(SourceChannel.id == body.channel_id)
+    ch = s.scalar(visible_channels_stmt(v.device.user_id).where(SourceChannel.id == body.channel_id)
                   .options(selectinload(SourceChannel.source)))
     if ch is None:
         raise HTTPException(404, {"reason": "no_such_channel"})
@@ -617,7 +620,7 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
         )
 
     src, fallback = ch.source, None
-    others = links.linked(s, ch) if not body.takeover_lease_id else []
+    others = links.linked(s, ch, sources=source_ids_for(s, v.device.user_id)) if not body.takeover_lease_id else []
     # The channel didn't play lately (here or on a TV): the same channel from another provider first.
     skip = health.avoid(ch.id, [a.id for a, _ in others]) or set()
     try:
@@ -858,13 +861,17 @@ class SendIn(BaseModel):
 
 
 @router.post("/api/streams/{lease_id}/send")
-async def send_to_tv(lease_id: str, body: SendIn, request: Request, v: Viewer = Depends(viewer)):
+async def send_to_tv(lease_id: str, body: SendIn, request: Request, v: Viewer = Depends(viewer),
+                     s: Session = Depends(get_session)):
     """Hand this stream to a TV: it tunes the same channel and takes this stream's slot
     (whatever its priority); this page stops when the TV has it (heartbeat: handed_off)."""
     _check_csrf(request)
     lease = _my_lease(lease_id, v)
     if lease.catchup_title:
         raise HTTPException(409, {"reason": "catchup", "message": "Past programmes can't be sent to a TV yet."})
+    tv = s.get(Device, body.device_id)
+    if tv is not None and lease.source_id not in source_ids_for(s, tv.user_id):
+        raise HTTPException(409, {"reason": "not_on_tv", "message": "That TV doesn't get this channel's provider."})
     if lease.handed_to and lease.handed_to != body.device_id:
         remote.cancel(lease.handed_to, lease_id)
     lease.handed_to = body.device_id
@@ -966,14 +973,14 @@ def _direct_part(request: Request, ws: webplay.WebStream, seq: int, part: int) -
 @router.get("/api/streams/{lease_id}/v.m3u8")
 async def direct_video(lease_id: str, v: Viewer = Depends(viewer)):
     ws = _direct(lease_id, v)
-    return Response(ws.segmenter.playlist(), media_type="application/vnd.apple.mpegurl",
+    return Response(webplay.with_start(ws.segmenter.playlist()), media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/streams/{lease_id}/a{n}.m3u8")
 async def direct_audio(lease_id: str, n: int, v: Viewer = Depends(viewer)):
     ws = _direct(lease_id, v)
-    return Response(ws.segmenter.playlist(part=max(1, n)), media_type="application/vnd.apple.mpegurl",
+    return Response(webplay.with_start(ws.segmenter.playlist(part=max(1, n))), media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-store"})
 
 

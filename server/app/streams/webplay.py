@@ -38,13 +38,15 @@ log = logging.getLogger("housetuner.webplay")
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
 ROOT = Path(os.environ.get("WEB_STREAMS_DIR", Path(tempfile.gettempdir()) / "housetuner-web"))
 SEGMENT_S = 2
-# Segments ready before the page starts playing, and where it starts: at the oldest of
-# them. Starting right at the newest left a phone a few seconds in hand, so the first
-# hiccup from the provider or the Wi-Fi stalled it.
-START_SEGMENTS = 3
-# ...or fewer, once they hold this much: segments end at keyframes, and on some 24/7
-# channels those are 10 s apart, so even two segments took over 20 s to arrive.
-START_SECONDS = 4.0
+# How much video the page starts with in hand, and so how far behind the newest segment it
+# plays: with less, the first hiccups from the provider or the Wi-Fi stall it. Counted in
+# seconds, not segments: those end at keyframes, so they can be 0.7 s long (three were only
+# 2 s) or 10 s (on some 24/7 channels, where one is enough).
+START_SECONDS = 6.0
+# A provider that sends no faster than real time would take 6 s to get there: this much is
+# enough, once it has waited a little longer for more.
+START_LEAST = 4.0
+START_WAIT_S = 1.0
 # s000001.ts (H.264), or init.mp4 and s000001.m4s (HEVC: Safari only plays it from fMP4).
 SEGMENT_RE = re.compile(r"^(s\d{6}\.(ts|m4s)|init\.mp4)$")
 
@@ -71,6 +73,7 @@ class WebStream:
         # How long each step of starting took (ms since started), for the log line that
         # says where a slow start went (see timeline()).
         self.marks: dict[str, int] = {}
+        self.least_at: float | None = None  # when START_LEAST was ready (monotonic)
         self.provider_was_open = False
         self.task = asyncio.create_task(self._run(), name=f"web stream {lease.id}")
 
@@ -112,8 +115,12 @@ class WebStream:
 
     def ready_to_start(self) -> bool:
         """Enough segments for the page to start with a few seconds in hand."""
-        have = self.durations()
-        return len(have) >= START_SEGMENTS or sum(have) >= START_SECONDS
+        have = sum(self.durations())
+        if have < START_LEAST:
+            return False
+        if self.least_at is None:
+            self.least_at = time.monotonic()
+        return have >= START_SECONDS or time.monotonic() - self.least_at >= START_WAIT_S
 
     def timeline(self, picture_ms: int | None = None) -> str:
         mode = "direct" if self.direct else ("ffmpeg, converting sound" if self.converting else "ffmpeg")
@@ -127,10 +134,10 @@ class WebStream:
         return self.dir / "index.m3u8"
 
     def start_playlist(self) -> str:
-        """The playlist for the page, telling it to start START_SEGMENTS back from the newest
+        """The playlist for the page, telling it to start START_SECONDS back from the newest
         segment (players only read EXT-X-START when they start). Cut every SEGMENT_S, only
         the first segment surely starts with a keyframe, so the page starts there."""
-        return with_start(self.playlist().read_text(), 0 if self.split else START_SEGMENTS)
+        return with_start(self.playlist().read_text(), None if self.split else START_SECONDS)
 
     def segments_ready(self) -> int:
         return len(self.durations())
@@ -181,7 +188,8 @@ class WebStream:
             up.touch_hls(lease.id)  # keeps this browser on the channel's segments
 
     # -- running
-    def _command(self) -> list[str]:
+    def _command(self, carry_on: bool = False) -> list[str]:
+        """[carry_on]: after the provider's connection restarted, add to the same playlist."""
         pid = self.current_pid()
         track = next((a for a in self.tracks if a.pid == pid), None)
         # Safari gets its AAC re-encoded (see the top): the providers' HE-AAC blips there.
@@ -199,6 +207,8 @@ class WebStream:
         # keyframes (the page starts at the first segment, which begins with one).
         self.split = hevc
         flags = "delete_segments+omit_endlist+temp_file" + ("+split_by_time" if hevc else "+independent_segments")
+        if carry_on:
+            flags += "+append_list+discont_start"
         segments = (
             ["-tag:v", "hvc1", "-hls_segment_type", "fmp4", "-hls_fmp4_init_filename", "init.mp4",
              "-hls_segment_filename", str(self.dir / "s%06d.m4s")]
@@ -215,7 +225,7 @@ class WebStream:
             # The first segments end at the next keyframe, so the page can start sooner (cut by
             # time, they're SEGMENT_S anyway: shorter ones would only scroll the first, with
             # the keyframe the page starts at, out of the playlist).
-            "-f", "hls", "-hls_time", str(SEGMENT_S), *([] if hevc else ["-hls_init_time", "0.5"]),
+            "-f", "hls", "-hls_time", str(SEGMENT_S), *([] if hevc or carry_on else ["-hls_init_time", "0.5"]),
             "-hls_list_size", "8",
             "-hls_flags", flags,
             *segments,
@@ -231,6 +241,10 @@ class WebStream:
         try:
             old = hub.upstreams.get((lease.source_id, lease.channel_id, lease.id))
             self.provider_was_open = old is not None and not old.task.done() and old.got_data
+            # This browser's channel before (its stream only notices within a second), and
+            # others whose leases have ended, let go first. Otherwise the provider sees one
+            # connection too many, and may end the new one.
+            hub.drop_viewers(lambda lid: lid != lease.id and not slots.is_active(lid), "ended")
             try:
                 up, viewer = await hub.join(
                     key=(lease.source_id, lease.channel_id, lease.id),
@@ -273,6 +287,20 @@ class WebStream:
                     assert self.proc.stdin is not None
                     self.proc.stdin.write(viewer.take())
                     await self.proc.stdin.drain()
+                elif viewer.closed == "restart" and hub.upstreams.get(up.key) is up:
+                    # The provider dropped the connection and the hub is opening it again:
+                    # carry on from there, in the same playlist. (The hub gives up, with
+                    # another reason, when it keeps dropping.)
+                    log.info("web stream for %s (%s): the provider's connection restarted, carrying on",
+                             lease.device_name, lease.channel_name)
+                    viewer = up.attach(lease.id)
+                    await self._stop_ffmpeg()
+                    stderr_task.cancel()
+                    self.proc = await asyncio.create_subprocess_exec(
+                        *self._command(carry_on=True), stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
+                    )
+                    stderr_task = asyncio.create_task(self._log_errors())
                 elif viewer.closed:
                     self.error = "The provider stopped sending this channel" if viewer.closed != "ended" else ""
                     return
@@ -374,7 +402,7 @@ class CatchupStream(WebStream):
         return len(self.durations()) >= CATCHUP_START_SEGMENTS
 
     def start_playlist(self) -> str:
-        return with_start(self.playlist().read_text(), 0)  # from the start of the programme
+        return with_start(self.playlist().read_text(), None)  # from the start of the programme
 
     def _command(self, url: str | None = None) -> list[str]:
         self.converting = True
@@ -506,11 +534,15 @@ def clean_up() -> None:
     shutil.rmtree(ROOT, ignore_errors=True)
 
 
-def with_start(text: str, segments: int = START_SEGMENTS) -> str:
-    """[text] with an EXT-X-START that begins [segments] segments back from the newest
-    (0: at the oldest)."""
+def with_start(text: str, seconds: float | None = START_SECONDS) -> str:
+    """[text] with an EXT-X-START that begins at the newest segment with [seconds] from its
+    start to the end (None, or not that much there: at the oldest)."""
     durations = [float(x[8:].split(",")[0]) for x in text.splitlines() if x.startswith("#EXTINF:")]
     if not durations or not text.startswith("#EXTM3U"):
         return text
-    back = sum(durations[-segments:] if segments else durations)
+    back = 0.0
+    for d in reversed(durations):
+        if seconds is not None and back >= seconds - 0.05:  # 1.98 s segments are 2 s ones
+            break
+        back += d
     return text.replace("#EXTM3U\n", f"#EXTM3U\n#EXT-X-START:TIME-OFFSET=-{back:.3f},PRECISE=YES\n", 1)

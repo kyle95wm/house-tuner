@@ -38,7 +38,7 @@ def _group(s: Session, group_id: int, device: Device) -> FavGroup:
 
 @router.get("/lineup")
 def get_lineup(device: Device = Depends(current_device), s: Session = Depends(get_session)) -> dict:
-    return lineup_payload(s, lists_owner(s, device))
+    return lineup_payload(s, lists_owner(s, device), device.user_id)
 
 
 @router.get("/lineup/version")

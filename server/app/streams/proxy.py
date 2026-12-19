@@ -738,6 +738,12 @@ class Upstream:
                 if time.monotonic() - self.connected_at > 60:
                     self.reconnects = 0
                 self.reconnects += 1
+                if self.lingering:  # (checked before the viewers are let go, below)
+                    # Nobody is watching: opening it again would only take a connection from
+                    # the channel they changed to.
+                    log.info("upstream %s dropped (%s) with nobody watching: closed", self.key, failure)
+                    self.close("idle")
+                    return
                 log.info("upstream %s dropped (%s); reconnecting", self.key, failure)
                 self.gop = None
                 self._forget_recent()

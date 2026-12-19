@@ -75,7 +75,7 @@ you can see it) and opens by itself in a few minutes. Sign in as `admin`, passwo
 
 ### 🖥️ On the server
 - **Providers:** Xtream Codes accounts, M3U playlists, and free Pluto TV and Plex, with logins that never
-  leave the server.
+  leave the server, for the whole household or only for the accounts you choose.
 - **Direct or proxy, per provider.** In proxy mode, streams go through the server, so the TVs
   never see the provider's address or login. HLS-only channels are relayed too.
 - **Stream limits done right:** each provider's stream count, heartbeats, takeovers by

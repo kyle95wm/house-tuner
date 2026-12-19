@@ -75,6 +75,34 @@ def test_a_lingering_channel_is_closed_to_make_room():
     _run(main())
 
 
+def test_a_channel_nobody_watches_is_not_opened_again_when_it_drops():
+    """The provider dropped it, perhaps to make way for the channel they changed to: opening
+    it again would cut that one off."""
+    async def main():
+        calls, drop = [], asyncio.Event()
+
+        async def stream():
+            yield PAT + PMT + IDR
+            await drop.wait()
+
+        h = ProxyHub(client=_provider(stream, calls=calls))
+        up, _ = await h.join(key=(1, 1), url="http://p/1.ts", user_agent="VLC", max_streams=2, lease_id="a")
+        h.drop_lease("a")
+        assert up.lingering
+        drop.set()
+        await asyncio.sleep(0.1)
+        assert len(calls) == 1 and h.open_count(1) == 0
+        # With somebody watching it is opened again, as before.
+        drop.clear()
+        await h.join(key=(1, 1), url="http://p/1.ts", user_agent="VLC", max_streams=2, lease_id="a")
+        drop.set()
+        await asyncio.sleep(0.1)
+        assert len(calls) >= 3
+        await h.aclose()
+
+    _run(main())
+
+
 def test_a_refusing_provider_is_retried_then_reported(monkeypatch):
     monkeypatch.setattr(proxy_module, "GRACE_S", 0.4)
     refused = []

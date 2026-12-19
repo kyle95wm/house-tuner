@@ -77,6 +77,19 @@
     <label class="inline"><input type="radio" name="new_categories" value="include" {{ 'checked' if not source or not source.new_categories_excluded }}> Show them on the TVs automatically</label>
     <label class="inline"><input type="radio" name="new_categories" value="exclude" {{ 'checked' if source and source.new_categories_excluded }}> Keep them hidden until I include them</label>
   </fieldset>
+  {% if 'owner' in perms %}
+  {% set some = source is not none and source.household is false %}
+  <fieldset id="audience">
+    <legend>Who gets it</legend>
+    <label class="inline"><input type="radio" name="audience" value="household" {{ 'checked' if not some }}> Everyone in the house</label>
+    <label class="inline"><input type="radio" name="audience" value="accounts" {{ 'checked' if some }}> Only these accounts:</label>
+    <div id="audience-accounts">
+      {% for u in people %}<label class="inline"><input type="checkbox" name="account" value="{{ u.id }}" {{ 'checked' if u.id in chosen }}> {{ u.display }}{% if me and u.id == me.id %} (you){% endif %}</label>
+      {% endfor %}
+      <p class="muted small">It shows on the TVs set to these accounts (Devices page) and in their browsers, along with the household's sources. Nobody else's TVs show it, search it or fall back to it. People with the Sources, Lineup or Now playing permission can still see it on these admin pages.</p>
+    </div>
+  </fieldset>
+  {% endif %}
   <label class="inline"><input type="checkbox" name="enabled" {{ 'checked' if not source or source.enabled }}> Enabled</label>
   <div class="buttons">
     <button>{{ 'Add and refresh' if is_new else 'Save' }}</button>
@@ -93,6 +106,16 @@
 </form>
 {% endif %}
 <script>
+  // The list of accounts only matters for "Only these accounts".
+  (function () {
+    const box = document.getElementById('audience');
+    if (!box) return;
+    const update = () => {
+      document.getElementById('audience-accounts').hidden = box.querySelector('input[name=audience]:checked').value !== 'accounts';
+    };
+    box.querySelectorAll('input[name=audience]').forEach(r => r.addEventListener('change', update));
+    update();
+  })();
   // Show only the fields that apply to the chosen source type.
   (function () {
     const form = document.querySelector('form.form');

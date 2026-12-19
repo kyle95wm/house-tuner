@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_setting
 from .epg import store
-from .lineup import visible_channels_stmt
+from .lineup import all_channels_stmt, source_ids_for, visible_channels_stmt
 from .models import FavGroup, FavGroupChannel, FavTeam, Source, SourceCategory, SourceChannel
 from .streams import health
 
@@ -464,9 +464,10 @@ class _Chan:
     country: str = ""
 
 
-def _channels(s: Session) -> list[_Chan]:
+def _channels(s: Session, user_id: int | None = None, everyone: bool = False) -> list[_Chan]:
+    """[user_id]'s visible channels, or (for the settings) those on anyone's TVs."""
     rows = s.execute(
-        visible_channels_stmt().with_only_columns(
+        (all_channels_stmt() if everyone else visible_channels_stmt(user_id)).with_only_columns(
             SourceChannel.id, SourceChannel.name, SourceChannel.logo, Source.name, Source.number_start,
             SourceChannel.num, SourceChannel.position, SourceCategory.name, SourceChannel.group_title,
             SourceChannel.epg_id, SourceChannel.epg_source_id, SourceChannel.source_id)
@@ -480,10 +481,10 @@ def _channels(s: Session) -> list[_Chan]:
     return out
 
 
-def build(s: Session, now: int | None = None) -> dict:
+def build(s: Session, now: int | None = None, user_id: int | None = None) -> dict:
     now = int(time.time()) if now is None else now
     end = now + AHEAD_S
-    chans = _channels(s)
+    chans = _channels(s, user_id)
     by_id = {c.id: c for c in chans}
     found: list[Found] = []
     with_guide: set[int] = set()  # channels whose guide had programmes in the window
@@ -570,29 +571,34 @@ def build(s: Session, now: int | None = None) -> dict:
 # ---- cache ---------------------------------------------------------------------------
 
 _lock = threading.Lock()
-_cache: dict = {"key": None, "at": 0, "data": None}
+# One list for each set of sources somebody gets (lineup.source_ids_for): usually just the
+# household's, plus one for each account with a source of its own.
+_cache: dict[frozenset[int], dict] = {}
 
 
-def _guides_key(s: Session) -> tuple:
+def _guides_key(s: Session, sources: frozenset[int], user_id: int | None) -> tuple:
     """Changes when a guide is refreshed, or channels are excluded or come back."""
-    ids = s.scalars(select(Source.id).where(Source.enabled.is_(True))).all()
-    out: list = [s.scalar(select(func.count()).select_from(visible_channels_stmt().subquery()))]
-    for i in sorted(ids):
+    out: list = [s.scalar(select(func.count()).select_from(visible_channels_stmt(user_id).subquery()))]
+    for i in sorted(sources):
         p = store.guide_path(i)
         out.append((i, p.stat().st_mtime_ns if p.exists() else 0))
     return tuple(out)
 
 
-def games(s: Session) -> dict:
-    """The hub's list, rebuilt when it's [CACHE_S] old or a guide has changed."""
-    key = _guides_key(s)
+def games(s: Session, user_id: int | None = None) -> dict:
+    """The hub's list for [user_id]'s TVs (None: the household's), rebuilt when it's [CACHE_S] old or a guide has changed."""
+    sources = source_ids_for(s, user_id)
+    key = _guides_key(s, sources, user_id)
     with _lock:
         now = int(time.time())
-        if _cache["data"] is None or _cache["key"] != key or now - _cache["at"] > CACHE_S:
+        for old in [k for k, c in _cache.items() if now - c["at"] > CACHE_S]:
+            del _cache[old]
+        hit = _cache.get(sources)
+        if hit is None or hit["key"] != key:
             t0 = time.monotonic()
-            _cache.update(key=key, at=now, data=build(s, now))
-            log.info("Sports hub: %d games in %.1f s", len(_cache["data"]["games"]), time.monotonic() - t0)
-        data = _cache["data"]
+            hit = _cache[sources] = {"key": key, "at": now, "data": build(s, now, user_id)}
+            log.info("Sports hub: %d games in %.1f s", len(hit["data"]["games"]), time.monotonic() - t0)
+        data = hit["data"]
     # Airings that have ended since it was built are dropped, and games left with none.
     games = []
     for g in data["games"]:
@@ -605,7 +611,7 @@ def games(s: Session) -> dict:
 
 def forget() -> None:
     with _lock:
-        _cache.update(key=None, data=None)
+        _cache.clear()
 
 
 # ---- per viewer: followed teams and favourite channels -------------------------------
@@ -640,14 +646,14 @@ def hidden_leagues(s: Session) -> set[str]:
     return {x for x in (get_setting(s, "sports_hidden_leagues") or "").split(",") if x in known}
 
 
-def for_owner(s: Session, owner: int | None, airings: int | None = None) -> dict:
-    """The games, with [owner]'s followed teams' games marked ("mine"), and in each game the
+def for_owner(s: Session, owner: int | None, user_id: int | None = None, airings: int | None = None) -> dict:
+    """The games on the channels [user_id]'s TVs get (None: the household's), with [owner]'s followed teams' games marked ("mine"), and in each game the
     channels in their favourite lists first ("fav"), then those from the household's
     countries; other countries' channels last ("other"). Channels that didn't play lately
     ("down") go after the rest showing it at the same time. With "only those countries" on,
     games only on other countries' channels are left out, and so are games in leagues the
     household hid; a followed team's games always stay."""
-    data = games(s)
+    data = games(s, user_id)
     countries, only, hidden = preferred_countries(s), only_preferred(s), hidden_leagues(s)
     keep = max(1, airings) if airings else None
     teams = teams_of(s, owner)
@@ -714,12 +720,12 @@ def unfollow(s: Session, owner: int | None, team_id: int) -> bool:
 def countries_found(s: Session) -> list[tuple[str, str, int]]:
     """(code, name, channels) for each country the visible channels come from, most first."""
     counts: dict[str, int] = {}
-    for c in _channels(s):
+    for c in _channels(s, everyone=True):
         if c.country:
             counts[c.country] = counts.get(c.country, 0) + 1
     return sorted(((k, COUNTRIES[k], n) for k, n in counts.items()), key=lambda x: -x[2])
 
 
-def one_game(s: Session, owner: int | None, game_id: str) -> dict | None:
+def one_game(s: Session, owner: int | None, user_id: int | None, game_id: str) -> dict | None:
     """One game with all its channels, as [for_owner] marks them."""
-    return next((g for g in for_owner(s, owner)["games"] if g["id"] == game_id), None)
+    return next((g for g in for_owner(s, owner, user_id)["games"] if g["id"] == game_id), None)

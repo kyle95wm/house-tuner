@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session, selectinload
 from .. import users as accounts
 from ..auth import check_csrf, current_user, require_admin
 from ..db import session_scope
-from ..lineup import FavouriteError, may_manage_lists, move_member, set_membership, visible_channels_stmt
+from ..lineup import FavouriteError, available, may_manage_lists, move_member, set_membership, source_ids_for, visible_channels_stmt
 from ..models import FavGroup, FavGroupChannel, Source, SourceCategory, SourceChannel
 
 # Signed in is enough here: each group checks who may manage it (may_manage_lists).
@@ -29,7 +29,7 @@ def _group(s: Session, gid: int, request: Request) -> FavGroup:
     return g
 
 
-def _channel(c: SourceChannel, in_group: set[int]) -> dict:
+def _channel(c: SourceChannel, in_group: set[int], sources: frozenset[int]) -> dict:
     return {
         "id": c.id,
         "number": c.number,
@@ -38,7 +38,7 @@ def _channel(c: SourceChannel, in_group: set[int]) -> dict:
         "category": c.category.name if c.category else "",
         "source": c.source.name,
         "in_group": c.id in in_group,
-        "hidden": not c.present or c.excluded,
+        "hidden": not c.present or c.excluded or c.source_id not in sources,
     }
 
 
@@ -52,7 +52,8 @@ def _members(s: Session, g: FavGroup) -> list[dict]:
             selectinload(FavGroupChannel.channel).selectinload(SourceChannel.category),
         )
     ).all()
-    return [_channel(m.channel, set()) | {"in_group": True} for m in rows]
+    sources = source_ids_for(s, g.user_id)
+    return [_channel(m.channel, set(), sources) | {"in_group": True} for m in rows]
 
 
 def _in_group(s: Session, g: FavGroup) -> set[int]:
@@ -66,7 +67,7 @@ def data(gid: int, request: Request):
         if g.source_id is not None:
             sources = [s.get(Source, g.source_id)]
         else:
-            sources = s.scalars(select(Source).where(Source.enabled.is_(True)).order_by(Source.sort, Source.id)).all()
+            sources = s.scalars(select(Source).where(Source.enabled.is_(True), available(g.user_id)).order_by(Source.sort, Source.id)).all()
         return {
             "group": {"id": g.id, "source_id": g.source_id},
             "sources": [{"id": x.id, "name": x.name} for x in sources if x is not None],
@@ -82,7 +83,7 @@ def categories(gid: int, source_id: int, request: Request):
             raise HTTPException(400, "This group only holds channels from its own provider.")
         counts = dict(
             s.execute(
-                visible_channels_stmt()
+                visible_channels_stmt(g.user_id)
                 .with_only_columns(SourceChannel.category_id, func.count())
                 .where(SourceChannel.source_id == source_id)
                 .group_by(SourceChannel.category_id)
@@ -103,7 +104,7 @@ def categories(gid: int, source_id: int, request: Request):
 def channels(gid: int, request: Request, source_id: int | None = None, category_id: int | None = None, q: str = ""):
     with session_scope() as s:
         g = _group(s, gid, request)
-        stmt = visible_channels_stmt().options(
+        stmt = visible_channels_stmt(g.user_id).options(
             selectinload(SourceChannel.source), selectinload(SourceChannel.category)
         )
         if g.source_id is not None:
@@ -120,8 +121,8 @@ def channels(gid: int, request: Request, source_id: int | None = None, category_
         elif category_id is None:
             return []  # pick a category or type something
         rows = s.scalars(stmt.order_by(Source.sort, SourceChannel.position).limit(MAX_RESULTS)).all()
-        in_group = _in_group(s, g)
-        return [_channel(c, in_group) for c in rows]
+        in_group, sources = _in_group(s, g), source_ids_for(s, g.user_id)
+        return [_channel(c, in_group, sources) for c in rows]
 
 
 class MembersIn(BaseModel):

@@ -23,7 +23,7 @@
   {% for g in groups %}
   <tr>
     <td>{% if g.parent_id in folder_ids %}<span class="muted">&nbsp;&nbsp;└&nbsp;</span>{% endif %}<strong>{{ g.name }}</strong>{% if g.builtin %} <span class="tag">all providers</span>{% endif %}{% if g.folder %} <span class="tag">folder</span>{% endif %}</td>
-    <td>{{ g.source.name if g.source else '' }}</td>
+    <td>{{ g.source.name if g.source else '' }}{% if g.id in not_shown %} <span class="muted small">(not shown: these TVs don't get this source)</span>{% endif %}</td>
     <td>{% if g.folder %}{{ inside[g.id] }} group{{ '' if inside[g.id] == 1 else 's' }}{% else %}{{ g.members|length }}{% endif %}</td>
     <td><a class="button secondary" href="/admin/favourites/{{ g.id }}">Edit</a></td>
   </tr>

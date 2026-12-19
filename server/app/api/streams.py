@@ -32,7 +32,7 @@ from .. import releases, standby
 from ..auth import current_device
 from ..db import get_session
 from .. import links
-from ..lineup import visible_channels_stmt
+from ..lineup import source_ids_for, visible_channels_stmt
 from ..models import Device, SourceChannel
 from ..streams.hls_relay import MPEGURL, RelayError, is_hls_url
 from ..streams.proxy import UpstreamFailed, hub
@@ -70,7 +70,7 @@ def _in_use(leases: list[Lease], viewer_priority: int) -> list[dict]:
 @router.get("/watching")
 def watching(device: Device = Depends(current_device), s: Session = Depends(get_session)) -> dict:
     """Live channels other devices are watching, for the "On other TVs" group."""
-    return {"channels": [{"id": ch.id, "devices": names} for ch, names in others_watching(s, device.id)]}
+    return {"channels": [{"id": ch.id, "devices": names} for ch, names in others_watching(s, device)]}
 
 
 @router.post("/tune")
@@ -78,7 +78,7 @@ def tune(
     body: TuneIn, request: Request, device: Device = Depends(current_device), s: Session = Depends(get_session)
 ) -> dict:
     ch = s.scalar(
-        visible_channels_stmt()
+        visible_channels_stmt(device.user_id)
         .where(SourceChannel.id == body.channel_id)
         .options(selectinload(SourceChannel.source))
     )
@@ -137,7 +137,8 @@ def tune(
 
     fallback = None
     asked_id, asked_name, asked_src = ch.id, ch.name, src.name
-    others = links.linked(s, ch) if not catchup and not body.takeover_lease_id else []
+    others = (links.linked(s, ch, sources=source_ids_for(s, device.user_id))
+              if not catchup and not body.takeover_lease_id else [])
     # The channel didn't play lately (on any TV): the same channel from another provider first.
     skip = health.avoid(ch.id, [a.id for a, _ in others]) or set()
     try:

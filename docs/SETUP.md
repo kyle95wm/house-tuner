@@ -144,6 +144,13 @@ with the `ADMIN_PASSWORD` from `.env`.
   TV uses that instead. It does the same when a channel isn't working on this provider.
 - **Route through VPN:** sends everything for that source through the server's VPN
   ([section 7](#7-vpn-optional)). Proxy mode only.
+- **Who gets it** (owners only): everyone in the house, or only the accounts you tick. A source
+  for some accounts shows on the TVs set to them (**Devices → Whose**) and in their browsers,
+  along with the household's sources. It's left out of everyone else's channels, search, guide
+  and Sports, and their TVs never fall back to it. Setting a TV to someone also makes it show
+  their own favourites (a copy of the household's to start with). People with the Sources,
+  Lineup or Now playing permission still see the source and what's playing on it on the admin
+  page.
 - **User agent:** VLC by default. If a provider misbehaves, try another preset first.
 
 Then open the source's **Categories**:

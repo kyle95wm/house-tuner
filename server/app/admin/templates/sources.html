@@ -9,7 +9,8 @@
   {% for src in sources %}
   <tr>
     <td>{{ src.sort }}</td>
-    <td><strong>{{ src.name }}</strong>{% if not src.enabled %} <span class="tag">disabled</span>{% endif %}{% if src.night_mode %} <span class="tag">Night Mode</span>{% endif %}</td>
+    <td><strong>{{ src.name }}</strong>{% if not src.enabled %} <span class="tag">disabled</span>{% endif %}{% if src.night_mode %} <span class="tag">Night Mode</span>{% endif %}
+      {% if src.id in only_for %}<br>{% if only_for[src.id] %}<span class="small muted">Only for {{ only_for[src.id]|map(attribute='display')|join(', ') }}</span>{% else %}<span class="small error-text">Nobody gets this: choose who does under Edit</span>{% endif %}{% endif %}</td>
     <td>{% if src.id in ranges %}{{ ranges[src.id][0] }}–{{ ranges[src.id][1] }}{% else %}from {{ src.number_start }}{% endif %}
       {% if src.id in overlaps %}<br><span class="error-text">Clashes with {{ overlaps[src.id]|join(', ') }}: change "Channel numbers start at"</span>{% endif %}</td>
     <td>{{ {'xtream': 'Xtream', 'pluto': 'Pluto TV', 'plex': 'Plex'}.get(src.type, 'M3U') }}</td>

@@ -18,7 +18,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -47,11 +47,14 @@ from ..db import bump_lineup_version, get_setting, session_scope, set_setting
 from ..lineup import (
     FavouriteError,
     accounts_with_lists,
+    all_channels_stmt,
+    available,
     clear_household_lists,
     create_fav_group,
     ensure_own_lists,
     fav_label,
     has_own_lists,
+    has_own_sources,
     lists_owner,
     may_manage_lists,
     remove_own_lists,
@@ -63,6 +66,7 @@ from ..lineup import (
     delete_fav_group,
     set_fav_parent,
     set_membership,
+    source_accounts,
     visible_channels_stmt,
 )
 from ..models import (
@@ -70,6 +74,7 @@ from ..models import (
     FavGroup,
     FavGroupChannel,
     Source,
+    SourceAccount,
     SourceCategory,
     SourceChannel,
     utcnow,
@@ -370,7 +375,7 @@ def dashboard(request: Request):
         )
         pending = s.scalars(select(Device).where(Device.status == "pending")).all()
         approved = s.scalar(select(func.count()).where(Device.status == "approved"))
-        channels = s.scalar(select(func.count()).select_from(visible_channels_stmt().subquery()))
+        channels = s.scalar(select(func.count()).select_from(all_channels_stmt().subquery()))
         version = get_setting(s, "lineup_version")
         audit = accounts.recent_audit(s, 25) if accounts.can(current_user(request), "owner") else []
     leases = slots.active()
@@ -473,15 +478,16 @@ def sources_list(request: Request):
         counts = _channel_counts(s)
         ranges = number_ranges(s)
         overlaps = number_overlaps(s)
+        only_for = source_accounts(s)
     from ..streams.reconcile import down
 
     return render(request, "sources.html", sources=sources, counts=counts, ranges=ranges, overlaps=overlaps,
-                  down=dict(down))
+                  down=dict(down), only_for=only_for)
 
 
 @router.get("/sources/new", dependencies=needs("sources"))
 def source_new(request: Request):
-    return render(request, "source_form.html", source=None, is_new=True)
+    return render(request, "source_form.html", source=None, is_new=True, **_audience(request))
 
 
 @router.get("/sources/{source_id}/edit", dependencies=needs("sources"))
@@ -490,7 +496,38 @@ def source_edit(request: Request, source_id: int):
         src = s.get(Source, source_id)
         if src is None:
             raise HTTPException(404)
-    return render(request, "source_form.html", source=src, is_new=False)
+        chosen = {u.id for u in source_accounts(s).get(source_id, [])}
+    return render(request, "source_form.html", source=src, is_new=False, **_audience(request, chosen))
+
+
+def _audience(request: Request, chosen: set[int] | None = None) -> dict:
+    """For the source form's "Who gets it" (owners only): every account, and those ticked."""
+    if not accounts.can(current_user(request), "owner"):
+        return {"people": [], "chosen": set()}
+    with session_scope() as s:
+        people = s.scalars(select(accounts.User).order_by(accounts.User.name, accounts.User.username)).all()
+    return {"people": people, "chosen": chosen or set()}
+
+
+def _chosen_accounts(form) -> set[int]:
+    return {as_int(v) for v in form.getlist("account")}
+
+
+def _apply_audience(s, src: Source, form) -> str | None:
+    """Who gets a source: everyone, or the accounts ticked. Returns an error message, or
+    None. Only owners' forms have it (the callers check); without it nothing changes."""
+    if "audience" not in form:
+        return None
+    household = form.get("audience") != "accounts"
+    ids = set() if household else set(
+        s.scalars(select(accounts.User.id).where(accounts.User.id.in_(_chosen_accounts(form)))))
+    if not household and not ids:
+        return "Tick at least one account, or choose everyone in the house."
+    src.household = household
+    s.flush()
+    s.execute(delete(SourceAccount).where(SourceAccount.source_id == src.id))
+    s.add_all(SourceAccount(source_id=src.id, user_id=i) for i in ids)
+    return None
 
 
 # Free services that need no address or login: the address stored for each.
@@ -573,13 +610,21 @@ async def source_create(request: Request):
         src.sort = (s.scalar(select(func.max(Source.sort))) or 0) + 1
         src.number_start = next_number_start(s)
     error = _apply_source_form(src, form)
+    owner = accounts.can(current_user(request), "owner")
+    if not error:
+        with session_scope() as s:
+            # Who gets it is settled before anything is fetched, so it's never on anyone
+            # else's TVs, not even for a moment.
+            s.add(src)
+            s.flush()
+            source_id = src.id
+            if owner and (error := _apply_audience(s, src, form)):
+                s.rollback()
     if error:
         flash(request, error, "error")
-        return render(request, "source_form.html", source=src, is_new=True)
-    with session_scope() as s:
-        s.add(src)
-        s.flush()
-        source_id = src.id
+        src.household = form.get("audience") != "accounts"  # the form as it was sent
+        return render(request, "source_form.html", source=src, is_new=True,
+                      **_audience(request, _chosen_accounts(form)))
     ok, message = await refresh_source(source_id)
     if ok:
         _guide_after_add(source_id)
@@ -595,7 +640,10 @@ async def source_update(request: Request, source_id: int):
         src = s.get(Source, source_id)
         if src is None:
             raise HTTPException(404)
-        error = _apply_source_form(src, form, keep_login=not accounts.can(current_user(request), "owner"))
+        owner = accounts.can(current_user(request), "owner")
+        error = _apply_source_form(src, form, keep_login=not owner)
+        if owner and not error:
+            error = _apply_audience(s, src, form)
         if error:
             s.rollback()
             flash(request, error, "error")
@@ -913,7 +961,7 @@ def channel_links(request: Request, channel_id: int, q: str = ""):
         ch = s.scalar(select(SourceChannel).options(selectinload(SourceChannel.source)).where(SourceChannel.id == channel_id))
         if ch is None:
             raise HTTPException(404)
-        linked = links.linked(s, ch, limit=100)
+        linked = links.linked(s, ch, limit=100, sources=None)
         manual = links.manual_links(s, ch.id)
         unlinked = []
         ids = [i for i, k in manual.items() if k == "unlink"]
@@ -1005,7 +1053,9 @@ def favourites(request: Request, account: str = ""):
         if owner is not None and not has_own_lists(s, owner):
             return back("/admin/favourites")
         groups = ordered_fav_groups(s, owner)
-        sources = s.scalars(select(Source).order_by(Source.sort, Source.name)).all()
+        sources = s.scalars(select(Source).where(available(owner)).order_by(Source.sort, Source.name)).all()
+        # A source turned into someone else's: these lists keep its groups, but don't show them.
+        not_shown = {g.id for g in groups if g.source_id and g.source_id not in {x.id for x in sources}}
         folders = [g for g in groups if g.folder]
         inside = {g.id: sum(1 for c in groups if c.parent_id == g.id) for g in folders}
         tabs = [u for u in accounts_with_lists(s) if may_manage_lists(me, u.id)]
@@ -1016,7 +1066,7 @@ def favourites(request: Request, account: str = ""):
         without = [] if not me.owner else [
             u for u in s.scalars(select(accounts.User).order_by(accounts.User.name, accounts.User.username))
             if u.id not in {x.id for x in tabs}]
-    return render(request, "favourites.html", groups=groups, sources=sources, folders=folders, inside=inside,
+    return render(request, "favourites.html", groups=groups, sources=sources, not_shown=not_shown, folders=folders, inside=inside,
                   household=may_manage_lists(me, None), owner=owner, person=person, tabs=tabs, showing=showing, without=without, web_browser=WEB_BROWSER)
 
 
@@ -1115,7 +1165,7 @@ def favourite_edit(request: Request, group_id: int, q: str = ""):
         if q:
             in_group = {m.channel_id for m in g.members}
             stmt = (
-                visible_channels_stmt()
+                visible_channels_stmt(g.user_id)
                 .options(selectinload(SourceChannel.source), selectinload(SourceChannel.category))
                 .where(SourceChannel.name.ilike(f"%{q}%"))
             )
@@ -1194,6 +1244,10 @@ def devices(request: Request, show: str = ""):
         rows = s.scalars(select(Device).order_by(Device.status, Device.name, Device.created_at)).all()
         people = s.scalars(select(accounts.User).order_by(accounts.User.name, accounts.User.username)).all()
         with_lists = {u.id for u in accounts_with_lists(s)}
+        own_sources: dict[int, list[str]] = {}  # account -> the sources only some accounts get
+        for src_id, users in source_accounts(s).items():
+            for u in users:
+                own_sources.setdefault(u.id, []).append(s.get(Source, src_id).name)
         # What a new person's lists would start as (ensure_own_lists copies the household's).
         household_empty = not any(g.members or not g.builtin for g in ordered_fav_groups(s, None))
     tab = "browsers" if show == "browsers" else "tvs"
@@ -1213,6 +1267,7 @@ def devices(request: Request, show: str = ""):
         people=people,
         names={u.id: u.display for u in people},
         with_lists=with_lists,
+        own_sources=own_sources,
         household_empty=household_empty,
     )
 
@@ -1274,6 +1329,13 @@ async def device_update(request: Request, device_id: str):
                     flash(request, f"{person.display} doesn't have their own lists yet, and only an owner can "
                           "give them some. Nothing was saved.", "error")
                     return back(page)
+                if (uid != d.user_id and person is not None and has_own_sources(s, person.id)
+                        and not (accounts.can(me, "owner") or me.id == person.id)):
+                    # It would also get sources an owner kept for this person.
+                    s.rollback()
+                    flash(request, f"{person.display} has sources of their own, so only they or an owner can "
+                          "give them a TV. Nothing was saved.", "error")
+                    return back(page)
                 if uid != d.user_id:
                     d.user_id = uid
                     bump_lineup_version(s)
@@ -1287,6 +1349,8 @@ async def device_update(request: Request, device_id: str):
                                 else f" {person.display} didn't have their own lists yet: they {start}.")
                     else:
                         note = " It shows your lists." if mine else f" It shows {person.display}'s lists."
+                    if person is not None and has_own_sources(s, person.id):
+                        note += " It gets your own sources too." if mine else f" It gets {person.display}'s own sources too."
             flash(request, f"Saved {d.name}.{note}")
         elif action == "offer_update":
             releases.offer_update(d.id)
@@ -1515,6 +1579,12 @@ async def user_save(request: Request, user_id: int):
                 flash(request, "Keep at least one active owner.", "error")
                 return back(f"/admin/users/{user_id}")
             message = f"Deleted the account {user.username}."
+            only_theirs = [s.get(Source, i).name for i, users in source_accounts(s).items()
+                           if [u.id for u in users] == [user.id]]
+            if only_theirs:
+                message += (f" Nobody gets {', '.join(only_theirs)} now: choose who does, or delete it, "
+                            "on the Sources page.")
+            bump_lineup_version(s)  # their TVs are the household's now
             # Their browsers go too: a browser is "web-<id>-<cookie>", only ever theirs. (Their
             # TVs stay, showing the household's lists.)
             for d in s.scalars(select(Device).where(Device.user_id == user.id, Device.model == WEB_BROWSER)).all():

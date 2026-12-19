@@ -11,18 +11,18 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from ..lineup import visible_channels_stmt
-from ..models import Source, SourceChannel
+from ..models import Device, Source, SourceChannel
 from .slots import owner_device, slots
 
 
-def others_watching(s: Session, device_id: str) -> list[tuple[SourceChannel, list[str]]]:
+def others_watching(s: Session, device: Device) -> list[tuple[SourceChannel, list[str]]]:
     # This device's own pictures aren't someone else's (a browser's second picture included).
-    leases = [x for x in slots.active() if owner_device(x.device_id) != device_id and not x.catchup_title]
+    leases = [x for x in slots.active() if owner_device(x.device_id) != device.id and not x.catchup_title]
     if not leases:
         return []
     wanted = {i for x in leases for i in (x.channel_id, x.asked_channel_id) if i}
     visible = {c.id: c for c in s.scalars(
-        visible_channels_stmt().where(SourceChannel.id.in_(wanted)))}
+        visible_channels_stmt(device.user_id).where(SourceChannel.id.in_(wanted)))}
     out: dict[int, tuple[SourceChannel, list[str]]] = {}
     for x in leases:  # oldest first
         ch = visible.get(x.channel_id) or visible.get(x.asked_channel_id)

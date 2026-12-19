@@ -61,6 +61,10 @@ class Source(Base):
     user_agent_custom: Mapped[str] = mapped_column(Text, default="")
     refresh_hours: Mapped[int] = mapped_column(Integer, default=24)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Who gets it: every TV and browser, or (False) only those of the accounts in
+    # SourceAccount. Kept apart from that list, so a source whose last account is deleted
+    # goes to nobody rather than to everyone.
+    household: Mapped[bool] = mapped_column(Boolean, default=True, server_default="1")
 
     last_refresh_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_refresh_ok: Mapped[bool | None] = mapped_column(Boolean)
@@ -83,6 +87,15 @@ class Source(Base):
     categories: Mapped[list[SourceCategory]] = relationship(
         back_populates="source", cascade="all, delete-orphan", order_by="SourceCategory.sort"
     )
+
+
+class SourceAccount(Base):
+    """An account that gets a source which isn't the whole household's (Source.household)."""
+
+    __tablename__ = "source_accounts"
+
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
 
 
 class SourceCategory(Base):
@@ -250,8 +263,9 @@ class Device(Base):
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_ip: Mapped[str] = mapped_column(String(64), default="")  # as seen by the server (Docker NAT on a Mac)
     local_ip: Mapped[str] = mapped_column(String(64), default="")  # as reported by the TV itself
-    # Whose favourites it shows (see FavGroup): set in the admin UI for a TV, and to the
-    # signed-in account for a browser. Used only while that account has its own lists.
+    # Whose it is: set in the admin UI for a TV, and to the signed-in account for a browser.
+    # It gets that account's sources on top of the household's (see Source.household), and
+    # shows its favourites while the account has its own lists (see FavGroup).
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
 
 

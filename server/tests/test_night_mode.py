@@ -149,4 +149,4 @@ def test_upgrading_from_v15(tmp_path, not_null):
     db = sqlite3.connect(path)
     assert db.execute("SELECT id, night_mode FROM source_categories ORDER BY id").fetchall() == [(1, 1), (2, None)]
     assert db.execute("SELECT night_mode FROM sources").fetchall() == [(0,)]
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 16
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 17

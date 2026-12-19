@@ -995,15 +995,17 @@
     show(`<div>${esc(message || "The channel stopped.")}<br><button class="primary" id="retry">Try again</button></div>`);
     $("retry").onclick = () => tune(ch, null, false, past);
   }
-  let stallTimer = null;
+  let stallTimer = null, coverTimer = null;
   video.addEventListener("waiting", () => {
     if (!lease) return;
     if (stalls && stalls.lease === lease && stalls.at === null && !video.seeking) { stalls.at = performance.now(); stalls.count++; }
-    loading("Loading…");
+    // Most hiccups are over in a moment: no cover for those.
+    clearTimeout(coverTimer);
+    coverTimer = setTimeout(() => { if (lease && !video.paused && video.readyState < 3) loading("Loading…"); }, 500);
     clearTimeout(stallTimer);
     stallTimer = setTimeout(checkFailover, 6000); // stuck: is the server still there?
   });
-  video.addEventListener("playing", () => clearTimeout(stallTimer));
+  video.addEventListener("playing", () => { clearTimeout(stallTimer); clearTimeout(coverTimer); });
   video.addEventListener("loadedmetadata", applyCaptions);
   video.textTracks.addEventListener("addtrack", applyCaptions);
 
@@ -1466,8 +1468,14 @@
       $("tap-play2").onclick = () => { hide2(); video2.play(); };
     });
   }
-  video2.addEventListener("playing", () => { if (!overlay2.querySelector("#tap-play2")) hide2(); });
-  video2.addEventListener("waiting", () => { if (p2.lease) show2(`<div><div class="spinner"></div>Loading…</div>`); });
+  let coverTimer2 = null;
+  video2.addEventListener("playing", () => { clearTimeout(coverTimer2); if (!overlay2.querySelector("#tap-play2")) hide2(); });
+  video2.addEventListener("waiting", () => {
+    clearTimeout(coverTimer2);
+    coverTimer2 = setTimeout(() => {
+      if (p2.lease && !video2.paused && video2.readyState < 3) show2(`<div><div class="spinner"></div>Loading…</div>`);
+    }, 500);
+  });
   video2.addEventListener("error", () => { if (nativeHls && p2.lease && video2.getAttribute("src")) failed2(); });
 
   function again2(text) {

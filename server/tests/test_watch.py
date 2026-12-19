@@ -608,6 +608,7 @@ def _growing_playlist(web, started, tmp_path, lengths):
     ws.dir, ws.direct, ws.split, ws.error = tmp_path, False, False, ""
     ws.task = SimpleNamespace(done=lambda: False)
     ws.mark = lambda step: None
+    ws.least_at = None
     ws.playlist = lambda: tmp_path / "index.m3u8"
     for name in ("start_playlist", "ready_to_start", "segments_ready"):
         setattr(ws, name, getattr(webplay.WebStream, name).__get__(ws))
@@ -625,15 +626,29 @@ def _growing_playlist(web, started, tmp_path, lengths):
     return text, text.count("#EXTINF:")
 
 
-def test_the_page_starts_three_segments_back(web, started, tmp_path):
-    """The playlist waits for three segments, and tells the player to start at the oldest,
-    so a phone has a few seconds in hand instead of sitting at the newest segment."""
-    text, n = _growing_playlist(web, started, tmp_path, [1.7, 0.4, 1.4, 2.0, 2.0])
-    assert n == 3 and text.startswith("#EXTM3U\n#EXT-X-START:TIME-OFFSET=-3.500,PRECISE=YES\n")
-    # Later in the stream it's still three back from the newest, not from the oldest kept.
+def test_the_page_starts_with_six_seconds_in_hand(web, started, tmp_path):
+    """The playlist waits for 6 s of video, and tells the player to start that far back, so
+    it has a few seconds in hand instead of sitting at the newest segment."""
+    text, n = _growing_playlist(web, started, tmp_path, [2.0] * 5)
+    assert n == 3 and text.startswith("#EXTM3U\n#EXT-X-START:TIME-OFFSET=-6.000,PRECISE=YES\n")
+    # Later in the stream it's still 6 s back from the newest, not from the oldest kept.
     many = "#EXTM3U\n" + "".join(f"#EXTINF:2.000,\ns{i:06d}.ts\n" for i in range(8))
     assert "TIME-OFFSET=-6.000," in webplay.with_start(many)
+    assert "TIME-OFFSET=-16.000," in webplay.with_start(many, None)
     assert webplay.with_start("#EXTM3U\n") == "#EXTM3U\n"
+
+
+def test_short_segments_count_by_their_length(web, started, tmp_path):
+    """Keyframes 0.7 s apart: three segments were only 2 s in hand, and the picture froze."""
+    text, n = _growing_playlist(web, started, tmp_path, [0.7] * 12)
+    assert n == 9 and "TIME-OFFSET=-6.300," in text
+
+
+def test_a_provider_in_real_time_starts_with_four_seconds(web, started, tmp_path, monkeypatch):
+    """It would take 2 s more to get to 6: a second's wait is enough."""
+    monkeypatch.setattr(webplay, "START_WAIT_S", 0.3)
+    text, n = _growing_playlist(web, started, tmp_path, [2.0, 2.0])
+    assert n == 2 and "TIME-OFFSET=-4.000," in text
 
 
 def test_keyframes_far_apart_start_after_one_segment(web, started, tmp_path):

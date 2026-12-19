@@ -30,12 +30,12 @@ def games(airings: int | None = Query(None, ge=1, le=50), device: Device = Depen
           s: Session = Depends(get_session)) -> dict:
     """[airings]: only the best few channels for each game (the TVs ask for 3), the number
     left out in "more"; /games/{id} has them all."""
-    return sports.for_owner(s, lists_owner(s, device), airings)
+    return sports.for_owner(s, lists_owner(s, device), device.user_id, airings)
 
 
 @router.get("/games/{game_id}")
 def one_game(game_id: str, device: Device = Depends(current_device), s: Session = Depends(get_session)) -> dict:
-    g = sports.one_game(s, lists_owner(s, device), game_id)
+    g = sports.one_game(s, lists_owner(s, device), device.user_id, game_id)
     if g is None:
         raise HTTPException(404, {"reason": "no_such_game"})
     return g

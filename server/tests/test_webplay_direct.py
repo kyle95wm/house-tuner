@@ -4,6 +4,8 @@ own segments, with no ffmpeg."""
 import asyncio
 from collections import deque
 import re
+import shutil
+import subprocess
 import time
 from types import SimpleNamespace
 
@@ -12,6 +14,7 @@ import pytest
 from app.streams import proxy as proxy_module
 from app.streams import webplay
 from app.streams.proxy import AudioInfo, Segmenter, TsInspector, Upstream, hub
+from app.streams.slots import Lease, slots
 
 from .conftest import XTREAM_SOURCE, csrf_of
 from .test_proxy import PAT, _provider
@@ -61,6 +64,7 @@ def test_a_browser_gets_the_hubs_segments_with_the_aac_track(browser):
 
     video = browser.get(f"{base}/v.m3u8").text
     sound = browser.get(f"{base}/a2.m3u8").text
+    assert "#EXT-X-START:" in video and "#EXT-X-START:" in sound
     seq = re.findall(r"seg/(\d+)\.ts", video)[0]
     assert f"seg/a2/{seq}.ts" in sound
     v = browser.get(f"{base}/seg/{seq}.ts")
@@ -137,5 +141,78 @@ def test_without_a_keyframe_cache_the_segmenter_waits_for_one():
         up.ts, up.gop, up.gop_pts, up.recent, up.recent_bytes = TsInspector(), None, None, deque(), 0
         seg = up.touch_hls("lease")
         assert isinstance(seg, Segmenter) and seg.building is None
+
+    asyncio.run(main())
+
+
+def test_changing_channel_lets_go_of_the_old_one_first(browser, provider):
+    """A provider that allows one connection: the browser's channel before is closed before
+    the new one opens. (Both were open for a few seconds, and the provider ended the new one.)"""
+    first = wtune(browser).json()
+    assert browser.get(first["playlist"]).status_code == 200
+    source_id = next(iter(hub.upstreams))[0]
+    slots.provider_max[source_id] = 1
+    provider.max_connections = 1  # what the account check before a tune finds, if it runs
+    most = []
+    opened = Upstream.__init__
+
+    def opening(self, *a, **kw):
+        opened(self, *a, **kw)
+        most.append(hub.open_count(source_id))  # before this one is counted
+    Upstream.__init__ = opening
+    try:
+        second = wtune(browser, "102").json()
+        assert browser.get(second["playlist"]).status_code == 200
+    finally:
+        Upstream.__init__ = opened
+        slots.provider_max.pop(source_id, None)
+    assert most == [0] and hub.open_count(source_id) == 1
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="needs ffmpeg")
+def test_a_converted_channel_carries_on_when_the_provider_drops_it(monkeypatch, tmp_path):
+    """The provider ends the connection and the hub opens it again: the same playlist goes
+    on, after a discontinuity, instead of the page saying the channel stopped."""
+    clip = tmp_path / "clip.ts"
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=25",
+                    "-f", "lavfi", "-i", "anullsrc=r=48000:cl=5.1", "-t", "6", "-c:v", "libx264", "-g", "25",
+                    "-c:a", "ac3", "-f", "mpegts", str(clip)], check=True)
+    data = clip.read_bytes()
+    monkeypatch.setattr(webplay, "ROOT", tmp_path / "web")
+    monkeypatch.setattr(slots, "is_active", lambda lid: True)
+
+    async def main():
+        calls = []
+
+        async def drops():
+            for i in range(0, len(data), 188 * 200):
+                yield data[i:i + 188 * 200]
+                await asyncio.sleep(0.01)
+
+        async def stays():
+            async for x in drops():
+                yield x
+            await asyncio.sleep(30)
+
+        hub._client = _provider(drops, stays, calls=calls)
+        lease = Lease("L1", "d", "Laptop", 0, 1, "P", 7, "News", 1, time.time(), time.monotonic(),
+                      upstream_url="http://p/7.ts")
+        ws = webplay.start(lease)
+        try:
+            for _ in range(100):
+                await asyncio.sleep(0.1)
+                text = ws.playlist().read_text() if ws.playlist().is_file() else ""
+                if "#EXT-X-DISCONTINUITY\n" in text and sum(ws.durations()) > 7:
+                    break
+            assert len(calls) == 2 and not ws.error and not ws.task.done()
+            assert "#EXT-X-DISCONTINUITY\n" in text and "#EXT-X-ENDLIST" not in text
+            names = [x for x in text.splitlines() if x.startswith("s0")]
+            assert len(names) == len(set(names)) and names == sorted(names)
+            assert all((ws.dir / x).is_file() for x in names)
+        finally:
+            ws.stop()
+            await asyncio.gather(ws.task, return_exceptions=True)
+            webplay.streams.clear()
+            await hub.aclose()
 
     asyncio.run(main())
