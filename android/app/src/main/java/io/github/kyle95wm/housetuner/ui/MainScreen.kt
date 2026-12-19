@@ -110,6 +110,7 @@ fun MainScreen(vm: AppViewModel) {
 
     var overlay by remember { mutableStateOf<Overlay>(Overlay.None) }
     var okOpenedHud by remember { mutableStateOf(false) }
+    var okPressedOn by remember { mutableStateOf<Overlay?>(null) } // what was open when OK went down
     var okHoldDone by remember { mutableStateOf(false) } // this OK press was held: went to live
     var backHoldDone by remember { mutableStateOf(false) } // this Back press was held: went full screen
     var backPresses by remember { mutableIntStateOf(0) } // counts Back presses, to time a hold
@@ -209,6 +210,14 @@ fun MainScreen(vm: AppViewModel) {
                     return@onPreviewKeyEvent true
                 }
                 if (okOpenedHud && ev.type == KeyEventType.KeyDown) okOpenedHud = false // something else pressed
+                // Holding OK can open something (the star's groups, the captions' style): the rest
+                // of that press, letting go included, mustn't choose the first thing in it.
+                if (ev.nativeKeyEvent.keyCode in OK_KEYS) {
+                    if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.repeatCount == 0) okPressedOn = overlay
+                    val elsewhere = okPressedOn != null && okPressedOn != overlay
+                    if (ev.type == KeyEventType.KeyUp) okPressedOn = null
+                    if (elsewhere) return@onPreviewKeyEvent true
+                }
                 // Compose would spend the first Back press moving focus out of the focused item;
                 // send Back straight to the open screen's Back handler instead.
                 if (ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_BACK) {
@@ -408,14 +417,15 @@ fun MainScreen(vm: AppViewModel) {
                             captionsOn = captionsOn,
                             hasCaptions = playback.hasCaptions,
                             audioTrackCount = playback.audioTracks.size,
-                            isFavourite = index?.favGroupsFor(cur)?.any { cur.id in it.channelIds } == true,
+                            favouriteIn = index?.favGroupsFor(cur)?.filter { cur.id in it.channelIds }.orEmpty(),
                             onChannels = { overlay = Overlay.Grid },
                             onSearch = { overlay = Overlay.Search },
                             onSports = { overlay = Overlay.Sports },
                             onCaptions = vm::toggleCaptions,
                             onCaptionStyle = { overlay = Overlay.CaptionStyle },
                             onAudio = { overlay = Overlay.Audio },
-                            onFavourite = { overlay = Overlay.Favourites(cur) },
+                            onFavourite = { vm.toggleFavourite(cur) },
+                            onFavouriteGroups = { overlay = Overlay.Favourites(cur) },
                             onPrevious = { vm.previousChannel(); close() },
                             onInfo = { overlay = Overlay.Info },
                             onClose = ::close,

@@ -109,7 +109,7 @@ you can see it) and opens by itself in a few minutes. Sign in as `admin`, passwo
 - **Catch-up**: past programmes play from the start, from the guide.
 - **Two channels side by side**, with the sound on the one you pick.
 - **Send to TV** hands what you're watching over to a TV.
-- The ☆ star adds the channel you're watching to your favourites.
+- The ☆ star adds the channel you're watching to your favourites; hold OK on it to pick a group.
 - Dolby sound is converted for browsers that can't play it.
 - Illustrated **guides** at `/guides` for everyone in the house.
 

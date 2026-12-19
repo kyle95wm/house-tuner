@@ -147,7 +147,8 @@ fun HudButtons(
     captionsOn: Boolean,
     hasCaptions: Boolean,
     audioTrackCount: Int,
-    isFavourite: Boolean,
+    /** The groups the channel is in: the main Favourites list, others, or none. */
+    favouriteIn: List<FavGroup>,
     onChannels: () -> Unit,
     onSearch: () -> Unit,
     onSports: () -> Unit,
@@ -155,6 +156,7 @@ fun HudButtons(
     onCaptionStyle: () -> Unit,
     onAudio: () -> Unit,
     onFavourite: () -> Unit,
+    onFavouriteGroups: () -> Unit,
     onPrevious: () -> Unit,
     onInfo: () -> Unit,
     onClose: () -> Unit,
@@ -217,7 +219,17 @@ fun HudButtons(
             )
             // Only when this channel actually carries more than one audio track.
             if (audioTrackCount > 1) HudIconButton(HudIcon.Audio, "Audio ($audioTrackCount tracks)", onAudio)
-            HudIconButton(HudIcon.Favourite, if (isFavourite) "In favourites" else "Add to favourites", onFavourite, active = isFavourite)
+            HudIconButton(
+                HudIcon.Favourite,
+                when {
+                    favouriteIn.isEmpty() -> "Add to favourites · hold OK for groups"
+                    favouriteIn.any { it.builtin != null } -> "In favourites · hold OK for groups"
+                    else -> "In ${favouriteIn.first().name} · hold OK for groups"
+                },
+                onFavourite,
+                active = favouriteIn.isNotEmpty(),
+                onLongClick = onFavouriteGroups,
+            )
             HudIconButton(HudIcon.Previous, "Previous channel", onPrevious)
             if (secondOpen != null) HudIconButton(
                 HudIcon.TwoPictures,

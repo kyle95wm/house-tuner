@@ -80,7 +80,7 @@ fun ManageGroupsOverlay(
         Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 28.dp, end = 24.dp, bottom = 20.dp)) {
             Text("Manage favourite groups", color = Tuner.Head, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Changes show on every TV that uses these favourites. Add groups from a channel's ★ Favourite panel.",
+                "Changes show on every TV that uses these favourites. To add a group, hold OK on a channel's ★ star.",
                 color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
             )
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {

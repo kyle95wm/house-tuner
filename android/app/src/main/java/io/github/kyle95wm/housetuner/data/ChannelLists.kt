@@ -22,19 +22,57 @@ data class ChannelList(
 const val WATCHING_KEY = "watching"
 const val WATCHING_TITLE = "On other TVs"
 
-class LineupIndex(val lineup: Lineup, val watching: List<Watching> = emptyList()) {
-    val channelsById: Map<Int, Channel> = lineup.channels.associateBy { it.id }
+/**
+ * [from]: an index of the same providers and channels, whose (big) maps are used again, so
+ * a change to favourites or to who's watching shows at once, even with thousands of channels.
+ */
+class LineupIndex private constructor(val lineup: Lineup, val watching: List<Watching>, from: LineupIndex?) {
+    constructor(lineup: Lineup) : this(lineup, emptyList(), null)
+
+    val channelsById: Map<Int, Channel> = from?.channelsById ?: lineup.channels.associateBy { it.id }
 
     /** Who is watching each channel in the "On other TVs" group: "Living Room, Kitchen". */
     val watchersById: Map<Int, String> = watching.filter { it.id in channelsById }
         .associate { it.id to it.devices.joinToString(", ") }
 
     /** The same lineup with a new "On other TVs" group (this one if nothing changed). */
-    fun withWatching(w: List<Watching>): LineupIndex = if (w == watching) this else LineupIndex(lineup, w)
+    fun withWatching(w: List<Watching>): LineupIndex = if (w == watching) this else LineupIndex(lineup, w, this)
+
+    /** The same lineup under the server's new version number. */
+    fun withVersion(version: Int): LineupIndex = LineupIndex(lineup.copy(version = version), watching, this)
+
+    /** The same lineup with a channel put in a favourite group (at [at], or last) or taken out. */
+    fun withFavourite(groupId: Int, channelId: Int, on: Boolean, at: Int = -1): LineupIndex {
+        val group = lineup.favourites.firstOrNull { it.id == groupId } ?: return this
+        if ((channelId in group.channelIds) == on) return this
+        val ids = if (!on) group.channelIds - channelId
+            else group.channelIds.toMutableList().apply { if (at in 0..size) add(at, channelId) else add(channelId) }
+        val changed = lineup.favourites.map { if (it.id == groupId) it.copy(channelIds = ids) else it }
+        // A folder lists every channel in its groups, as the server sends it.
+        val favourites = changed.map { f ->
+            if (!f.folder) f
+            else f.copy(channelIds = changed.filter { it.parentId == f.id }.flatMap { it.channelIds }.distinct())
+        }
+        return LineupIndex(lineup.copy(favourites = favourites), watching, this)
+    }
+
+    /** The main Favourites list, which can hold any provider's channels. */
+    val mainFavourites: FavGroup? = lineup.favourites.firstOrNull { it.builtin != null }
+
     val providersById: Map<Int, Provider> = lineup.providers.associateBy { it.id }
 
     /** Folders by id. A folder isn't a list itself: the lists in it follow it in [lists]. */
     val folders: Map<Int, FavGroup> = lineup.favourites.filter { it.folder }.associateBy { it.id }
+
+    private val providerLists: List<ChannelList> = from?.providerLists ?: buildList {
+        for (p in lineup.providers) {
+            val ids = p.categories.flatMap { it.channelIds }
+            add(ChannelList("all:${p.id}", "All channels", p.name, ids.mapNotNull { channelsById[it] }))
+            for (c in p.categories) {
+                add(ChannelList("cat:${c.id}", c.name, p.name, c.channelIds.mapNotNull { channelsById[it] }))
+            }
+        }
+    }
 
     val lists: List<ChannelList> = buildList {
         // Hidden (not just empty) when nobody else is watching anything.
@@ -53,13 +91,7 @@ class LineupIndex(val lineup: Lineup, val watching: List<Watching> = emptyList()
                 )
             )
         }
-        for (p in lineup.providers) {
-            val ids = p.categories.flatMap { it.channelIds }
-            add(ChannelList("all:${p.id}", "All channels", p.name, ids.mapNotNull { channelsById[it] }))
-            for (c in p.categories) {
-                add(ChannelList("cat:${c.id}", c.name, p.name, c.channelIds.mapNotNull { channelsById[it] }))
-            }
-        }
+        addAll(providerLists)
     }
 
     val listsByKey: Map<String, ChannelList> = lists.associateBy { it.key }
@@ -77,7 +109,7 @@ class LineupIndex(val lineup: Lineup, val watching: List<Watching> = emptyList()
             .associate { it.id to providerName(it) }.filterValues { it.isNotBlank() }
 
     /** Each channel's own category (the first its provider puts it in), by channel id. */
-    private val categoryByChannel: Map<Int, ChannelList> = buildMap {
+    private val categoryByChannel: Map<Int, ChannelList> = from?.categoryByChannel ?: buildMap {
         for (p in lineup.providers) for (c in p.categories) {
             val list = listsByKey["cat:${c.id}"] ?: continue
             for (id in c.channelIds) putIfAbsent(id, list)

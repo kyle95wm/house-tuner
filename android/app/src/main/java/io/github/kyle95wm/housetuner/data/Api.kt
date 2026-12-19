@@ -297,9 +297,12 @@ class Api(private val client: OkHttpClient, private val prefs: Prefs) {
         call("DELETE", "/api/v1/streams/$leaseId")
     }
 
-    suspend fun setFavourite(groupId: Int, channelId: Int, on: Boolean) {
-        call(if (on) "PUT" else "DELETE", "/api/v1/favourites/$groupId/channels/$channelId")
-    }
+    /** Returns the lineup's version with the change in it. */
+    suspend fun setFavourite(groupId: Int, channelId: Int, on: Boolean): Int =
+        json.decodeFromString(
+            VersionResponse.serializer(),
+            call(if (on) "PUT" else "DELETE", "/api/v1/favourites/$groupId/channels/$channelId"),
+        ).version
 
     suspend fun renameFavouriteGroup(groupId: Int, name: String) {
         call("PATCH", "/api/v1/favourites/$groupId", json.encodeToString(RenameRequest.serializer(), RenameRequest(name)))

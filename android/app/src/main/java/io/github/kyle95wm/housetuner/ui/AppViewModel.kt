@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -541,14 +543,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         idx.lineup.nightMode.takeIf { idx.channelsById[channelId]?.nightMode == true }
     }
 
-    private suspend fun refreshLineup() {
+    /** Fetching the lineup and sending a favourites change take turns, so a lineup from
+     *  before a change never replaces one from after it. */
+    private val lineupLock = Mutex()
+
+    private suspend fun refreshLineup() = lineupLock.withLock { fetchLineup() }
+
+    private suspend fun fetchLineup() {
         try {
             val (lineup, raw) = api.lineup()
             val fresh = withContext(Dispatchers.Default) {
                 cache.save(raw)
                 LineupIndex(lineup)
             }
-            _index.value = fresh.withWatching(_index.value?.watching.orEmpty())
+            // With any favourites changed here that the server hasn't been told about yet.
+            _index.value = unsentFavourites.fold(fresh.withWatching(_index.value?.watching.orEmpty())) { idx, c ->
+                idx.withFavourite(c.groupId, c.channelId, c.on)
+            }
             // Night Mode turned on or off (or retuned) for the channel playing: at once.
             _current.value?.let { cur ->
                 if (leaseId == null) return@let
@@ -1715,17 +1726,55 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- favourites ------------------------------------------------------------
 
+    private class FavouriteChange(val groupId: Int, val channelId: Int, val on: Boolean)
+
+    /** Changes already showing on this TV that the server hasn't answered yet, oldest first. */
+    private val unsentFavourites = mutableListOf<FavouriteChange>()
+
+    /**
+     * Shows at once, then tells the server; undone if that fails. The lineup (every channel)
+     * is only fetched again if something else in it changed too.
+     */
     fun setFavourite(group: FavGroup, ch: Channel, on: Boolean) {
+        val idx = _index.value ?: return
+        val ids = idx.lineup.favourites.firstOrNull { it.id == group.id }?.channelIds ?: return
+        if ((ch.id in ids) == on) return
+        val wasAt = ids.indexOf(ch.id)
+        val change = FavouriteChange(group.id, ch.id, on)
+        unsentFavourites += change
+        _index.value = idx.withFavourite(group.id, ch.id, on)
+        _messages.tryEmit(if (on) "Added to ${group.label}" else "Removed from ${group.label}")
         viewModelScope.launch {
-            try {
-                api.setFavourite(group.id, ch.id, on)
-                refreshLineup()
-                _messages.tryEmit(if (on) "Added to ${group.label}" else "Removed from ${group.label}")
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                _messages.tryEmit("Couldn't change favourites (${e.message})")
+            var outOfDate = false
+            lineupLock.withLock {
+                try {
+                    val version = api.setFavourite(group.id, ch.id, on)
+                    _index.value?.let {
+                        // One more than ours: this change is the only difference.
+                        if (version == it.lineup.version + 1) _index.value = it.withVersion(version)
+                        else if (version != it.lineup.version) outOfDate = true
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Put it back, unless it's been changed again since.
+                    if (unsentFavourites.none { it !== change && it.groupId == group.id && it.channelId == ch.id }) {
+                        _index.value = _index.value?.withFavourite(group.id, ch.id, !on, at = wasAt)
+                    }
+                    _messages.tryEmit("Couldn't change favourites (${e.message})")
+                    outOfDate = e is ApiException // the server said no: the group may be gone
+                } finally {
+                    unsentFavourites -= change
+                }
             }
+            if (outOfDate) refreshLineup()
         }
+    }
+
+    /** The star: in or out of the main Favourites list. */
+    fun toggleFavourite(ch: Channel) {
+        val main = _index.value?.mainFavourites ?: return
+        setFavourite(main, ch, ch.id !in main.channelIds)
     }
 
     /** Runs a favourites change on the server, then reloads the lineup so every list updates. */
@@ -1754,8 +1803,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun moveChannelInGroup(group: FavGroup, ch: Channel, delta: Int) =
         favouritesChange("Couldn't move the channel") { api.moveFavouriteChannel(group.id, ch.id, delta) }
 
-    fun removeFromGroup(group: FavGroup, ch: Channel) =
-        favouritesChange("Couldn't remove the channel", "Removed ${ch.name}") { api.setFavourite(group.id, ch.id, false) }
+    fun removeFromGroup(group: FavGroup, ch: Channel) = setFavourite(group, ch, false)
 
     fun createGroupAndAdd(name: String, ch: Channel) {
         viewModelScope.launch {
