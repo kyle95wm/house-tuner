@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kyle95wm.housetuner.data.EventLog
 import java.util.Locale
@@ -56,8 +57,10 @@ class MainActivity : ComponentActivity() {
                         vm.player.player.volume = 0f
                         onDispose { vm.player.player.volume = 1f }
                     }
-                    Intro(ready = { screen != Screen.Loading }) {
-                        IntroState.shown = true
+                    key(IntroState.opening) {
+                        Intro(ready = { screen != Screen.Loading }) {
+                            IntroState.shown = true
+                        }
                     }
                 } else when (val s = screen) {
                     Screen.Loading -> LoadingScreen()
@@ -76,6 +79,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         AppVisibility.onScreen = true
+        IntroState.back()
         vm.onForeground()
     }
 

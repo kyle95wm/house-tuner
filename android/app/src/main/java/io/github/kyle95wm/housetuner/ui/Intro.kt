@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,16 +43,30 @@ import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
-/** Has the intro been shown since the app was last opened? Leaving the app resets it (Android
- *  keeps the app running after Home or Back, so a new run of it is rare). */
+/** Has the intro been shown since the app was last opened? Coming back after leaving the app
+ *  resets it (Android keeps the app running after Home or Back, so a new run of it is rare).
+ *  Not on leaving: the app is still drawn for a moment then, and would start the intro and its
+ *  sound as it goes. */
 object IntroState {
     var shown by mutableStateOf(false)
+
+    /** Goes up each time the app is opened again, so an intro that was cut short starts over. */
+    var opening by mutableIntStateOf(0)
+        private set
+    private var away = false
 
     /** One of Android's screens that the app itself opened is on top (voice search, installing
      *  an update): coming back from it isn't opening the app. */
     var ownScreen = false
 
-    fun left() { if (!ownScreen) shown = false }
+    fun left() { away = !ownScreen }
+
+    fun back() {
+        if (!away) return
+        away = false
+        shown = false
+        opening++
+    }
 }
 
 /**
