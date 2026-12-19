@@ -80,9 +80,9 @@ table.streams td { vertical-align: top; }
 table.streams td.tv { width: 13em; }
 table.streams td.when, table.streams td.actions { white-space: nowrap; width: 1%; }
 table.streams form { flex-wrap: nowrap; }
-/* What's on, how far through it is and the time left. */
+/* What's on, how far through it is, the time left and what's next. */
 .on-now { margin: 4px 0 2px; }
-.on-now .title { display: block; overflow-wrap: anywhere; }
+.on-now .title, .on-now .next { display: block; overflow-wrap: anywhere; }
 .on-now .time { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
 .on-now .bar { flex: 0 1 220px; height: 4px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
 .on-now .bar span { display: block; height: 100%; background: var(--gold); }

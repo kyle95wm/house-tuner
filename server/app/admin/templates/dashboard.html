@@ -102,8 +102,9 @@
         <td class="tv"><strong>{{ x.device_name }}</strong></td>
         <td class="what">{% if categories.get(x.channel_id) %}<span class="muted">{{ categories[x.channel_id] }}</span> · {% endif %}{{ x.channel_name }}{% with shift = timeshift_label(x.id) %}{% if shift %} <span class="tag" title="Recording this channel from where the TV paused">time-shift</span> <span class="small muted">{{ shift }}</span>{% endif %}{% endwith %}
           {%- with p = on_now.get(x.id) %}{% if p %}
-          <div class="on-now"><span class="title">{{ p.title }}</span>
-            <span class="time"><span class="bar" aria-hidden="true"><span style="width: {{ p.percent }}%"></span></span> <span class="small muted">{{ p.left|time_left }}</span></span></div>
+          <div class="on-now">{% if p.title is defined %}<span class="title">{{ p.title }}</span>
+            <span class="time"><span class="bar" aria-hidden="true"><span style="width: {{ p.percent }}%"></span></span> <span class="small muted">{{ p.left|minutes_up }} left</span></span>{% endif %}
+            {% if p.next is defined %}<span class="next small muted">Up next: {{ p.next }}{% if p.next_in is defined %} (in {{ p.next_in|minutes_up }}){% endif %}</span>{% endif %}</div>
           {%- endif %}{% endwith %}
           {%- with device_id = x.device_id %}{% include "_tv_events.html" %}{% endwith %}</td>
         <td class="small muted when">{{ x.started|for_how_long }}</td>

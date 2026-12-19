@@ -93,7 +93,7 @@ you can see it) and opens by itself in a few minutes. Sign in as `admin`, passwo
 
 ### 📱 The admin page
 - Approve a new TV from your phone with its pairing code and check code.
-- **Now playing:** who's watching what, with the programme and time left, on which provider, and a Stop button with a message.
+- **Now playing:** who's watching what, with the programme, time left and what's next, on which provider, and a Stop button with a message.
 - **Viewing stats:** hours watched, top channels and each TV, over a day to a year.
 - Lineup control: hide categories or single channels, borrow another provider's guide.
 - **Night Mode** per category or channel, with its compressor and limiter tunable.

@@ -152,8 +152,8 @@ def _hours(seconds: float) -> str:
 
 
 templates.env.filters["hours"] = _hours
-# '25 min left': part of a minute counts as one, so it never says 0.
-templates.env.filters["time_left"] = lambda seconds: f"{_hours(seconds + 59)} left"
+# For '25 min left': part of a minute counts as one, so it never says 0.
+templates.env.filters["minutes_up"] = lambda seconds: _hours(seconds + 59)
 
 
 def _ago(ts: float) -> str:
@@ -364,7 +364,8 @@ def _categories(leases) -> dict[int, str]:
 
 def _on_now(leases) -> dict[str, dict]:
     """The programme each stream is showing, from the guide: lease id -> its title, how far
-    through it is (percent) and the seconds left. Catch-up already says what it's playing, and
+    through it is (percent) and the seconds left, and what's up next. Either may be missing;
+    "next_in" (seconds) is there when the next one doesn't follow straight on. Catch-up already says what it's playing, and
     a TV that paused live TV is somewhere behind the guide, so neither is listed."""
     leases = [x for x in leases if not x.catchup_title and x.id not in timeshift.recordings]
     if not leases:
@@ -381,19 +382,27 @@ def _on_now(leases) -> dict[str, dict]:
     for source_id, gid in guides.values():
         by_source.setdefault(source_id, set()).add(gid)
     showing = {
-        (source_id, gid): progs[0]
+        (source_id, gid): progs
         for source_id, gids in by_source.items()
         for gid, progs in epg_store.now_next(source_id, sorted(gids), now).items()
-        if progs and progs[0].start <= now  # otherwise a gap in the guide: that's the next one
+        if progs
     }
     out = {}
     for x in leases:
         # Playing from another provider (its own was full): the channel it asked for may be
         # the one with a guide.
-        p = showing.get(guides.get(x.channel_id)) or showing.get(guides.get(x.asked_channel_id))
+        progs = showing.get(guides.get(x.channel_id)) or showing.get(guides.get(x.asked_channel_id))
+        if not progs:
+            continue
+        d = out[x.id] = {}
+        p = progs[0] if progs[0].start <= now else None  # None: a gap in the guide
         if p is not None:
-            out[x.id] = {"title": p.title, "percent": (now - p.start) * 100 // max(1, p.stop - p.start),
-                         "left": p.stop - now}
+            d |= {"title": p.title, "percent": (now - p.start) * 100 // max(1, p.stop - p.start),
+                  "left": p.stop - now}
+        if (nxt := next((n for n in progs if n.start > now), None)) is not None:
+            d["next"] = nxt.title
+            if p is None or nxt.start - p.stop >= 60:
+                d["next_in"] = nxt.start - now
     return out
 
 

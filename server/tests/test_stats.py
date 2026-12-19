@@ -72,7 +72,7 @@ def test_now_playing_shows_the_programme_and_time_left(admin, two_tvs, monkeypat
     lease = tune(admin, living, main1).json()["lease_id"]
     tune(admin, bedroom, main1)  # plays from Backup, which has no guide of its own
     page = admin.get("/admin").text
-    assert page.count("News &lt;at&gt; Ten") == 2 and "Late Film" not in page
+    assert page.count("News &lt;at&gt; Ten") == 2 and page.count("Up next: Late Film</span>") == 2
     assert page.count("width: 25%") == 2 and page.count("1 h 30 min left") == 2
 
     # Paused live TV: where it's up to isn't known, so no programme.
@@ -81,10 +81,11 @@ def test_now_playing_shows_the_programme_and_time_left(admin, two_tvs, monkeypat
     assert "paused 3 min ago" in page and page.count("News &lt;at&gt; Ten") == 1
     monkeypatch.delitem(timeshift.recordings, lease)
 
-    # A gap in the guide: the next programme isn't shown as if it were on.
+    # A gap in the guide: the next programme is only up next, not on.
     tune(admin, living, main2)
     page = admin.get("/admin").text
-    assert "News Two" in page and "Not On Yet" not in page
+    assert "News Two" in page and "Up next: Not On Yet (in 10 min)" in page
+    assert page.count('class="bar"') == 1  # just the Bedroom's
 
 
 def age_leases(seconds: float) -> None:
