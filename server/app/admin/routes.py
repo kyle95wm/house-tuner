@@ -152,6 +152,8 @@ def _hours(seconds: float) -> str:
 
 
 templates.env.filters["hours"] = _hours
+# '25 min left': part of a minute counts as one, so it never says 0.
+templates.env.filters["time_left"] = lambda seconds: f"{_hours(seconds + 59)} left"
 
 
 def _ago(ts: float) -> str:
@@ -360,6 +362,41 @@ def _categories(leases) -> dict[int, str]:
         }
 
 
+def _on_now(leases) -> dict[str, dict]:
+    """The programme each stream is showing, from the guide: lease id -> its title, how far
+    through it is (percent) and the seconds left. Catch-up already says what it's playing, and
+    a TV that paused live TV is somewhere behind the guide, so neither is listed."""
+    leases = [x for x in leases if not x.catchup_title and x.id not in timeshift.recordings]
+    if not leases:
+        return {}
+    now = int(datetime.now(timezone.utc).timestamp())
+    with session_scope() as s:
+        guides = {
+            c.id: (c.guide_source_id, c.epg_id)
+            for c in s.scalars(select(SourceChannel).where(
+                SourceChannel.id.in_({i for x in leases for i in (x.channel_id, x.asked_channel_id) if i}),
+                SourceChannel.epg_id != ""))
+        }
+    by_source: dict[int, set[str]] = {}
+    for source_id, gid in guides.values():
+        by_source.setdefault(source_id, set()).add(gid)
+    showing = {
+        (source_id, gid): progs[0]
+        for source_id, gids in by_source.items()
+        for gid, progs in epg_store.now_next(source_id, sorted(gids), now).items()
+        if progs and progs[0].start <= now  # otherwise a gap in the guide: that's the next one
+    }
+    out = {}
+    for x in leases:
+        # Playing from another provider (its own was full): the channel it asked for may be
+        # the one with a guide.
+        p = showing.get(guides.get(x.channel_id)) or showing.get(guides.get(x.asked_channel_id))
+        if p is not None:
+            out[x.id] = {"title": p.title, "percent": (now - p.start) * 100 // max(1, p.stop - p.start),
+                         "left": p.stop - now}
+    return out
+
+
 
 
 @router.get("")
@@ -395,6 +432,7 @@ def dashboard(request: Request):
         "dashboard.html",
         playing=playing,
         categories=_categories(leases),
+        on_now=_on_now(leases),
         vpn_status=vpn.status() if any(x.vpn == 1 for x in sources) or vpn.configured() else None,
         vpn2_status=vpn.status(2) if any(x.vpn == 2 for x in sources) or vpn.configured(2) else None,
         vpn_locations=vpn.locations() if vpn.configured() else [],

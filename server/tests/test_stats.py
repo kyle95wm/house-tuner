@@ -7,9 +7,12 @@ import pytest
 
 from app import stats
 from app.db import session_scope
+from app.epg import store
+from app.epg.xmltv import Programme
 from app.expiry import account_warning
-from app.models import Source, ViewingSession
+from app.models import Source, SourceChannel, ViewingSession
 from app.streams import slots as slots_module
+from app.streams import timeshift
 from app.streams.slots import slots
 
 from .conftest import XTREAM_SOURCE
@@ -51,6 +54,37 @@ def two_tvs(admin, provider, monkeypatch):
     admin.post_form("/admin/sources/new", {**XTREAM_SOURCE, "max_streams": "1"})
     admin.post_form("/admin/sources/new", {**XTREAM_SOURCE, "name": "Backup", "max_streams": "1"})
     return pair(admin, 1, "Living Room", 50), pair(admin, 2, "Bedroom", 50), pair(admin, 3, "Kitchen", 50)
+
+
+def test_now_playing_shows_the_programme_and_time_left(admin, two_tvs, monkeypatch):
+    living, bedroom, kitchen = two_tvs
+    now = int(time.time())
+    main1, main2 = ch("Main", "101"), ch("Main", "102")
+    with session_scope() as s:
+        for c in s.query(SourceChannel):  # only Main's channels have a guide
+            c.epg_id = {main1: "news1.test", main2: "news2.test"}.get(c.id, "")
+        main = s.get(SourceChannel, main1).source_id
+    store.build(main, [
+        Programme("news1.test", now - 1800, now + 5400, "News <at> Ten"),
+        Programme("news1.test", now + 5400, now + 9000, "Late Film"),
+        Programme("news2.test", now + 600, now + 4200, "Not On Yet"),
+    ])
+    lease = tune(admin, living, main1).json()["lease_id"]
+    tune(admin, bedroom, main1)  # plays from Backup, which has no guide of its own
+    page = admin.get("/admin").text
+    assert page.count("News &lt;at&gt; Ten") == 2 and "Late Film" not in page
+    assert page.count("width: 25%") == 2 and page.count("1 h 30 min left") == 2
+
+    # Paused live TV: where it's up to isn't known, so no programme.
+    monkeypatch.setitem(timeshift.recordings, lease, SimpleNamespace(label=lambda: "paused 3 min ago"))
+    page = admin.get("/admin").text
+    assert "paused 3 min ago" in page and page.count("News &lt;at&gt; Ten") == 1
+    monkeypatch.delitem(timeshift.recordings, lease)
+
+    # A gap in the guide: the next programme isn't shown as if it were on.
+    tune(admin, living, main2)
+    page = admin.get("/admin").text
+    assert "News Two" in page and "Not On Yet" not in page
 
 
 def age_leases(seconds: float) -> None:
