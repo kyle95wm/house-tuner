@@ -71,7 +71,7 @@ fun HudIconButton(
                 Canvas(Modifier.size(24.dp)) { drawHudIcon(icon, c, active) }
                 if (badge) Box(
                     Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp).size(9.dp)
-                        .background(if (focused) Tuner.Navy else Tuner.Gold, RoundedCornerShape(5.dp)),
+                        .background(if (focused) Tuner.Navy else Tuner.Head, RoundedCornerShape(5.dp)),
                 )
             }
         }
@@ -91,7 +91,7 @@ private fun Tooltip(text: String) {
         Box(
             Modifier
                 .background(Tuner.Tip, RoundedCornerShape(6.dp))
-                .border(1.dp, Tuner.Gold.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                .border(1.dp, Tuner.Head.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
                 .padding(horizontal = 10.dp, vertical = 4.dp),
         ) {
             Text(text, color = Tuner.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)

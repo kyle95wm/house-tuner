@@ -314,7 +314,7 @@ fun GridOverlay(
                 // Now: a gold line down the grid.
                 if (nowS in winStart until winEnd) {
                     val x = GridLayout.channelW + GridLayout.timeW * ((nowS - winStart).toFloat() / GridLayout.WINDOW_S)
-                    Box(Modifier.offset(x = x).width(2.dp).fillMaxHeight().background(Tuner.Gold.copy(alpha = 0.55f)))
+                    Box(Modifier.offset(x = x).width(2.dp).fillMaxHeight().background(Tuner.Head.copy(alpha = 0.55f)))
                 }
             }
         }
@@ -342,7 +342,7 @@ private fun TimeHeader(list: ChannelList?, winStart: Long, nowS: Long) {
         val today = SimpleDateFormat("EEE d MMM", Locale.getDefault()).format(Date(nowS * 1000))
         Text(
             (if (day == today) "Today" else day) + (list?.let { " · ${it.title}" } ?: ""),
-            color = Tuner.Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = Tuner.Head, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.width(GridLayout.channelW).padding(end = 8.dp),
         )
         Box(Modifier.width(GridLayout.timeW).fillMaxHeight().clipToBounds()) {
@@ -436,7 +436,7 @@ private fun GridRow(
 private fun GridDetails(vm: AppViewModel, index: LineupIndex, ch: Channel?, p: Programme?, current: Channel?, nowS: Long, modifier: Modifier) {
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("TV Guide", color = Tuner.Gold, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("TV Guide", color = Tuner.Head, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             Text(clock(nowS), color = Tuner.Text, fontSize = 20.sp)
         }
         Spacer(Modifier.height(8.dp))
@@ -469,7 +469,7 @@ private fun GridDetails(vm: AppViewModel, index: LineupIndex, ch: Channel?, p: P
             val set = reminders.any { it.channelId == ch.id && it.start == p.start }
             Text(
                 if (set) "🔔 Reminder set · OK cancels it" else "OK: remind me when it starts",
-                color = Tuner.Gold, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp),
+                color = Tuner.Head, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp),
             )
         }
         if (p.description.isNotBlank()) {

@@ -1355,6 +1355,8 @@ async def settings_save(request: Request):
     return back("/admin/settings")
 
 
+
+
 @router.post("/settings/sports", dependencies=needs("owner"))
 async def sports_settings_save(request: Request):
     form = await form_data(request)

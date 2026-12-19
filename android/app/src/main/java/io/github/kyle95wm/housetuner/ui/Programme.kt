@@ -71,7 +71,7 @@ fun clock(s: Long): String = DateFormat.getTimeInstance(DateFormat.SHORT).format
 fun timeRange(p: Programme): String = "${clock(p.start)} – ${clock(p.stop)}"
 
 @Composable
-fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, color: Color = Tuner.Gold) {
+fun ProgressBar(fraction: Float, modifier: Modifier = Modifier, color: Color = Tuner.Head) {
     Box(modifier.height(5.dp).background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(3.dp))) {
         Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(color, RoundedCornerShape(3.dp)))
     }
@@ -86,7 +86,7 @@ fun NowNextDetails(now: Programme?, next: Programme?, nowS: Long, descriptionLin
             return@Column
         }
         if (now != null) {
-            Text("NOW", color = Tuner.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("NOW", color = Tuner.Head, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             if (titleLines == 1) {
                 OneLine(now.title, scroll = true, color = Tuner.Text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
             } else {
@@ -109,12 +109,12 @@ fun NowNextDetails(now: Programme?, next: Programme?, nowS: Long, descriptionLin
         if (next != null && compact) {
             Spacer(Modifier.height(8.dp))
             Row {
-                Text("NEXT  ", color = Tuner.Gold, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("NEXT  ", color = Tuner.Head, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 OneLine("${clock(next.start)} · ${next.title}", scroll = true, color = Tuner.Text, fontSize = 15.sp)
             }
         } else if (next != null) {
             Spacer(Modifier.height(12.dp))
-            Text("NEXT", color = Tuner.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text("NEXT", color = Tuner.Head, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Row {
                 Text(clock(next.start), color = Tuner.Muted, fontSize = 16.sp)
                 Spacer(Modifier.width(10.dp))

@@ -47,7 +47,7 @@ private fun IconButton(text: String, onClick: () -> Unit, danger: Boolean = fals
             containerColor = Tuner.Row,
             contentColor = if (danger) Tuner.Error else Tuner.Text,
             focusedContainerColor = if (danger) Tuner.Error else Tuner.Gold,
-            focusedContentColor = Tuner.Navy,
+            focusedContentColor = if (danger) Tuner.OnError else Tuner.Navy,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
     ) {
@@ -78,7 +78,7 @@ fun ManageGroupsOverlay(
 
     SidePanel(820) {
         Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 28.dp, end = 24.dp, bottom = 20.dp)) {
-            Text("Manage favourite groups", color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("Manage favourite groups", color = Tuner.Head, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
                 "Changes show on every TV that uses these favourites. Add groups from a channel's ★ Favourite panel.",
                 color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
@@ -136,7 +136,7 @@ fun GroupChannelsOverlay(
 
     SidePanel(820) {
         Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 28.dp, end = 24.dp, bottom = 20.dp)) {
-            Text(group?.label ?: "Group", color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text(group?.label ?: "Group", color = Tuner.Head, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
                 "Reorder or remove channels. To add one, hold OK on it in the channel list (◀).",
                 color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),

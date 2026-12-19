@@ -192,7 +192,8 @@ class Api(private val client: OkHttpClient, private val prefs: Prefs) {
     /** Returns the raw JSON too, so it can be cached for instant start-up. */
     suspend fun lineup(): Pair<Lineup, String> {
         val text = call("GET", "/api/v1/lineup")
-        return json.decodeFromString(Lineup.serializer(), text) to text
+        // Big (every channel): not on the main thread, where it would freeze the picture.
+        return withContext(Dispatchers.Default) { json.decodeFromString(Lineup.serializer(), text) } to text
     }
 
     /** The newest published app, or null if none (204). */
@@ -218,6 +219,7 @@ class Api(private val client: OkHttpClient, private val prefs: Prefs) {
     } catch (e: ApiException) {
         if (e.code == 404 || e.code == 422) emptyList() else throw e
     }
+
 
     suspend fun lineupVersion(): VersionResponse =
         json.decodeFromString(VersionResponse.serializer(), call("GET", "/api/v1/lineup/version"))

@@ -49,7 +49,7 @@ fun TakeoverDialog(prompt: TakeoverPrompt, onTakeOver: (String) -> Unit, onCance
     val allowed = full.inUse.filter { it.canTakeOver }
     Dialog {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("All ${full.maxStreams} ${full.source} streams are in use", color = Tuner.Gold, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text("All ${full.maxStreams} ${full.source} streams are in use", color = Tuner.Head, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             if (full.inUse.isEmpty() && full.external > 0) {
                 Text("Another app or device is using this ${full.source} account. Try again when it stops.",
                     color = Tuner.Text, fontSize = 17.sp)
@@ -98,7 +98,7 @@ fun ReminderDialog(r: io.github.kyle95wm.housetuner.data.Reminder, onWatch: () -
     Dialog {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(if (r.start > now + 30) "Starting soon" else if (r.start < now - 120) "Started ${(now - r.start) / 60} min ago" else "Starting now",
-                color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                color = Tuner.Head, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(r.title, color = Tuner.Text, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text("${clock(r.start)} – ${clock(r.stop)} on ${r.channelName}", color = Tuner.Muted, fontSize = 17.sp)
             Text("Switching to ${r.channelName} in ${left / 60}:${"%02d".format(left % 60)}", color = Tuner.Text, fontSize = 19.sp)
@@ -129,7 +129,7 @@ fun UpdateDialog(state: UpdateState, onInstall: () -> Unit, onLater: () -> Unit)
     }
     Dialog {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Update available", color = Tuner.Gold, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("Update available", color = Tuner.Head, fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text(
                 "House Tuner ${release.versionName} (${release.versionCode}) is ready. " +
                     "This TV has ${io.github.kyle95wm.housetuner.BuildConfig.VERSION_NAME} (${io.github.kyle95wm.housetuner.BuildConfig.VERSION_CODE}).",

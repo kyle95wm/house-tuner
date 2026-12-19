@@ -70,7 +70,7 @@ fun SetupScreen(state: Screen.Setup, vm: AppViewModel) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.widthIn(max = 820.dp),
         ) {
-            Text(appName, color = Tuner.Gold, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+            Text(appName, color = Tuner.Head, fontSize = 40.sp, fontWeight = FontWeight.Bold)
             Text("Find your server", color = Tuner.Text, fontSize = 26.sp)
             Text(
                 if (state.fromMain)
@@ -102,7 +102,7 @@ fun SetupScreen(state: Screen.Setup, vm: AppViewModel) {
                     onValueChange = { address = it.take(60) },
                     singleLine = true,
                     textStyle = TextStyle(color = Tuner.Text, fontSize = 22.sp),
-                    cursorBrush = SolidColor(Tuner.Gold),
+                    cursorBrush = SolidColor(Tuner.Head),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
                     keyboardActions = KeyboardActions(onGo = { keyboard?.hide(); vm.connectTo(address) }),
                     modifier = Modifier.width(420.dp).focusRequester(field)

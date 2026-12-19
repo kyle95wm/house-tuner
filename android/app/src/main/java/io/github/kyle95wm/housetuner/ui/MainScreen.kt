@@ -342,7 +342,7 @@ fun MainScreen(vm: AppViewModel) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(stopped!!.title, color = Tuner.Text, fontSize = 24.sp)
                     stopped!!.note?.let {
-                        Text("“$it”", color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                        Text("“$it”", color = Tuner.Head, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.padding(vertical = 8.dp))
                     }
                     Text("OK to watch again · Up/Down or Left to pick another channel", color = Tuner.Muted, fontSize = 16.sp)
@@ -366,7 +366,7 @@ fun MainScreen(vm: AppViewModel) {
                     Text("OK to try again · Up/Down to change channel · Left for channels · Back for the guide", color = Tuner.Muted, fontSize = 15.sp)
                     if (canFindServer && tuneError != null) Text(
                         "▶ Find the server, if it moved to another address",
-                        color = Tuner.Gold, fontSize = 17.sp, modifier = Modifier.padding(top = 10.dp),
+                        color = Tuner.Head, fontSize = 17.sp, modifier = Modifier.padding(top = 10.dp),
                     )
                 }
             }
@@ -656,7 +656,7 @@ private fun Pictures(
             for (right in listOf(false, true)) {
                 val ch = if (right) second else main
                 val withSound = right == soundRight
-                Box(tile(right).border(3.dp, if (withSound) Tuner.Gold else Color.Transparent, RoundedCornerShape(6.dp))) {
+                Box(tile(right).border(3.dp, if (withSound) Tuner.Head else Color.Transparent, RoundedCornerShape(6.dp))) {
                     val loading = if (right) state2.buffering else playback.buffering
                     if (loading) Text(
                         "Loading…", color = Tuner.Text, fontSize = 16.sp,
@@ -669,7 +669,7 @@ private fun Pictures(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(if (withSound) "🔈" else "", color = Tuner.Gold, fontSize = 18.sp)
+                    Text(if (withSound) "🔈" else "", color = Tuner.Head, fontSize = 18.sp)
                     OneLine(ch?.name.orEmpty(), scroll = false, color = if (withSound) Tuner.Text else Tuner.Muted, fontSize = 20.sp,
                         fontWeight = if (withSound) FontWeight.SemiBold else FontWeight.Normal)
                 }
@@ -742,7 +742,8 @@ private fun Banner(
     val list = listKey?.let { index?.listsByKey?.get(it) }
     Column(
         modifier.padding(32.dp).then(if (buttons != null) Modifier.fillMaxWidth() else Modifier.widthIn(max = 900.dp))
-            .background(Tuner.Panel, RoundedCornerShape(14.dp)).padding(horizontal = 22.dp, vertical = 12.dp),
+            .background(Tuner.Panel, RoundedCornerShape(14.dp))
+            .padding(horizontal = 22.dp, vertical = 12.dp),
     ) {
     if (!collapsed) Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -831,7 +832,7 @@ fun Badge(text: String) {
  */
 @Composable
 private fun NightBadge(applies: Boolean) {
-    val color = if (applies) Tuner.Gold else Tuner.Muted
+    val color = if (applies) Tuner.Head else Tuner.Muted
     Row(
         Modifier.background(Tuner.Row, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -872,7 +873,7 @@ private fun CatchupBar(vm: AppViewModel, cu: io.github.kyle95wm.housetuner.data.
             Badge("⟲ Catch-up")
             Spacer(Modifier.width(12.dp))
             OneLine(cu.title, scroll = true, color = Tuner.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(if (paused) "❚❚ Paused" else "", color = Tuner.Gold, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(if (paused) "❚❚ Paused" else "", color = Tuner.Head, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(10.dp))
         ProgressBar((into.toFloat() / dur).coerceIn(0f, 1f), Modifier.fillMaxWidth())
@@ -908,7 +909,7 @@ private fun ShiftBar(vm: AppViewModel, ch: Channel, shownAt: Long, modifier: Mod
             Badge(behindLive(sp.behindMs))
             Spacer(Modifier.width(12.dp))
             OneLine(title, scroll = true, color = Tuner.Text, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            Text(if (paused) "❚❚ Paused" else "", color = Tuner.Gold, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(if (paused) "❚❚ Paused" else "", color = Tuner.Head, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.height(10.dp))
         ProgressBar((sp.positionMs.toFloat() / sp.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f), Modifier.fillMaxWidth())

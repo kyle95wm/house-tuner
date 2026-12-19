@@ -49,7 +49,10 @@ object IntroState { var shown = false }
  * stays up until it is.
  */
 @Composable
-fun Intro(ready: () -> Boolean, onDone: () -> Unit) {
+fun Intro(
+    ready: () -> Boolean,
+    onDone: () -> Unit,
+) {
     val t = remember { Animatable(0f) }          // 0..1 across the drawing
     val fade = remember { Animatable(1f) }       // the whole intro's opacity at the end
     val focus = remember { FocusRequester() }
@@ -80,7 +83,7 @@ fun Intro(ready: () -> Boolean, onDone: () -> Unit) {
                     Text(
                         buildAnnotatedString {
                             append(Brand.LEAD)
-                            withStyle(SpanStyle(color = Tuner.Gold)) { append(Brand.TAIL) }
+                            withStyle(SpanStyle(color = Tuner.Head)) { append(Brand.TAIL) }
                         },
                         color = Tuner.Text, fontSize = 64.sp, fontWeight = FontWeight.Bold, softWrap = false,
                     )

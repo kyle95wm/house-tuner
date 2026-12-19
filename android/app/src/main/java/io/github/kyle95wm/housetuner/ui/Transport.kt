@@ -101,7 +101,7 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
                     }
                 }
                 .focusable()
-                .then(if (seekFocused) Modifier.border(2.dp, Tuner.Gold, RoundedCornerShape(8.dp)) else Modifier)
+                .then(if (seekFocused) Modifier.border(2.dp, Tuner.Head, RoundedCornerShape(8.dp)) else Modifier)
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
             val (fraction, left, right) = when {
@@ -139,13 +139,13 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
                         cu != null -> "Catch-up"
                         else -> "● LIVE"
                     },
-                    color = if (cu == null && !paused) Color(0xFFE5484D) else Tuner.Gold,
+                    color = if (cu == null && !paused) Tuner.LiveBar else Tuner.Head,
                     fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 )
             }
             Spacer(Modifier.height(6.dp))
             Box(Modifier.fillMaxWidth().height(if (seekFocused) 8.dp else 5.dp).background(Color.Black.copy(alpha = 0.4f), RoundedCornerShape(4.dp))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(Tuner.Gold, RoundedCornerShape(4.dp)))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(fraction).background(Tuner.Head, RoundedCornerShape(4.dp)))
             }
             Spacer(Modifier.height(4.dp))
             Row {
@@ -238,6 +238,6 @@ private fun DrawScope.drawTransport(icon: TransportIcon, c: Color) {
         }
         TransportIcon.Forward -> { drawPath(tri(0f, w / 2), c); drawPath(tri(w / 2, w), c) }
         TransportIcon.Rewind -> { drawPath(tri(w / 2, 0f), c); drawPath(tri(w, w / 2), c) }
-        TransportIcon.Live -> drawCircle(Color(0xFFE5484D).copy(alpha = c.alpha), radius = w * 0.3f)
+        TransportIcon.Live -> drawCircle(Tuner.liveDot(c.copy(alpha = 1f)).copy(alpha = c.alpha), radius = w * 0.3f)
     }
 }

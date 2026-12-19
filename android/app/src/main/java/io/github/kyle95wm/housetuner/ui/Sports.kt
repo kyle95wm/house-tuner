@@ -68,7 +68,6 @@ import java.util.Locale
  * reminder. Holding OK opens its details: follow either team, and every channel showing it.
  */
 
-private val Live = Color(0xFFFF5A5F)
 private var lastLeague = "" // kept while the app runs
 
 private fun isKey(ev: androidx.compose.ui.input.key.KeyEvent, code: Int) =
@@ -137,7 +136,7 @@ fun SportsOverlay(
     ) {
         Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 24.dp, end = 24.dp)) {
             Row(verticalAlignment = Alignment.Bottom) {
-                Text("Sports", color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                Text("Sports", color = Tuner.Head, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.width(16.dp))
                 Text("OK: watch, or remind me  ·  Hold OK: channels and follow a team", color = Tuner.Muted, fontSize = 14.sp)
             }
@@ -279,8 +278,8 @@ private fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, onCli
         modifier = modifier,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(50)),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = if (on) Tuner.Gold.copy(alpha = 0.25f) else Tuner.Row,
-            contentColor = if (on) Tuner.Gold else Tuner.Text,
+            containerColor = if (on) Tuner.Head.copy(alpha = 0.25f) else Tuner.Row,
+            contentColor = if (on) Tuner.Head else Tuner.Text,
             focusedContainerColor = Tuner.Gold, focusedContentColor = Tuner.Navy,
             pressedContainerColor = Tuner.Gold, pressedContentColor = Tuner.Navy,
         ),
@@ -312,7 +311,7 @@ private fun GameCard(
             pressedContainerColor = Tuner.Gold, pressedContentColor = Tuner.Navy,
         ),
         border = ClickableSurfaceDefaults.border(
-            border = if (g.mine.isNotEmpty()) androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(2.dp, Tuner.Gold))
+            border = if (g.mine.isNotEmpty()) androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(2.dp, Tuner.Head))
             else androidx.tv.material3.Border.None,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
@@ -325,7 +324,7 @@ private fun GameCard(
                     modifier = Modifier.weight(1f))
                 val w = whenText(a, now)
                 Text(if (reminded) "⏰ $w" else w, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                    color = if (w == "Live" && !focused) Live else if (reminded && !focused) Tuner.Gold else muted)
+                    color = if (w == "Live" && !focused) Tuner.Live else if (reminded && !focused) Tuner.Head else muted)
             }
             Spacer(Modifier.height(3.dp))
             Text(g.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -383,7 +382,7 @@ private fun GameDetails(
                 Column(Modifier.padding(start = 6.dp, bottom = 8.dp)) {
                     Text(g.leagueName + if (g.heading.isNotEmpty() && g.heading != g.leagueName) "  ·  ${g.heading}" else "",
                         color = Tuner.Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(g.title, color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2,
+                    Text(g.title, color = Tuner.Head, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -404,7 +403,7 @@ private fun GameDetails(
                         height = 48,
                         modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
                     ) {
-                        Text(if (t != null) "★" else "☆", fontSize = 18.sp, color = if (LocalContentColor.current == Tuner.Navy) Tuner.Navy else Tuner.Gold,
+                        Text(if (t != null) "★" else "☆", fontSize = 18.sp, color = if (LocalContentColor.current == Tuner.Navy) Tuner.Navy else Tuner.Head,
                             modifier = Modifier.width(30.dp))
                         Text(if (t != null) "Following $team" else "Follow $team", fontSize = 17.sp, maxLines = 1,
                             overflow = TextOverflow.Ellipsis)
@@ -448,7 +447,7 @@ private fun GameDetails(
                         }
                         Text(
                             when { on -> "▶ Watch"; reminded -> "⏰ Reminder set"; else -> "Remind me" },
-                            fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (focused) Tuner.Navy else Tuner.Gold,
+                            fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (focused) Tuner.Navy else Tuner.Head,
                         )
                     }
                 }

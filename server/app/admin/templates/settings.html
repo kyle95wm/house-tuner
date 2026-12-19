@@ -37,7 +37,7 @@
   {% else %}
   <p class="error">The backup at <code>{{ backup.url }}</code> isn't answering. TVs can't switch to it if this server goes down.</p>
   {% endif %}
-  <p class="muted">While this server is down (a restart, say), TVs switch to the backup within about 10 seconds and come back on their own afterwards. It gets a copy of this server's data every 5 minutes. Changes made on it while this server is down aren't copied back.</p>
+  <p class="muted">While this server is down (a restart, say), TVs switch to the backup within about 10 seconds and come back on their own afterwards. It gets a copy of this server's data every hour, so the newest changes may be missing on it. Changes made on it while this server is down aren't copied back.</p>
 </div>
 {% elif synced is not none %}
 <div class="card">

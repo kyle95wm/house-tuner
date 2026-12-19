@@ -330,7 +330,7 @@ private fun ChannelColumn(
                     val focused = LocalContentColor.current == Tuner.Navy
                     Column(Modifier.weight(1f)) {
                         OneLine(ch.name, scroll = focused, fontSize = 17.sp)
-                        Text(under, fontSize = 13.sp, color = if (focused) Tuner.Navy else if (who != null) Tuner.Gold else Tuner.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(under, fontSize = 13.sp, color = if (focused) Tuner.Navy else if (who != null) Tuner.Head else Tuner.Muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (showNow) {
@@ -340,10 +340,10 @@ private fun ChannelColumn(
                     val focused = LocalContentColor.current == Tuner.Navy
                     Column(Modifier.weight(1.3f)) {
                         OneLine(on?.title ?: "", scroll = focused, fontSize = 15.sp, color = if (focused) Tuner.Navy else Tuner.Muted)
-                        if (on != null) ProgressBar(on.progress(nowS), Modifier.fillMaxWidth(0.6f).padding(top = 2.dp), color = if (focused) Tuner.Navy else Tuner.Gold)
+                        if (on != null) ProgressBar(on.progress(nowS), Modifier.fillMaxWidth(0.6f).padding(top = 2.dp), color = if (focused) Tuner.Navy else Tuner.Head)
                     }
                 }
-                if (ch.id in favouriteIds) Text("★", fontSize = 16.sp, color = inRow(Tuner.Gold))
+                if (ch.id in favouriteIds) Text("★", fontSize = 16.sp, color = inRow(Tuner.Head))
                 if (ch.id == current?.id) Text("  ▶", fontSize = 14.sp)
             }
         }
@@ -431,7 +431,7 @@ fun ChannelDrawer(
 @Composable
 internal fun PanelHeading(title: String, hint: String) {
     Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 8.dp, bottom = 10.dp), verticalAlignment = Alignment.Bottom) {
-        Text(title, color = Tuner.Gold, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+        Text(title, color = Tuner.Head, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Text(hint, color = Tuner.Muted, fontSize = 13.sp)
     }

@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.ImageLoader
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import io.github.kyle95wm.housetuner.data.CaptionLook
@@ -518,7 +520,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun enterMain() {
-        cache.load()?.let { _index.value = LineupIndex(it) }
+        // Reading thousands of channels takes a second or so on a TV: in the background, so the
+        // opening isn't held up (nor stutters, below).
+        withContext(Dispatchers.Default) { cache.load()?.let { LineupIndex(it) } }?.let { _index.value = it }
         _screen.value = Screen.Main
         if (foreground && _index.value != null) startupChannel()?.let { tune(it, null, countZap = false, why = "start-up") }
         refreshLineup()
@@ -540,8 +544,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun refreshLineup() {
         try {
             val (lineup, raw) = api.lineup()
-            cache.save(raw)
-            _index.value = LineupIndex(lineup, _index.value?.watching.orEmpty())
+            val fresh = withContext(Dispatchers.Default) {
+                cache.save(raw)
+                LineupIndex(lineup)
+            }
+            _index.value = fresh.withWatching(_index.value?.watching.orEmpty())
             // Night Mode turned on or off (or retuned) for the channel playing: at once.
             _current.value?.let { cur ->
                 if (leaseId == null) return@let

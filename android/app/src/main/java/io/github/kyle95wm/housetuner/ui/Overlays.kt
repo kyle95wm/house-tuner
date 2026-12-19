@@ -80,13 +80,13 @@ private val RowShape = RoundedCornerShape(8.dp)
 internal fun SidePanel(width: Int, content: @Composable () -> Unit) {
     Box(
         Modifier.fillMaxHeight().width(width.dp)
-            .background(Brush.horizontalGradient(listOf(Tuner.PanelSolid, Tuner.Panel, Tuner.PanelSolid.copy(alpha = 0.8f)))),
+            .background(Brush.horizontalGradient(listOf(Tuner.PanelSolid, Tuner.Panel, Tuner.PanelSolid.copy(alpha = 0.8f))))
     ) { content() }
 }
 
 @Composable
 private fun Title(text: String, modifier: Modifier = Modifier) {
-    Text(text, color = Tuner.Gold, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = modifier)
+    Text(text, color = Tuner.Head, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = modifier)
 }
 
 @Composable
@@ -449,7 +449,7 @@ fun SearchOverlay(
                     onValueChange = { query = it.take(60) },
                     singleLine = true,
                     textStyle = TextStyle(color = Tuner.Text, fontSize = 22.sp),
-                    cursorBrush = SolidColor(Tuner.Gold),
+                    cursorBrush = SolidColor(Tuner.Head),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = {
                         vm.rememberSearch(query)
@@ -482,7 +482,7 @@ fun SearchOverlay(
                     decorationBox = { inner ->
                         if (query.isEmpty()) Text(
                             if (listening) "Listening… say a programme or channel" else "Programme or channel",
-                            color = if (listening) Tuner.Gold else Tuner.Muted, fontSize = 22.sp,
+                            color = if (listening) Tuner.Head else Tuner.Muted, fontSize = 22.sp,
                         )
                         inner()
                     },
@@ -586,7 +586,7 @@ private fun SearchTabButton(label: String, count: String, selected: Boolean, mod
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(22.dp)),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (selected) Tuner.Row else androidx.compose.ui.graphics.Color.Transparent,
-            contentColor = if (selected) Tuner.Gold else Tuner.Muted,
+            contentColor = if (selected) Tuner.Head else Tuner.Muted,
             focusedContainerColor = Tuner.Gold, focusedContentColor = Tuner.Navy,
         ),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
@@ -601,7 +601,7 @@ private fun SearchTabButton(label: String, count: String, selected: Boolean, mod
 
 @Composable
 private fun SectionLabel(text: String) {
-    Text(text, color = Tuner.Gold, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 4.dp))
+    Text(text, color = Tuner.Head, fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 6.dp, top = 10.dp, bottom = 4.dp))
 }
 
 /** A programme found by search: channel logo, title and episode, channel and when. */
@@ -627,7 +627,7 @@ private fun ProgrammeResult(vm: AppViewModel, ch: Channel, hit: SearchHit, nowS:
             p.isOn(nowS) -> Column(horizontalAlignment = Alignment.End, modifier = Modifier.width(120.dp)) {
                 Text("On now", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(4.dp))
-                ProgressBar(p.progress(nowS), Modifier.fillMaxWidth(), color = if (focused) Tuner.Navy else Tuner.Gold)
+                ProgressBar(p.progress(nowS), Modifier.fillMaxWidth(), color = if (focused) Tuner.Navy else Tuner.Head)
             }
             hit.catchup -> Text("⟲ Watch", fontSize = 14.sp, fontWeight = FontWeight.Bold)
             else -> Text("in ${untilText(p.start - nowS)}", fontSize = 14.sp, color = muted)
@@ -768,7 +768,7 @@ fun NewGroupOverlay(
                 onValueChange = { name = it.take(60) },
                 singleLine = true,
                 textStyle = TextStyle(color = Tuner.Text, fontSize = 22.sp),
-                cursorBrush = SolidColor(Tuner.Gold),
+                cursorBrush = SolidColor(Tuner.Head),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { if (name.isNotBlank()) onCreate(name) }),
                 modifier = Modifier.fillMaxWidth().focusRequester(fieldFocus)
@@ -823,7 +823,7 @@ private fun RecentTile(
                 OneLine(on?.title ?: "", scroll = focused, fontSize = 13.sp, color = if (focused) Tuner.Navy else Tuner.Muted)
                 if (on != null) {
                     Spacer(Modifier.height(4.dp))
-                    ProgressBar(on.progress(nowS), Modifier.fillMaxWidth(), color = if (focused) Tuner.Navy else Tuner.Gold)
+                    ProgressBar(on.progress(nowS), Modifier.fillMaxWidth(), color = if (focused) Tuner.Navy else Tuner.Head)
                 }
             }
         }

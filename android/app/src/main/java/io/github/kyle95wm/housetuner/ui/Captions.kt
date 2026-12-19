@@ -158,7 +158,7 @@ fun CaptionStyleOverlay(vm: AppViewModel, onClose: () -> Unit) {
     LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
     SidePanel(460) {
         Column(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Caption style", color = Tuner.Gold, fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            Text("Caption style", color = Tuner.Head, fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
             Text(
                 if (saved == null) "Now: Google TV's caption settings" else "Saved on this TV, for every channel",
                 color = Tuner.Muted, fontSize = 14.sp,
@@ -202,7 +202,7 @@ private fun CaptionPreview(look: CaptionLook?, modifier: Modifier) {
     Box(
         modifier.clip(RoundedCornerShape(10.dp))
             .background(Brush.linearGradient(listOf(Color(0xFF3A6EA5), Color(0xFF8BB8D8), Color(0xFF4E7D3A))))
-            .border(1.dp, Tuner.Gold.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
+            .border(1.dp, Tuner.Head.copy(alpha = 0.5f), RoundedCornerShape(10.dp)),
         contentAlignment = Alignment.Center,
     ) {
         AndroidView(

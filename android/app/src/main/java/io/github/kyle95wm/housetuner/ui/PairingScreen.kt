@@ -23,7 +23,7 @@ import androidx.tv.material3.Text
 @Composable
 fun LoadingScreen() {
     Box(Modifier.fillMaxSize().background(Tuner.PanelSolid), contentAlignment = Alignment.Center) {
-        Text("House Tuner", color = Tuner.Gold, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+        Text("House Tuner", color = Tuner.Head, fontSize = 40.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -35,7 +35,7 @@ fun PairingScreen(state: Screen.Pairing, server: String, checkCode: String?, onC
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.widthIn(max = 760.dp),
         ) {
-            Text("House Tuner", color = Tuner.Gold, fontSize = 40.sp, fontWeight = FontWeight.Bold)
+            Text("House Tuner", color = Tuner.Head, fontSize = 40.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(24.dp))
             Text("Pair this TV", color = Tuner.Text, fontSize = 26.sp)
             Spacer(Modifier.height(28.dp))
@@ -44,7 +44,7 @@ fun PairingScreen(state: Screen.Pairing, server: String, checkCode: String?, onC
             ) {
                 Text(
                     state.code ?: "· · ·",
-                    color = Tuner.Gold,
+                    color = Tuner.Head,
                     fontSize = 72.sp,
                     fontWeight = FontWeight.Bold,
                     fontFamily = FontFamily.Monospace,

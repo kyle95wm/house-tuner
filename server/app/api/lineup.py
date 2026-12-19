@@ -50,6 +50,8 @@ def get_lineup_version(device: Device = Depends(current_device), s: Session = De
     return {**_version(s), "offer_update": releases.take_offer(device.id), "second_picture": True}
 
 
+
+
 class NewGroupIn(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     source_id: int
