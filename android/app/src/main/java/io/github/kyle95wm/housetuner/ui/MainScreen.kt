@@ -187,9 +187,9 @@ fun MainScreen(vm: AppViewModel) {
             .background(Color.Black)
             // If focus ever drops out of the app's screens (a focused row disappeared), take
             // it back, so the remote never ends up talking to the system instead. Not while this
-            // screen is going away (the server list replacing it): focus would stay on a node
-            // that's gone, and the next key would crash the app.
-            .onFocusChanged { rootSelfFocused = it.isFocused; if (!it.hasFocus && vm.screen.value == Screen.Main) runCatching { rootFocus.requestFocus() } }
+            // screen is going away (the server list or the intro replacing it): focus would stay
+            // on a node that's gone, and the next key would crash the app.
+            .onFocusChanged { rootSelfFocused = it.isFocused; if (!it.hasFocus && vm.screen.value == Screen.Main && IntroState.shown) runCatching { rootFocus.requestFocus() } }
             .focusRequester(rootFocus)
             .focusable()
             .onPreviewKeyEvent { ev ->

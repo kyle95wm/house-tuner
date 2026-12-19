@@ -16,6 +16,7 @@ import okhttp3.Request
 import io.github.kyle95wm.housetuner.BuildConfig
 import io.github.kyle95wm.housetuner.data.AppRelease
 import io.github.kyle95wm.housetuner.data.Prefs
+import io.github.kyle95wm.housetuner.ui.IntroState
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -149,6 +150,7 @@ class InstallReceiver : BroadcastReceiver() {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
                 context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                if (AppVisibility.onScreen) IntroState.ownScreen = true
             }
             PackageInstaller.STATUS_SUCCESS -> Unit // the app is replaced and restarted
             else -> {

@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,8 +42,17 @@ import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
-/** Did this run of the app already show the intro? Coming back from the background skips it. */
-object IntroState { var shown = false }
+/** Has the intro been shown since the app was last opened? Leaving the app resets it (Android
+ *  keeps the app running after Home or Back, so a new run of it is rare). */
+object IntroState {
+    var shown by mutableStateOf(false)
+
+    /** One of Android's screens that the app itself opened is on top (voice search, installing
+     *  an update): coming back from it isn't opening the app. */
+    var ownScreen = false
+
+    fun left() { if (!ownScreen) shown = false }
+}
 
 /**
  * A short opening: the mark is drawn (drawMark, in IntroMark.kt) and the name fades in beside it.

@@ -2,6 +2,7 @@ package io.github.kyle95wm.housetuner.ui
 
 import io.github.kyle95wm.housetuner.update.AppVisibility
 import io.github.kyle95wm.housetuner.update.UpdateJobService
+import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
@@ -13,9 +14,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.kyle95wm.housetuner.data.EventLog
 import java.util.Locale
@@ -50,18 +48,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             TunerTheme {
                 val screen by vm.screen.collectAsStateWithLifecycle()
-                var intro by remember { mutableStateOf(!IntroState.shown) }
-                // The intro, only when the app first opens (not each time it comes back to the
-                // front). The app starts up behind it, but nothing is drawn under it: the video
-                // sits in its own layer and would show through. The sound waits for it too.
-                if (intro) {
+                // The intro, each time the app is opened (see IntroState). The app starts up behind
+                // it, but nothing is drawn under it: the video sits in its own layer and would show
+                // through. The sound waits for it too.
+                if (!IntroState.shown) {
                     DisposableEffect(Unit) {
                         vm.player.player.volume = 0f
                         onDispose { vm.player.player.volume = 1f }
                     }
                     Intro(ready = { screen != Screen.Loading }) {
                         IntroState.shown = true
-                        intro = false
                     }
                 } else when (val s = screen) {
                     Screen.Loading -> LoadingScreen()
@@ -83,8 +79,21 @@ class MainActivity : ComponentActivity() {
         vm.onForeground()
     }
 
+    override fun onResume() {
+        super.onResume()
+        IntroState.ownScreen = false
+    }
+
+    // Every screen the app opens from here goes through this one (startActivity too).
+    @Suppress("DEPRECATION")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        super.startActivityForResult(intent, requestCode, options)
+        IntroState.ownScreen = true // only if it opened: the line above throws if it can't
+    }
+
     override fun onStop() {
         AppVisibility.onScreen = false
+        if (!isChangingConfigurations) IntroState.left()
         vm.onBackground()
         super.onStop()
     }
