@@ -85,6 +85,7 @@ LEAGUES: list[tuple[str, str, str, str]] = [
 ]
 _LEAGUES = [(lid, name, sport, re.compile(p, re.I)) for lid, name, sport, p in LEAGUES]
 OTHER = ("other", "Other sports", "")
+NHL = ("nhl", "NHL", "Hockey")
 
 # A guide category or channel category that means sport.
 _SPORTY = re.compile(
@@ -157,6 +158,35 @@ def league_of(*texts: str) -> tuple[str, str, str] | None:
     return None
 
 
+# Guides often list an NHL game as plain "Hockey" ("Hockey: Blues vs Panthers"), so its teams
+# say it's the NHL. (places, name): update when a team moves or joins.
+_NHL_TEAMS = [
+    (("Anaheim",), "Ducks"), (("Boston",), "Bruins"), (("Buffalo",), "Sabres"), (("Calgary",), "Flames"),
+    (("Carolina",), "Hurricanes"), (("Chicago",), "Blackhawks"), (("Colorado",), "Avalanche"),
+    (("Columbus",), "Blue Jackets"), (("Dallas",), "Stars"), (("Detroit",), "Red Wings"),
+    (("Edmonton",), "Oilers"), (("Florida",), "Panthers"), (("Los Angeles", "LA", "L.A."), "Kings"),
+    (("Minnesota",), "Wild"), (("Montreal",), "Canadiens"), (("Nashville",), "Predators"),
+    (("New Jersey", "NJ"), "Devils"), (("New York", "NY", "N.Y."), "Islanders"),
+    (("New York", "NY", "N.Y."), "Rangers"), (("Ottawa",), "Senators"), (("Philadelphia",), "Flyers"),
+    (("Pittsburgh",), "Penguins"), (("San Jose",), "Sharks"), (("Seattle",), "Kraken"),
+    (("St. Louis", "Saint Louis"), "Blues"), (("Tampa Bay",), "Lightning"), (("Toronto",), "Maple Leafs"),
+    (("Utah",), "Mammoth"), (("Vancouver",), "Canucks"), (("Vegas",), "Golden Knights"),
+    (("Washington",), "Capitals"), (("Winnipeg",), "Jets"),
+]
+# Other hockey, where a team can share an NHL team's name (the AHL's Senators and Canucks).
+_NOT_NHL = re.compile(r"\b(AHL|ECHL|OHL|WHL|QMJHL|PWHL|KHL|NCAA\w*)\b|college|women|junior", re.I)
+
+
+def nhl_teams(teams: tuple[str, ...], hockey: bool, *texts: str) -> tuple[str, str] | None:
+    """Both sides' full names, if they're NHL teams. A name alone ("Kings", "Panthers") only
+    counts when [texts] already say it's [hockey]; otherwise both need their city too."""
+    if len(teams) != 2 or any(t and _NOT_NHL.search(t) for t in texts):
+        return None
+    known = _NHL_FULL | _NHL_SHORT if hockey else _NHL_FULL
+    a, b = (known.get(" ".join(_word_list(t))) for t in teams)
+    return (a, b) if a and b and a != b else None
+
+
 @dataclass
 class Found:
     """One airing of a game (or event), before grouping."""
@@ -197,6 +227,12 @@ def classify(title: str, subtitle: str, category: str, channel_category: str, ch
         found = Matchup(parts[0] if len(parts) > 1 else "", parts[-1], ())
     # The channel says which, when the programme doesn't ("Sky Sports Premier League", "NBA TV").
     league = league or league_of(channel_name) or league_of(channel_category) or OTHER
+    if league[0] in ("nhl", "hockey", "other"):
+        full = nhl_teams(found.teams, league[0] != "other", title, subtitle, channel_name, channel_category)
+        if full:
+            # Full names, so "Stars v Jets" here and "Dallas v Winnipeg" elsewhere are one game.
+            sep = " at " if " at " in found.label else " v "
+            found, league = Matchup(found.heading, sep.join(full), full), NHL
     return found, league, _LIVE_MARK in title
 
 
@@ -282,6 +318,12 @@ def _word_list(team: str) -> list[str]:
     t = unicodedata.normalize("NFKD", team).encode("ascii", "ignore").decode().lower()
     words = re.findall(r"[a-z0-9]+", re.sub(r"\(.*?\)", " ", t))
     return [w for w in words if w not in _DROP_WORDS] or words
+
+
+# The team's name as listed -> its full name.
+_NHL_FULL = {" ".join(_word_list(f"{place} {name}")): f"{places[0]} {name}"
+             for places, name in _NHL_TEAMS for place in places}
+_NHL_SHORT = {" ".join(_word_list(name)): f"{places[0]} {name}" for places, name in _NHL_TEAMS}
 
 
 def _team_words(team: str) -> frozenset[str]:
@@ -545,6 +587,8 @@ def build(s: Session, now: int | None = None, user_id: int | None = None) -> dic
                         "start": f.start, "stop": f.stop, "title": f.title, "live": f.live,
                         "guide": f.from_guide, "country": c.country})
         league = next((f.league for f in g.airings if f.league[0] != "other"), g.first.league)
+        if league[0] == "hockey" and any(f.league == NHL for f in g.airings):
+            league = NHL  # one channel only says "Hockey", another says more
         # The fuller name of the two ("Pittsburgh Steelers v Jacksonville Jaguars" over "Steelers v Jaguars").
         best = max(g.airings, key=lambda f: (len(f.teams), len(f.label) if len(f.label) < 70 else 0))
         games.append({

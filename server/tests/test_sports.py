@@ -1,5 +1,6 @@
 """The sports hub: games found in the guide and in one-game channels' names, grouped."""
 import asyncio
+import sqlite3
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -65,6 +66,49 @@ def test_which_programmes_are_games():
     race = sports.classify("Formula 1 - Abu Dhabi Grand Prix ᴸᶦᵛᵉ", "", "Sports", "")
     assert race and race[1][0] == "f1" and race[0].teams == ()
     assert sports.classify("CAF Champions League: MC Alger v Zamalek", "", "Sports", "")[1][0] == "soccer"
+
+
+def test_nhl_games_listed_as_plain_hockey():
+    def league(title, subtitle="", category="Sports", channel_category="", channel=""):
+        return sports.classify(title, subtitle, category, channel_category, channel)[1][0]
+
+    assert league("Hockey: Blues vs Panthers (Panthers Broadcast)") == "nhl"
+    assert league("Hockey: St. Louis Blues vs Montréal Canadiens") == "nhl"
+    assert league("NY Rangers at LA Kings", category="Hockey") == "nhl"
+    # Both full names are enough, even when nothing says hockey.
+    assert league("Dallas Stars vs Winnipeg Jets") == "nhl"
+    assert league("Kings vs Panthers") == "other"
+    # Other leagues' teams, some with an NHL team's name.
+    assert league("Hockey: Belleville Senators vs Abbotsford Canucks") == "hockey"
+    assert league("AHL Hockey: Senators vs Canucks") == "hockey"
+    assert league("Hockey: Senators vs Canucks", "AHL on TSN") == "hockey"
+    assert league("Hockey: Toronto vs Montreal") == "hockey"
+    assert league("Hockey: Boston Bruins vs Team Sweden") == "hockey"
+    assert league("NFL: New York Jets at Carolina Panthers") == "nfl"
+
+
+def test_nhl_teams_get_their_full_names():
+    m = sports.classify("Hockey: Stars @ Jets", "", "Sports", "")[0]
+    assert (m.label, m.teams) == ("Dallas Stars at Winnipeg Jets", ("Dallas Stars", "Winnipeg Jets"))
+
+
+def test_a_game_is_nhl_when_one_channel_says_so(admin, provider):
+    admin.post_form("/admin/sources/new", XTREAM_SOURCE)
+    assert asyncio.run(ingest.refresh_guide(1))[0]
+    now = int(time.time())
+    with session_scope() as s:
+        chans = s.query(SourceChannel).order_by(SourceChannel.id).limit(2).all()
+        for i, c in enumerate(chans):
+            c.epg_id, c.epg_source_id = f"hockey{i}", None
+    db = sqlite3.connect(store.guide_path(1))
+    for i, title in enumerate(("Hockey: Utah vs Vancouver", "Hockey: Mammoth vs Canucks")):
+        db.execute("INSERT INTO p (channel, start, stop, title, subtitle, category) VALUES (?, ?, ?, ?, '', 'Sports')",
+                   (f"hockey{i}", now - 60 + i, now + 7200, title))
+    db.commit()
+    db.close()
+    with session_scope() as s:
+        game = next(g for g in sports.build(s)["games"] if "Utah" in g["title"])
+    assert game["league"] == "nhl" and len(game["airings"]) == 2
 
 
 def test_times_in_channel_names():
