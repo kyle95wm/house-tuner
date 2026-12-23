@@ -93,6 +93,7 @@ fun MainScreen(vm: AppViewModel) {
     val canFindServer = serverUnreachable && io.github.kyle95wm.housetuner.data.Servers.findsItsOwn
     val takeover by vm.takeover.collectAsStateWithLifecycle()
     val stopped by vm.stopped.collectAsStateWithLifecycle()
+    val idleWarning by vm.idleWarning.collectAsStateWithLifecycle()
     val dueReminder by vm.dueReminder.collectAsStateWithLifecycle()
     val update by vm.update.collectAsStateWithLifecycle()
     val updateDialog by vm.updateDialog.collectAsStateWithLifecycle()
@@ -577,6 +578,7 @@ fun MainScreen(vm: AppViewModel) {
         if (updateDialog && takeover == null) {
             UpdateDialog(update, onInstall = vm::installUpdate, onLater = vm::dismissUpdate)
         }
+        idleWarning?.let { IdleWarning(it) } // over everything: any button answers it (MainActivity)
 
         message?.let {
             Text(

@@ -81,6 +81,11 @@ sealed interface Screen {
 /** How long a game's channel has to show a picture before the next one is tried. */
 private const val GAME_START_MS = 15_000L
 
+/** Playback stops after this long without a button press... */
+const val IDLE_STOP_MS = 4 * 3_600_000L
+/** ...and the warning is up for this long before it does. */
+const val IDLE_WARNING_MS = 2 * 60_000L
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     val prefs = Prefs(app)
     private val net = Net(app)
@@ -148,7 +153,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _takeover = MutableStateFlow<TakeoverPrompt?>(null)
     val takeover: StateFlow<TakeoverPrompt?> = _takeover.asStateFlow()
 
-    /** Playback was stopped (taken over, stopped from the admin page). OK resumes. */
+    /** Playback was stopped (taken over, stopped from the admin page, nobody watching). OK resumes. */
     private val _stopped = MutableStateFlow<Stopped?>(null)
     val stopped: StateFlow<Stopped?> = _stopped.asStateFlow()
 
@@ -310,6 +315,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun onForeground() {
         foreground = true
+        startIdleWatch()
         refreshUpdateAbility()
         foregroundAt = SystemClock.elapsedRealtime()
         if (_screen.value == Screen.Main) {
@@ -327,6 +333,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun onBackground() {
         EventLog.add("App left the screen")
         foreground = false
+        idleJob?.cancel()
+        _idleWarning.value = null
         pollJob?.cancel()
         relocateJob?.cancel()
         watchingJob?.cancel()
@@ -614,6 +622,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         EventLog.add("Sent here from ${cmd.from}: ${ch.name}")
+        userActivity() // somebody is choosing what this TV plays
         _showVideo.tryEmit(Unit)
         tune(ch, null, takeoverLeaseId = cmd.takeoverLeaseId, why = "sent from ${cmd.from}")
         _messages.tryEmit("From ${cmd.from}")
@@ -1315,6 +1324,58 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val p = _takeover.value ?: return
         _takeover.value = null
         if (leaseId == null) _stopped.value = Stopped("Every ${p.full.source} stream is in use")
+    }
+
+    // ---- nobody watching? ------------------------------------------------------------
+    // A box can stay awake after its TV is turned off, and would play to nobody for ever. With
+    // no button pressed for IDLE_STOP_MS it stops, after a warning any button answers.
+
+    /** Seconds until this TV stops by itself, while the warning is up; null otherwise. */
+    private val _idleWarning = MutableStateFlow<Int?>(null)
+    val idleWarning: StateFlow<Int?> = _idleWarning.asStateFlow()
+    private var lastActivity = SystemClock.elapsedRealtime()
+    private var idleJob: Job? = null
+
+    /** How long without a button press before it stops. Shorter only to try it (MainActivity). */
+    var idleStopMs = IDLE_STOP_MS
+
+    /** Somebody pressed a button, or sent something here. Takes the warning away. */
+    fun userActivity() {
+        lastActivity = SystemClock.elapsedRealtime()
+        if (_idleWarning.value != null) {
+            _idleWarning.value = null
+            EventLog.add("Still watching")
+        }
+    }
+
+    private fun startIdleWatch() {
+        idleJob?.cancel()
+        lastActivity = SystemClock.elapsedRealtime()
+        idleJob = viewModelScope.launch {
+            while (true) {
+                val playing = _screen.value == Screen.Main && _current.value != null && _stopped.value == null
+                val left = lastActivity + idleStopMs - SystemClock.elapsedRealtime()
+                when {
+                    !playing -> { _idleWarning.value = null; delay(5_000) }
+                    left <= 0 -> stopIdle()
+                    left <= IDLE_WARNING_MS -> {
+                        if (_idleWarning.value == null) EventLog.add("No button pressed for a long time: asking if anyone's watching")
+                        _idleWarning.value = ((left + 999) / 1_000).toInt()
+                        delay(250)
+                    }
+                    else -> delay(minOf(left - IDLE_WARNING_MS, 5_000))
+                }
+            }
+        }
+    }
+
+    private fun stopIdle() {
+        _idleWarning.value = null
+        EventLog.add("Stopped: nobody pressed a button")
+        _takeover.value = null
+        closeSecond()
+        _showVideo.tryEmit(Unit) // close the guide or a menu left open, so the reason shows
+        stopPlayback("Stopped because no button was pressed for ${IDLE_STOP_MS / 3_600_000} hours", release = true)
     }
 
     // ---- the second picture (multi view) -------------------------------------------

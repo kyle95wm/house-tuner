@@ -65,7 +65,116 @@ def test_which_programmes_are_games():
     # A race or a round without two sides, when a league is named.
     race = sports.classify("Formula 1 - Abu Dhabi Grand Prix ᴸᶦᵛᵉ", "", "Sports", "")
     assert race and race[1][0] == "f1" and race[0].teams == ()
+    # Basketball's Champions League isn't soccer's.
+    bcl = sports.classify("Basketball Champions League | Cholet vs Hapoel Holon ᴸᶦᵛᵉ", "", "", "")
+    assert bcl[1] == ("bcl", "Basketball Champions League", "Basketball") and bcl[0].teams == ("Cholet", "Hapoel Holon")
+    assert sports.classify("UEFA Champions League: Arsenal v Bayern", "", "Sports", "")[1][0] == "ucl"
     assert sports.classify("CAF Champions League: MC Alger v Zamalek", "", "Sports", "")[1][0] == "soccer"
+
+
+def test_leagues_with_names_alike():
+    def league(title, category="Sports", channel=""):
+        return sports.classify(title, "", category, "", channel)[1][0]
+
+    assert league("Premier League - Brentford v Newcastle United") == "epl"
+    assert league("Canadian Premier League Soccer - Forge FC at Atlético Ottawa") == "soccer"
+    assert league("Under 18 Premier League - Manchester United U18 v Leicester City U18") == "soccer"
+    assert league("Indian Premier League: Mumbai v Chennai") == "cricket"
+    assert league("Volleyball Champions League - Marathas vs. Spikers") == "other"
+    assert league("UEFA Women's Champions League Soccer - Internazionale vs. Arsenal") == "womens-soccer"
+    assert league("League One Volleyball : LOVB Madison at LOVB Atlanta") == "other"
+    assert league("Japan Rugby League One - Division 1: D-Rocks v Honda Heat") == "rugby"
+    assert league("RFL Women's Super League - Grand Final: Wigan Warriors v York Valkyrie") == "rugby"
+    assert league("High School Baseball - Tournament: Damien vs. Honokaai") == "other"
+    assert league("MLB Baseball - Rockies at Dodgers") == "mlb"
+    assert league("Major League Table Tennis - Atlanta Blazers vs. Portland Paddlers") == "other"
+    # The title's sport wins over the channel's.
+    assert league("Women's College Volleyball - Louisville vs. Pitt", channel="NFL Network") == "other"
+    # Without two sides, a league the hub knows must be named.
+    assert sports.classify("Women's College Volleyball : Championship", "", "Sports", "") is None
+
+
+def test_an_event_in_a_channels_name_is_not_the_channels_league():
+    n = sports._lasting_name
+    assert n("ESPN+ B 248: 14:00 NFL Network: MNF Playbook 12-22") == "ESPN+ B 248"
+    assert n("(TSN+ 021) | LaLiga 2") == "(TSN+ 021)"
+    assert n("NFL C 03:") == "NFL C 03"
+    for name in ("NHL ANAHEIM DUCKS", "UK SKY SPORTS PREMIER LEAGUE", "4K: Sky Sport 1 (NZ)", "NBA TV", "US UFC 24/7"):
+        assert n(name) == name
+
+
+DEC = int(datetime(2026, 12, 23, 0, 40, tzinfo=ET).timestamp())
+
+
+def _shown(title, when=DEC, subtitle="", category="Sports"):
+    return sports.classify(title, subtitle, category, "Sports", "", when) is not None
+
+
+def test_old_games_are_left_out():
+    for title in (
+        "MLB Baseball : 1960 World Series, Game 7: New York Yankees at Pittsburgh Pirates",
+        "The Premier League's Greatest Games - 2012: Chelsea v Manchester United",
+        "Premier League Archive - Crystal Palace v Liverpool (3-3)",
+        "EFL Cup - 2012 Final: Liverpool v Cardiff City",
+        "Scottish Premiership Football - 2016/17: Celtic v Rangers",
+        "Bundesliga Basketball - 2025-26: Rasta Vechta vs. Bamberg Baskets",
+        "Betway Prem 24/25: Pirates v Gallants",
+        "Dolphins vs. Patriots | Week 14, 2003",
+        "Nadal v Djokovic - London 2015 Round Robin",
+        "AO99 Women's Final - Hingis v Mauresmo", "AO26 Men's Third Round - Sinner v Spizzirri",
+        "San Diego State vs. #17 Boise State (11/21/26)",
+        "College Football - 2026: BYU at UCF",  # this year's, but a rerun
+        "NRL - R25 Storm v Panthers", "AFL - Round 6 Sydney v GWS",  # months after their seasons
+        "FIFA World Cup 2026 - Final: Spain vs. Argentina",
+        "LaLiga Mini - Barcelona vs Real Sociedad", "A-League: Mini Match : Mini Match: Adelaide United V Newcastle Jets",
+        "NASCAR vs. Box Office Bombs - S04E13", "Darts Gold - 2012 PDC World Darts Championship: Part v Wade",
+    ):
+        assert not _shown(title), title
+    assert not _shown("Boxing", subtitle="2022: Claressa Shields vs Savannah Marshall")
+
+
+def test_games_of_now_are_not_taken_for_old_ones():
+    for title in (
+        "PL 26/27: Man City v Hull", "LALIGA EA SPORTS 2026/2027 MD17 - Sevilla FC vs Racing Club",
+        "Top 14 - Stade Français Paris v Stade Toulousain", "World Darts Championship 2026/27",
+        "2026 FIBA 3x3 AmeriCup - Men's Final: United States vs. Canada",
+        "2027 IIHF World Junior Championship - Pre-Tournament: Canada U20 vs. Sweden U20",
+        "Tennis: ATP Rio Open 2026 - Final",
+        "Soccer: Sabah 1975 v Pahang", "Serie B - Como 1907 v Palermo",
+        "Utah State vs. San Diego State (12/20/26)", "Soccer: Ajax v PSV 12/13",
+        "NFL Football - Denver Broncos at Las Vegas Raiders",
+    ):
+        assert _shown(title), title
+    # Marked live, whatever else it says.
+    assert _shown("NRL - R25 Storm v Panthers ᴸᶦᵛᵉ") and _shown("Boxing 2025: Shields v Marshall ᴸᶦᵛᵉ")
+
+
+def test_old_depends_on_the_date():
+    at = lambda *a: int(datetime(*a, 12, tzinfo=ET).timestamp())  # noqa: E731
+    assert _shown("NRL - R25 Storm v Panthers", at(2027, 8, 20))
+    assert _shown("MLB Baseball - Rockies at Dodgers", at(2026, 10, 28))
+    assert _shown("AO27 Men's Final - Sinner v Alcaraz", at(2027, 1, 31))
+    # Last season's finals in the new year, and a season until its summer.
+    assert _shown("College Football 2026 Championship: Texas v Ohio State", at(2027, 1, 18))
+    assert not _shown("College Football 2026 Championship: Texas v Ohio State", at(2027, 3, 2))
+    assert _shown("PL 26/27: Man City v Hull", at(2027, 5, 20))
+    assert not _shown("PL 26/27: Man City v Hull", at(2027, 8, 2))
+
+
+def test_channels_of_old_fights_are_left_out(admin, provider):
+    admin.post_form("/admin/sources/new", XTREAM_SOURCE)
+    assert asyncio.run(ingest.refresh_guide(1))[0]
+    now = int(time.time())
+    with session_scope() as s:
+        # The same channel under two names, sharing a guide.
+        for c, name in zip(s.query(SourceChannel).order_by(SourceChannel.id).limit(2), ("UFC Channel", "US UFC 24/7")):
+            c.name, c.epg_id, c.epg_source_id = name, "fights", None
+    store.build(1, [
+        Programme("fights", now - 60, now + 3600, "UFC 136: Stipe Miocic vs. Joey Beltran", category="Sports"),
+        Programme("fights", now + 3600, now + 7200, "UFC 332: Jones vs. Aspinall ᴸᶦᵛᵉ", category="Sports"),
+    ])
+    with session_scope() as s:
+        assert [g["title"] for g in sports.build(s)["games"]] == ["Jones v Aspinall"]
 
 
 def test_nhl_games_listed_as_plain_hockey():

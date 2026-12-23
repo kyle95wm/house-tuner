@@ -31,6 +31,8 @@ class Settings(BaseSettings):
     # Where to fetch app updates: a GitHub repository ("owner/name") whose releases carry the
     # APK. Empty: only APKs published straight into DATA_DIR/releases (build-apk.sh --publish).
     app_releases_repo: str = ""
+    # TheSportsDB's key, for the sports calendar (see fixtures.py). Empty: never contacted.
+    sportsdb_key: str = ""
     # The demo (demo/start.sh): made-up channels and TVs. The admin pages say so, and the
     # sign-in page gives the demo's logins.
     demo: bool = False

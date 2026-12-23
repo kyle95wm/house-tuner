@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -46,6 +47,9 @@ class MainActivity : ComponentActivity() {
         UpdateJobService.schedule(applicationContext) // update checks while the app is closed
         displayListener.onDisplayChanged(Display.DEFAULT_DISPLAY) // the starting mode
         displays.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
+        // To see the "Still watching?" warning without the wait (stop the app first):
+        // adb shell am start -n io.github.kyle95wm.housetuner/.ui.MainActivity --ei try_idle_s 150
+        intent.getIntExtra("try_idle_s", 0).takeIf { it > 0 }?.let { vm.idleStopMs = it * 1_000L }
         setContent {
             TunerTheme {
                 val screen by vm.screen.collectAsStateWithLifecycle()
@@ -88,6 +92,29 @@ class MainActivity : ComponentActivity() {
         IntroState.ownScreen = false
     }
 
+    /** Any button (or touch): somebody's there. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        vm.userActivity()
+    }
+
+    // The button that answers the "Still watching?" warning does nothing else, wherever the
+    // focus is: its repeats and letting go are kept back too. The volume still works.
+    private var answeredWith: Int? = null
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val down = event.action == KeyEvent.ACTION_DOWN
+        if (down && event.repeatCount == 0) {
+            answeredWith = event.keyCode.takeIf { vm.idleWarning.value != null && it !in VOLUME_KEYS }
+        }
+        if (answeredWith == event.keyCode) {
+            vm.userActivity()
+            if (!down) answeredWith = null
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     // Every screen the app opens from here goes through this one (startActivity too).
     @Suppress("DEPRECATION")
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
@@ -107,3 +134,5 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 }
+
+private val VOLUME_KEYS = setOf(KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE)

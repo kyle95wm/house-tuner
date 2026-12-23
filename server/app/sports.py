@@ -54,11 +54,12 @@ LEAGUES: list[tuple[str, str, str, str]] = [
     ("ncaaw", "Women's college basketball", "Basketball",
      r"\bNCAAW\b|NCAA women.?s basketball|women.?s college basketball"),
     ("ncaab", "College basketball", "Basketball", r"\bNCAAB\b|\bNCAAM\b|NCAA men.?s basketball|college basketball"),
+    ("bcl", "Basketball Champions League", "Basketball", r"basketball champions league"),
     ("nhl", "NHL", "Hockey", r"\bNHL\b"),
     ("hockey", "Hockey", "Hockey", r"\bhockey\b|\b(AHL|OHL|WHL|QMJHL|PWHL|KHL)\b"),
     ("mlb", "MLB", "Baseball", r"\bMLB\b|\bbaseball\b"),
     ("epl", "Premier League", "Soccer", r"premier league|\bEPL\b|\bPL \d"),
-    ("ucl", "Champions League", "Soccer", r"\bUCL\b|(?<!CAF )champions league"),
+    ("ucl", "Champions League", "Soccer", r"\bUCL\b|(?<!CAF )(?<!basketball )champions league"),
     ("uel", "Europa League", "Soccer", r"europa (conference )?league|conference league"),
     ("laliga", "La Liga", "Soccer", r"\bla ?liga\b"),
     ("seriea", "Serie A", "Soccer", r"\bserie a\b"),
@@ -85,6 +86,18 @@ LEAGUES: list[tuple[str, str, str, str]] = [
 ]
 _LEAGUES = [(lid, name, sport, re.compile(p, re.I)) for lid, name, sport, p in LEAGUES]
 OTHER = ("other", "Other sports", "")
+_BY_ID = {lid: (lid, name, sport) for lid, name, sport, _ in LEAGUES} | {"other": OTHER}
+# Names that hold another league's ("Canadian Premier League", "Volleyball Champions
+# League"): looked for before LEAGUES.
+_ALIKE = [(re.compile(p, re.I), _BY_ID[lid]) for lid, p in (
+    ("other", r"volleyball|netball|handball|table tennis|softball|\bbowls\b|bundesliga basketball|"
+              r"(minor league|high school|college|women.?s pro) baseball"),
+    ("rugby", r"rugby league|\bRFL\b"),
+    ("cricket", r"(indian|pakistan|caribbean|lanka|bangladesh|nepal) premier league"),
+    ("womens-soccer", r"women.?s champions league"),
+    ("soccer", r"(canadian|scottish|welsh|irish|russian|ukrainian|egyptian|ghana|south african|saudi) premier league|"
+               r"\b(under.?|U-?)(1\d|2[0-3])s? premier league|premier league (2\b|U-?\d\d|cup)"),
+)]
 NHL = ("nhl", "NHL", "Hockey")
 
 # A guide category or channel category that means sport.
@@ -97,6 +110,9 @@ _NOT_A_GAME = re.compile(
     r"highlights?|classics?|all-time|\breview\b|rewind|replay|recap|preview|pre-?game|post-?game|tailgate|"
     r"game ?day|countdown|^ended\b|^upcoming\b|next game|\bHLS?\b|features|on this day|games of the year|\ben 60\b|throwback|from the vault|best of\b|destaques|resumen|resumo|in an hour|no games?\b|no fixtures|no events?\b|encore|condensed|"
     r"\b\d+ in \d+\b|magazine|\bshow\b|\btalk\b|tonight|insider|press conference|\bdraft\b|"
+    r"\bretro\b|\barchive\b|\bgreatest\b|\bflashback\b|\btimeless\b|yule log|\b(darts|cricket) gold\b|cricket shorts|"
+    r"wonderful world of|golf fix|official film|championship points|\btop (?!14\b)\d+\b|\b\d+ years of\b|\bwrap\b|"
+    r"\bmini( ?match\b| ?[-:–])|\bin 60\b|\bS\d+ ?E\d+\b|"
     r"reloaded|stories|documentary|\bin 30\b|(^|: )(19|20)\d\d: ", re.I)
 # A sport event that isn't one side against another (a race, a tournament round, a card).
 _EVENT = re.compile(
@@ -152,6 +168,9 @@ def _team_ok(t: str) -> bool:
 
 
 def league_of(*texts: str) -> tuple[str, str, str] | None:
+    for pat, league in _ALIKE:
+        if any(t and pat.search(t) for t in texts):
+            return league
     for lid, name, sport, pat in _LEAGUES:
         if any(t and pat.search(t) for t in texts):
             return lid, name, sport
@@ -187,6 +206,77 @@ def nhl_teams(teams: tuple[str, ...], hockey: bool, *texts: str) -> tuple[str, s
     return (a, b) if a and b and a != b else None
 
 
+_CODE = re.compile(r"^(.*?\d\)?)\s*[:|](\s|$)")
+
+
+def _lasting_name(name: str) -> str:
+    """A channel's name without the event in it: "ESPN+ B 248: 14:00 NFL Network ..." is
+    only "ESPN+ B 248". Those names often still give yesterday's event, so they don't say
+    what league the guide's programme is."""
+    m = _CODE.match(name)
+    return m[1] if m else name
+
+
+# ---- old games -----------------------------------------------------------------------
+# Channels fill the day with games from other years. Only what the guide itself says gives
+# them away, and a programme marked live is never one of them.
+
+# Seasons by the year they start in: "2016/17", "2025-26", "24/25". Short ones only from 13/14
+# on: "11/12" may be a date.
+_SEASON = re.compile(r"\b((?:19|20)\d\d)[/-](?:20)?(\d\d)\b(?![/-])|(?<![\d/])(1[3-9]|[2-9]\d)/(\d\d)\b(?!/)")
+_YEAR = re.compile(r"(?<![\d/-])(19[3-9]\d|20\d\d)(?![\d/-])")
+_AIRED = re.compile(r"\((\d{1,2})/(\d{1,2})/(\d\d)\)")  # "(11/14/26)", the day it was played
+_AUS_OPEN = re.compile(r"\bAO(\d\d)\b")  # Tennis+: "AO19 Women's Fourth Round"
+# "College Football - 2026: BYU at UCF": the year on its own before the game is a rerun, even
+# this year's.
+_YEAR_FIRST = re.compile(r"(^|[:–-] )(19|20)\d\d: ")
+# Channels showing only old fights and matches.
+_LIBRARY = re.compile(r"\bUFC 24/7\b|^UFC$|\bcricket gold\b|\bgone fishing\b", re.I)
+# Competitions with months off, with a week or two to spare: (name, from, to) as month * 100
+# + day. Outside them, a game is from the season before.
+_PLAYED = [(re.compile(p), a, b) for p, a, b in (
+    (r"\bNRL\b", 201, 1015), (r"\bAFLW\b", 801, 1215), (r"\bAFL\b", 215, 1010), (r"\bMLB\b", 215, 1115),
+    (r"\bMotoGP\b", 215, 1205), (r"^FIFA World Cup 2026\b", 601, 725),
+)]
+
+
+def is_old(text: str, teams: tuple[str, ...], now: int) -> bool:
+    """Is a programme called [text] a game from an earlier season? The teams' own names don't
+    count ("Sabah 1975")."""
+    if _YEAR_FIRST.search(text):
+        return True
+    for t in teams:
+        text = text.replace(t, " ")
+    today = datetime.fromtimestamp(now, ZoneInfo("America/New_York"))
+    month_day = today.month * 100 + today.day
+    for m in _AIRED.finditer(text):
+        try:
+            played = datetime(2000 + int(m[3]), int(m[1]), int(m[2]), tzinfo=today.tzinfo)
+        except ValueError:
+            continue
+        if today - played > timedelta(days=7):
+            return True
+    # The latest year named is the one that counts. A season is over by August of its second
+    # year; a year on its own by the next March (the 2026 season's finals are in early 2027).
+    over = []
+    for m in _SEASON.finditer(text):
+        first = int(m[1] or 2000 + int(m[3]))
+        if (first + 1) % 100 == int(m[2] or m[4]):
+            over.append((first + 1, 801))
+    over += [(int(y), 1301) for y in _YEAR.findall(_SEASON.sub(" ", text))]
+    over += [(2000 + int(y) - (100 if int(y) > 80 else 0), 301) for y in _AUS_OPEN.findall(text)]
+    if over:
+        year, md = max(over)
+        if md > 1300:
+            year, md = year + 1, 301
+        if (today.year, month_day) >= (year, md):
+            return True
+    for pat, a, b in _PLAYED:
+        if pat.search(text):
+            return not a <= month_day <= b
+    return False
+
+
 @dataclass
 class Found:
     """One airing of a game (or event), before grouping."""
@@ -203,8 +293,9 @@ class Found:
 
 
 def classify(title: str, subtitle: str, category: str, channel_category: str, channel_name: str = "",
-             ) -> tuple[Matchup, tuple, bool] | None:
-    """Is this programme a game? (matchup, league, live) if so."""
+             now: int | None = None) -> tuple[Matchup, tuple, bool] | None:
+    """Is this programme a game? (matchup, league, live) if so. With [now], one from an
+    earlier season isn't, unless it's marked live."""
     if _NOT_A_GAME.search(_clean(title)):
         return None
     sporty_cat = bool(category) and bool(_SPORTY.search(category))
@@ -221,10 +312,13 @@ def classify(title: str, subtitle: str, category: str, channel_category: str, ch
     if found is None:
         # A race, a final, a fight card: only with a league named in the title.
         clean = _clean(title)
-        if not (league_of(title) and _EVENT.search(clean)):
+        if (league_of(title) or OTHER) == OTHER or not _EVENT.search(clean):
             return None
         parts = _HEAD_SPLIT.split(clean, maxsplit=1)
         found = Matchup(parts[0] if len(parts) > 1 else "", parts[-1], ())
+    live = _LIVE_MARK in title
+    if now is not None and not live and is_old(_clean(f"{title} {subtitle}"), found.teams, now):
+        return None
     # The channel says which, when the programme doesn't ("Sky Sports Premier League", "NBA TV").
     league = league or league_of(channel_name) or league_of(channel_category) or OTHER
     if league[0] in ("nhl", "hockey", "other"):
@@ -233,7 +327,7 @@ def classify(title: str, subtitle: str, category: str, channel_category: str, ch
             # Full names, so "Stars v Jets" here and "Dallas v Winnipeg" elsewhere are one game.
             sep = " at " if " at " in found.label else " v "
             found, league = Matchup(found.heading, sep.join(full), full), NHL
-    return found, league, _LIVE_MARK in title
+    return found, league, live
 
 
 # ---- times in channel names ----------------------------------------------------------
@@ -547,10 +641,13 @@ def build(s: Session, now: int | None = None, user_id: int | None = None) -> dic
                     continue
                 for c in on:
                     with_guide.add(c.id)
-                hit = classify(title or "", sub or "", cat or "", on[0].category, on[0].name)
+                hit = classify(title or "", sub or "", cat or "", on[0].category, _lasting_name(on[0].name), now)
                 if hit is None:
                     continue
                 m, league, live = hit
+                # Any of the names: one guide often serves the same channel under several.
+                if not live and any(_LIBRARY.search(c.name) for c in on):
+                    continue
                 for c in on:
                     found.append(Found(c.id, start, stop, _clean(title), m.heading, m.label, m.teams, league, live, True))
         finally:

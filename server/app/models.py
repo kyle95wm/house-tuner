@@ -235,6 +235,25 @@ class FavTeam(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
+class Fixture(Base):
+    """A game in the sports calendar from TheSportsDB (see fixtures.py). Only a copy: it can
+    be emptied at any time and is fetched again."""
+
+    __tablename__ = "fixtures"
+
+    id: Mapped[str] = mapped_column(String(20), primary_key=True)  # TheSportsDB's idEvent
+    day: Mapped[str] = mapped_column(String(10), index=True)  # the UTC date it was listed under
+    start: Mapped[int] = mapped_column(Integer, index=True)
+    sport: Mapped[str] = mapped_column(String(60), default="")  # their name: "Ice Hockey"
+    league_id: Mapped[str] = mapped_column(String(20), default="")
+    league: Mapped[str] = mapped_column(String(200), default="")
+    home_id: Mapped[str] = mapped_column(String(20), default="")
+    home: Mapped[str] = mapped_column(String(200))
+    away_id: Mapped[str] = mapped_column(String(20), default="")
+    away: Mapped[str] = mapped_column(String(200))
+    postponed: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
 class Device(Base):
     """A TV running the app. Approved in the admin UI before it can do anything."""
 

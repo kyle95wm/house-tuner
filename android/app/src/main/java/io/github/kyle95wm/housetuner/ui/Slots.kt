@@ -76,6 +76,19 @@ fun TakeoverDialog(prompt: TakeoverPrompt, onTakeOver: (String) -> Unit, onCance
     }
 }
 
+/** Nobody has pressed a button for hours: it stops in [secondsLeft]. The activity takes the
+ *  button that answers, so there's nothing here to focus. */
+@Composable
+fun IdleWarning(secondsLeft: Int) {
+    Dialog {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Still watching?", color = Tuner.Head, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("Press any button to keep watching", color = Tuner.Text, fontSize = 20.sp)
+            Text("Stops in ${secondsLeft / 60}:${"%02d".format(secondsLeft % 60)}", color = Tuner.Muted, fontSize = 17.sp)
+        }
+    }
+}
+
 /** A reminded programme is starting: watch it, or not. */
 @Composable
 fun ReminderDialog(r: io.github.kyle95wm.housetuner.data.Reminder, onWatch: () -> Unit, onDismiss: () -> Unit) {
