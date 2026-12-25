@@ -125,6 +125,9 @@ _SEP = re.compile(r"\s+(?:(?i:vs\.?|v)|@|at)\s+")
 _HEAD_SPLIT = re.compile(r"\s+[-–—|]\s*|\s*:\s+")
 _TAIL_SPLIT = re.compile(r"\s+[-–—|•]\s+|:\s|\s\(|,\s|\s+\d{1,2}-\d{1,2}$")
 
+# The language a game is told in, stuck on the first team: "En Español-San Antonio Spurs".
+_LANGUAGE = re.compile(r"^(?:en|in) (?:espa[nñ]ol|spanish|fran[cç]ais|french)\b[\s\-–—:|]*", re.I)
+
 
 @dataclass
 class Matchup:
@@ -148,7 +151,7 @@ def matchup(text: str, at_ok: bool = True) -> Matchup | None:
             continue
         before, after = text[: m.start()], text[m.end():]
         parts = _HEAD_SPLIT.split(before)
-        a = parts[-1].strip()
+        a = _LANGUAGE.sub("", parts[-1].strip())
         heading = before[: len(before) - len(parts[-1])].strip(" -–—|:")
         if "•" in after:  # several games: label is the lot
             label = (a + text[m.start(): m.end()] + after).strip()

@@ -25,6 +25,11 @@ def test_matchups_from_guide_titles():
                                             ("Boston Bruins", "Carolina Hurricanes"))
     m = sports.matchup("NFL : Week 14: Broncos @ Jets ᴸᶦᵛᵉ")
     assert m.teams == ("Broncos", "Jets") and m.heading == "NFL : Week 14"
+    # The language isn't part of the team's name, but "Español" can be.
+    for title in ("En Español-San Antonio Spurs vs New York Knicks ᴸᶦᵛᵉ", "NBA: En Español - San Antonio Spurs vs New York Knicks",
+                  "En Español San Antonio Spurs vs New York Knicks", "In Spanish: San Antonio Spurs vs New York Knicks"):
+        assert sports.matchup(title).teams == ("San Antonio Spurs", "New York Knicks"), title
+    assert sports.matchup("Español vs Unión Española").teams == ("Español", "Unión Española")
     m = sports.matchup("Women's Big Bash - Final: Sydney Sixers v Perth Scorchers")
     assert m.teams == ("Sydney Sixers", "Perth Scorchers")
     m = sports.matchup("One-Day International Cricket - 1st ODI: India v Sri Lanka ᴸᶦᵛᵉ")
