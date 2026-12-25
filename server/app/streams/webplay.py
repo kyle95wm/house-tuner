@@ -307,7 +307,8 @@ class WebStream:
                 else:
                     viewer.wake.clear()
                     try:
-                        await asyncio.wait_for(viewer.wake.wait(), 1.0)
+                        async with asyncio.timeout(1.0):  # wait_for can lose a stop() (Python 3.11)
+                            await viewer.wake.wait()
                     except asyncio.TimeoutError:
                         pass
                 if self.proc.returncode is not None:
@@ -358,7 +359,8 @@ class WebStream:
             if p.stdin:
                 p.stdin.close()
             p.terminate()
-            await asyncio.wait_for(p.wait(), 3)
+            async with asyncio.timeout(3):  # wait_for can lose a stop() (Python 3.11)
+                await p.wait()
         except (asyncio.TimeoutError, ProcessLookupError):
             try:
                 p.kill()
@@ -439,7 +441,8 @@ class CatchupStream(WebStream):
                 stderr_task = asyncio.create_task(self._log_errors())
                 while self.proc.returncode is None:
                     try:
-                        await asyncio.wait_for(self.proc.wait(), 1.0)
+                        async with asyncio.timeout(1.0):  # wait_for can lose a stop() (Python 3.11)
+                            await self.proc.wait()
                     except asyncio.TimeoutError:
                         pass
                     if not slots.is_active(lease.id):

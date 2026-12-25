@@ -274,6 +274,10 @@ data class SportsAiring(
     val other: Boolean = false,
     /** It didn't play lately, on some TV or browser. */
     val down: Boolean = false,
+    /** The game in the sports calendar this shows live, for its score; never on a repeat. */
+    val event: String? = null,
+    /** [SportsGame.sides] names that game's away side first. */
+    @SerialName("away_first") val awayFirst: Boolean = false,
 ) {
     fun isOn(nowS: Long) = nowS in start until stop
 }
@@ -293,7 +297,22 @@ data class SportsGame(
     val more: Int = 0,
     /** Followed teams playing in it. */
     val mine: List<Int> = emptyList(),
-)
+    /** Both teams as the sports calendar has them, when the server is sure which game it is. */
+    val sides: List<SportsSide> = emptyList(),
+) {
+    val fullTitle: String get() = if (sides.size == 2) "${sides[0].name} v ${sides[1].name}" else title
+}
+
+/** [badge]: a picture on the server ("": none, or not yet). */
+@Serializable
+data class SportsSide(val name: String, val badge: String = "")
+
+@Serializable
+data class SportsScore(val home: Int, val away: Int, val label: String = "")
+
+/** Live scores by [SportsAiring.event]. [waiting]: the first ones are on their way. */
+@Serializable
+data class SportsScores(val scores: Map<String, SportsScore> = emptyMap(), val waiting: Boolean = false)
 
 @Serializable
 data class SportsLeague(val id: String, val name: String, val count: Int = 0)
@@ -307,6 +326,8 @@ data class SportsResponse(
     val leagues: List<SportsLeague> = emptyList(),
     val games: List<SportsGame> = emptyList(),
     val teams: List<SportsTeam> = emptyList(),
+    /** This server can give live scores. */
+    val scores: Boolean = false,
 )
 
 @Serializable

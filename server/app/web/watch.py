@@ -31,7 +31,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
-from .. import links, sports, standby
+from .. import badges, scores, sports, standby
 from ..admin.routes import STATIC_VERSION
 from ..api.epg import grid as epg_grid
 from ..api.epg import now_next as epg_now_next
@@ -46,8 +46,8 @@ from ..api.streams import _relay as relay_for, _relay_failed, ranged
 from ..streams.catchup import CatchupError, catchup_url
 from ..streams.hls_relay import MPEGURL, RelayError, is_hls_url
 from ..streams.watching import others_watching
+from ..streams.server_tune import tune_live
 from ..streams.slots import HEARTBEAT_S, SECOND_PICTURE, Lease, SourceFull, TakeoverRefused, slots
-from ..streams.urls import live_url
 from ..useragents import user_agent_for
 from ..users import can, perms_of
 
@@ -515,8 +515,23 @@ def grid(channels: str = Query(...), start: int | None = None, end: int | None =
 
 @router.get("/api/sports")
 def sports_games(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
-    """The sports hub's games, as the TVs get them (/api/v1/sports)."""
-    return _json(sports.for_owner(s, lists_owner(s, v.device), v.device.user_id), v)
+    """The sports hub's games, as the TVs get them (/api/v1/sports), with the calendar's team
+    names, badges and leagues when there is one. "scores": this server can give live scores."""
+    return _json(scores.with_calendar(s, sports.for_owner(s, lists_owner(s, v.device), v.device.user_id)), v)
+
+
+@router.get("/api/sports/scores")
+def sports_scores(v: Viewer = Depends(viewer)):
+    """Live scores by event, asked for only by browsers that have them turned on."""
+    return _json(scores.current(), v)
+
+
+@router.get("/api/sports/badges/{name}")
+def sports_badge(name: str, v: Viewer = Depends(viewer)):
+    path = badges.path_of(name)
+    if path is None:
+        raise HTTPException(404)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 class TeamIn(BaseModel):
@@ -624,48 +639,11 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
     if body.catchup_start is not None:
         return _tune_catchup(body, ch, v, s)
 
-    def acquire(src: Source, c: SourceChannel, name: str):
-        # HLS-only channels (Pluto TV, say) go through the same relay as the TVs: the
-        # browser plays the provider's own playlist, with links pointing back here.
-        url = live_url(src, c)
-        reconcile.check_up(src)
-        reconcile.before_tune(s, src, device_id=holder_id, channel_id=c.id)
-        return slots.acquire(
-            device_id=holder_id, device_name=holder_name, priority=device.priority,
-            source_id=src.id, source_name=src.name, max_streams=src.max_streams,
-            channel_id=c.id, channel_name=name, channel_number=c.number,
-            takeover_lease_id=body.takeover_lease_id,
-            # The server opens the provider connection.
-            upstream_url=url, user_agent=user_agent_for(s, src), via_vpn=src.vpn,
-        )
-
-    src, fallback = ch.source, None
-    others = links.linked(s, ch, sources=source_ids_for(s, v.device.user_id)) if not body.takeover_lease_id else []
-    # The channel didn't play lately (here or on a TV): the same channel from another provider first.
-    skip = health.avoid(ch.id, [a.id for a, _ in others]) or set()
+    src = ch.source
     try:
-        try:
-            if skip:
-                raise health.ChannelDown()
-            lease, victim = acquire(src, ch, ch.name)
-        except (SourceFull, reconcile.ProviderDown, health.ChannelDown) as first:
-            if body.takeover_lease_id:
-                raise
-            for alt, _why in others:
-                if alt.id in skip:
-                    continue
-                try:
-                    lease, victim = acquire(alt.source, alt, f"{alt.name} (for {ch.name})")
-                except (SourceFull, reconcile.ProviderDown, HTTPException):
-                    continue
-                what = f"{ch.name} on {src.name}" if isinstance(first, health.ChannelDown) else src.name
-                fallback = {"source": alt.source.name, "from_source": what, "channel": alt.name,
-                            "why": "full" if isinstance(first, SourceFull) else "down"}
-                break
-            else:
-                if not isinstance(first, health.ChannelDown):
-                    raise
-                lease, victim = acquire(src, ch, ch.name)  # none of the others: this one (it may be back)
+        lease, victim, fallback = tune_live(
+            s, ch, holder_id=holder_id, holder_name=holder_name, priority=device.priority,
+            user_id=device.user_id, takeover_lease_id=body.takeover_lease_id)
     except SourceFull as e:
         slots.note_full(src.id, src.name, holder_name)
         return _json({"reason": "full", "source": src.name,
@@ -676,10 +654,6 @@ def tune(body: TuneIn, request: Request, v: Viewer = Depends(viewer), s: Session
     except reconcile.ProviderDown as e:
         return _json({"reason": "provider_down", "source": e.source, "message": str(e)}, v, 503)
 
-    if fallback:
-        lease.fallback_from, lease.asked_channel_id, lease.asked_channel_name = src.name, ch.id, ch.name
-    if victim is not None:
-        lease.took_over = victim.device_name
     if not _relayed(lease):
         # Runs in a worker thread (it uses the database): the stream starts on the event loop.
         anyio.from_thread.run_sync(lambda: webplay.start(lease, dolby_ok=body.dolby, native=body.native))

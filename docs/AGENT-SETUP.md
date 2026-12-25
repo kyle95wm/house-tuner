@@ -36,8 +36,8 @@ docker --version && docker compose version
   on Mac and Windows, Docker Engine on Linux). Don't install it without asking.
 - Compose older than 2.24: it must be updated first (the compose file uses `env_file` with
   `required: false`).
-- Something already listening on 8787, 8788 or 8789? Check before starting:
-  `lsof -nP -iTCP -sTCP:LISTEN | grep -E ':878[789]'` (macOS/Linux).
+- Something already listening on 8787, 8788, 8789 or 8790? Check before starting:
+  `lsof -nP -iTCP -sTCP:LISTEN | grep -E ':(878[789]|8790)'` (macOS/Linux).
 
 **Find the server's address on the home network** (usually `192.168.x.x` or `10.x.x.x`):
 

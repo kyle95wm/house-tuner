@@ -75,7 +75,7 @@ LEAGUES: list[tuple[str, str, str, str]] = [
     ("rugby", "Rugby", "Rugby", r"rugby|champions cup|six nations|\bURC\b|\bNRL\b|top 14|\bSVNS\b|sevens"),
     ("afl", "AFL", "Aussie rules", r"\bAFL\b|footy"),
     ("cricket", "Cricket", "Cricket", r"cricket|\bODI\b|\bT20|big bash|\bIPL\b|\b\d(st|nd|rd|th) test\b"),
-    ("tennis", "Tennis", "Tennis", r"tennis|\bATP\b|\bWTA\b|wimbledon|roland.garros|australian open|davis cup"),
+    ("tennis", "Tennis", "Tennis", r"tennis|\bATP\b|\bWTA\b|(?<!AFC )wimbledon|roland.garros|australian open|davis cup"),
     ("golf", "Golf", "Golf", r"\bgolf\b|\bPGA\b|\bLPGA\b|ryder cup"),
     ("mma", "UFC & MMA", "Fighting", r"\bUFC\b|\bMMA\b|\bPFL\b|bellator"),
     ("boxing", "Boxing", "Fighting", r"boxing"),
@@ -134,7 +134,8 @@ class Matchup:
 
 
 def _clean(text: str) -> str:
-    return " ".join(_MARKS.sub(" ", text).split())
+    # Some guides leave "&" as it's written in JSON: "Brighton \\u0026 Hove Albion".
+    return " ".join(_MARKS.sub(" ", text.replace("\\u0026", "&")).split())
 
 
 def matchup(text: str, at_ok: bool = True) -> Matchup | None:
@@ -796,7 +797,6 @@ def for_owner(s: Session, owner: int | None, user_id: int | None = None, airings
     household hid; a followed team's games always stay."""
     data = games(s, user_id)
     countries, only, hidden = preferred_countries(s), only_preferred(s), hidden_leagues(s)
-    keep = max(1, airings) if airings else None
     teams = teams_of(s, owner)
     favs = set(s.scalars(_owned(
         select(FavGroupChannel.channel_id).join(FavGroup, FavGroup.id == FavGroupChannel.group_id),
@@ -807,27 +807,31 @@ def for_owner(s: Session, owner: int | None, user_id: int | None = None, airings
     for g in data["games"]:
         mine = [t.id for t in teams if follows(t.name, t.sport, g)]
         # Unknown country: between the household's and the others.
-        airings = [{**a, "fav": a["channel_id"] in favs, "down": a["channel_id"] in down,
+        showings = [{**a, "fav": a["channel_id"] in favs, "down": a["channel_id"] in down,
                     "other": bool(a["country"]) and a["country"] not in countries} for a in g["airings"]]
-        if not mine and (g["league"] in hidden or (only and all(a["other"] for a in airings))):
+        if not mine and (g["league"] in hidden or (only and all(a["other"] for a in showings))):
             continue
         # On now (or within half an hour) first, as before; within that, favourite channels,
         # then the household's countries. A favourite channel showing it again tomorrow
         # doesn't jump ahead of today. A channel that didn't play lately goes last of those
         # on at the time: a working one first, whatever its country.
-        airings = [a for _, a in sorted(enumerate(airings), key=lambda ia: (
+        showings = [a for _, a in sorted(enumerate(showings), key=lambda ia: (
             ia[1]["start"] > soon, ia[1]["down"], not ia[1]["fav"], ia[1]["other"], not ia[1]["country"], ia[0]))]
-        more = g["more"]
-        if keep is not None and len(airings) > keep:  # the TVs: the best few, the rest on request
-            more += len(airings) - keep
-            airings = airings[:keep]
-        out.append({**g, "airings": airings, "more": more, **({"mine": mine} if mine else {})})
+        out.append({**g, "airings": showings, **({"mine": mine} if mine else {})})
     counts: dict[str, int] = {}
     for g in out:
         counts[g["league"]] = counts.get(g["league"], 0) + 1
     leagues = [{**x, "count": counts[x["id"]]} for x in data["leagues"] if x["id"] in counts]
-    return {**data, "games": out, "leagues": leagues,
+    data = {**data, "games": out, "leagues": leagues,
             "teams": [{"id": t.id, "name": t.name, "sport": t.sport} for t in teams]}
+    return best_few(data, airings) if airings else data
+
+
+def best_few(data: dict, keep: int) -> dict:
+    """For the TVs: the best few channels of each game, the rest on request ("more")."""
+    return {**data, "games": [
+        g if len(g["airings"]) <= keep else
+        {**g, "airings": g["airings"][:keep], "more": g["more"] + len(g["airings"]) - keep} for g in data["games"]]}
 
 
 class TeamError(ValueError):

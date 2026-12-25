@@ -103,6 +103,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Guide grid programmes, loaded as the grid scrolls. */
     val gridCache = GridCache(api, viewModelScope)
     val imageLoader: ImageLoader = ImageLoader.Builder(app).okHttpClient(net.public).build()
+    /** Team badges, which come from the server, not the internet. */
+    val badgeLoader: ImageLoader by lazy {
+        imageLoader.newBuilder().okHttpClient(
+            net.server.newBuilder().addInterceptor { chain ->
+                val r = chain.request().newBuilder()
+                prefs.token?.let { r.header("Authorization", "Bearer $it") }
+                chain.proceed(r.build())
+            }.build(),
+        ).build()
+    }
 
     init {
         // The audio track picked on this TV, picked again on every channel that has it.
@@ -731,6 +741,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { api.sports() }.onFailure { EventLog.add("Sports: couldn't load (${it.message})") }.getOrNull()
 
     suspend fun sportsGame(id: String): io.github.kyle95wm.housetuner.data.SportsGame? = runCatching { api.sportsGame(id) }.getOrNull()
+
+    /** Live scores (null: the server couldn't be asked). */
+    suspend fun sportsScores(): io.github.kyle95wm.housetuner.data.SportsScores? = runCatching { api.sportsScores() }.getOrNull()
+
+    var scoresOn: Boolean
+        get() = prefs.sportsScores
+        set(v) { prefs.sportsScores = v }
+
+    fun badgeUrl(name: String): String = api.badgeUrl(name)
 
     /** Follow or unfollow a team; false if the server couldn't be told. */
     suspend fun setFollowing(name: String, sport: String, team: io.github.kyle95wm.housetuner.data.SportsTeam?, on: Boolean): Boolean =
@@ -1793,44 +1812,65 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val unsentFavourites = mutableListOf<FavouriteChange>()
 
     /**
-     * Shows at once, then tells the server; undone if that fails. The lineup (every channel)
-     * is only fetched again if something else in it changed too.
+     * Shows at once, then tells the server, one channel at a time; what fails is undone. The
+     * lineup (every channel) is only fetched again if something else in it changed too.
      */
-    fun setFavourite(group: FavGroup, ch: Channel, on: Boolean) {
+    fun setFavourites(group: FavGroup, channels: List<Channel>, on: Boolean) {
         val idx = _index.value ?: return
         val ids = idx.lineup.favourites.firstOrNull { it.id == group.id }?.channelIds ?: return
-        if ((ch.id in ids) == on) return
-        val wasAt = ids.indexOf(ch.id)
-        val change = FavouriteChange(group.id, ch.id, on)
-        unsentFavourites += change
-        _index.value = idx.withFavourite(group.id, ch.id, on)
-        _messages.tryEmit(if (on) "Added to ${group.label}" else "Removed from ${group.label}")
+        val todo = channels.filter { (it.id in ids) != on }
+        if (todo.isEmpty()) return
+        val changes = todo.map { FavouriteChange(group.id, it.id, on) }
+        unsentFavourites += changes
+        _index.value = idx.withFavourites(group.id, todo.map { it.id }, on)
+        val what = if (todo.size == 1) "" else "${channelCount(todo.size)} "
+        _messages.tryEmit((if (on) "Added ${what}to " else "Removed ${what}from ") + group.label)
         viewModelScope.launch {
             var outOfDate = false
             lineupLock.withLock {
+                val left = changes.toMutableList()
+                val failed = mutableListOf<FavouriteChange>()
+                var error: Exception? = null
                 try {
-                    val version = api.setFavourite(group.id, ch.id, on)
-                    _index.value?.let {
-                        // One more than ours: this change is the only difference.
-                        if (version == it.lineup.version + 1) _index.value = it.withVersion(version)
-                        else if (version != it.lineup.version) outOfDate = true
+                    var version = _index.value?.lineup?.version ?: 0
+                    while (left.isNotEmpty()) {
+                        val c = left.first()
+                        try {
+                            val v = api.setFavourite(group.id, c.channelId, on)
+                            // One more than before (or no change): ours is the only difference.
+                            if (v != version && v != version + 1) outOfDate = true
+                            version = v
+                        } catch (e: ApiException) {
+                            // The server said no: to this channel, or because the group is gone.
+                            failed += c; error = e; outOfDate = true
+                        }
+                        left -= c
                     }
+                    if (!outOfDate) _index.value = _index.value?.withVersion(version)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    // Put it back, unless it's been changed again since.
-                    if (unsentFavourites.none { it !== change && it.groupId == group.id && it.channelId == ch.id }) {
-                        _index.value = _index.value?.withFavourite(group.id, ch.id, !on, at = wasAt)
-                    }
-                    _messages.tryEmit("Couldn't change favourites (${e.message})")
-                    outOfDate = e is ApiException // the server said no: the group may be gone
+                    failed += left; error = e // can't reach the server: the rest won't go either
+                    outOfDate = outOfDate || failed.size < changes.size
                 } finally {
-                    unsentFavourites -= change
+                    unsentFavourites -= changes.toSet()
+                }
+                // Put them back where they were, unless changed again since.
+                for (c in failed.sortedBy { ids.indexOf(it.channelId) }) {
+                    if (unsentFavourites.none { it.groupId == c.groupId && it.channelId == c.channelId }) {
+                        _index.value = _index.value?.withFavourite(c.groupId, c.channelId, !on, at = ids.indexOf(c.channelId))
+                    }
+                }
+                error?.let {
+                    val which = if (changes.size == 1) "favourites" else "${failed.size} of ${channelCount(changes.size)}"
+                    _messages.tryEmit("Couldn't change $which (${it.message})")
                 }
             }
             if (outOfDate) refreshLineup()
         }
     }
+
+    fun setFavourite(group: FavGroup, ch: Channel, on: Boolean) = setFavourites(group, listOf(ch), on)
 
     /** The star: in or out of the main Favourites list. */
     fun toggleFavourite(ch: Channel) {
@@ -1866,13 +1906,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun removeFromGroup(group: FavGroup, ch: Channel) = setFavourite(group, ch, false)
 
-    fun createGroupAndAdd(name: String, ch: Channel) {
+    /** A new group for these channels' provider, with them in it. */
+    fun createGroupAndAdd(name: String, channels: List<Channel>) {
+        val source = channels.firstOrNull()?.sourceId ?: return
         viewModelScope.launch {
             try {
-                val id = api.createFavouriteGroup(name.trim(), ch.sourceId)
-                api.setFavourite(id, ch.id, true)
-                refreshLineup()
-                _messages.tryEmit("Created ${name.trim()} and added ${ch.name}")
+                val id = api.createFavouriteGroup(name.trim(), source)
+                try {
+                    for (ch in channels) api.setFavourite(id, ch.id, true)
+                } finally {
+                    refreshLineup() // shows the group, and whatever got into it
+                }
+                _messages.tryEmit("Created ${name.trim()} and added ${channels.singleOrNull()?.name ?: channelCount(channels.size)}")
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 _messages.tryEmit("Couldn't create the group (${e.message})")

@@ -56,6 +56,10 @@ th { background: var(--card-2); font-size: 13px; color: var(--muted); font-weigh
 tr.dim td { opacity: .45; }
 td.num { font-variant-numeric: tabular-nums; font-weight: 600; width: 50px; }
 td.code { font: 600 18px ui-monospace, Menlo, monospace; letter-spacing: 1px; color: var(--head, var(--gold)); }
+/* A new login for another app (Devices, Other apps). */
+dl.login { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 12px 0; align-items: baseline; }
+dl.login dt { color: var(--muted); }
+dl.login dd { margin: 0; font: 600 18px ui-monospace, Menlo, monospace; color: var(--head, var(--gold)); overflow-wrap: anywhere; user-select: all; }
 img.logo { height: 28px; max-width: 60px; object-fit: contain; display: block; }
 .small { font-size: 13px; } .muted { color: var(--muted); }
 .ok-text { color: var(--ok); } .error-text { color: var(--err); } .warn { color: var(--err); } .warn-text { color: var(--attn); }

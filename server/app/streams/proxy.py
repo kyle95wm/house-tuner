@@ -707,12 +707,14 @@ class Upstream:
             deadline = time.monotonic() + GRACE_S
             delay = 0.3
             while True:
+                timed_out = False
                 try:
                     await self._stream()
                     failure = UpstreamFailed("the provider ended the stream")
                 except UpstreamFailed as e:
                     failure = e
                 except httpx.HTTPError as e:
+                    timed_out = isinstance(e, httpx.TimeoutException)
                     failure = UpstreamFailed(f"could not reach the provider ({e.__class__.__name__})")
                 except asyncio.CancelledError:
                     return
@@ -738,6 +740,8 @@ class Upstream:
                 if time.monotonic() - self.connected_at > 60:
                     self.reconnects = 0
                 self.reconnects += 1
+                if not timed_out:  # it went quiet: a bad line, not the provider ending it
+                    self.hub.on_cut_off(self.key[0])
                 if self.lingering:  # (checked before the viewers are let go, below)
                     # Nobody is watching: opening it again would only take a connection from
                     # the channel they changed to.
@@ -822,6 +826,7 @@ class ProxyHub:
         self.refused_at: dict[int, float] = {}
         self.on_refused_hook = None  # set by reconcile: poll the provider after a refusal
         self.on_working_hook = None  # set by reconcile: a stream started, so it isn't down
+        self.on_cut_off_hook = None  # set by reconcile: is another app using the account?
 
     @property
     def client(self) -> httpx.AsyncClient:
@@ -869,6 +874,10 @@ class ProxyHub:
     def on_working(self, source_id: int) -> None:
         if self.on_working_hook:
             self.on_working_hook(source_id)
+
+    def on_cut_off(self, source_id: int) -> None:
+        if self.on_cut_off_hook:
+            self.on_cut_off_hook(source_id)
 
     def open_count(self, source_id: int) -> int:
         return sum(1 for k in list(self.upstreams) + list(self.relays) if k[0] == source_id)

@@ -216,3 +216,41 @@ def test_a_converted_channel_carries_on_when_the_provider_drops_it(monkeypatch, 
             await hub.aclose()
 
     asyncio.run(main())
+
+
+def test_stopping_as_video_arrives_still_stops(monkeypatch, tmp_path):
+    """asyncio.wait_for loses a cancel that comes just as its wait ends (Python 3.11): the
+    stream carried on, and nothing could stop it."""
+    monkeypatch.setattr(webplay, "ROOT", tmp_path / "web")
+    monkeypatch.setattr(slots, "is_active", lambda lid: True)
+    monkeypatch.setattr(webplay.WebStream, "_command", lambda self, carry_on=False: ["cat"])
+
+    async def main():
+        async def stream():
+            yield PAT + _pmt(_es(0x1B, 0x100), _es(0x81, 0x101, _lang("eng"))) + key_sps(0)
+            await asyncio.sleep(30)
+
+        hub._client = _provider(stream)
+        lease = Lease("L1", "d", "Laptop", 0, 1, "P", 7, "News", 1, time.time(), time.monotonic(),
+                      upstream_url="http://p/7.ts")
+        ws = webplay.start(lease)
+        try:
+            for _ in range(50):
+                await asyncio.sleep(0.1)
+                if ws.proc is not None:
+                    break
+            await asyncio.sleep(0.3)  # all passed on: waiting for more
+            assert ws.proc is not None and not ws.task.done()
+            [viewer] = ws.upstream.viewers
+            viewer.wake.set()
+            await asyncio.sleep(0)
+            ws.stop()
+            done, _ = await asyncio.wait([ws.task], timeout=3)
+            assert done, "still running after being stopped"
+        finally:
+            ws.stop()
+            await asyncio.wait([ws.task], timeout=3)
+            webplay.streams.clear()
+            await hub.aclose()
+
+    asyncio.run(main())

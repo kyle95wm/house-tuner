@@ -9,8 +9,9 @@
 #   server/demo/start.sh stop     stop it
 #   server/demo/start.sh reset    stop it, forget every change, and start again
 #
-# Ports: 8789 for browsers, 8787 for the TVs, 9790 for the provider (all on this computer
-# only). DEMO_PORT, DEMO_TV_PORT and DEMO_PROVIDER_PORT change them.
+# Ports: 8789 for browsers, 8787 for the TVs, 8790 for other apps, 9790 for the provider (all
+# on this computer only). DEMO_PORT, DEMO_TV_PORT, DEMO_APPS_PORT and DEMO_PROVIDER_PORT
+# change them.
 set -euo pipefail
 cd "$(dirname "$0")/.."  # server/
 
@@ -22,7 +23,7 @@ PORT=${DEMO_PORT:-8789}
 PROVIDER_PORT=${DEMO_PROVIDER_PORT:-9790}
 # ADMIN_PASSWORD empty: not one from a .env here (the demo has its own accounts).
 export ADMIN_PASSWORD= DATA_DIR="$DATA" DEMO=1 BROWSER_HTTP=1 BROWSER_PORT="$PORT" \
-  TV_HOST=127.0.0.1 TV_PORT="${DEMO_TV_PORT:-8787}" \
+  TV_HOST=127.0.0.1 TV_PORT="${DEMO_TV_PORT:-8787}" OTHER_APPS_PORT="${DEMO_APPS_PORT:-8790}" \
   TIMESHIFT_DIR="$DATA/timeshift" WEB_STREAMS_DIR="$DATA/web-streams"
 
 alive() {  # anything still running in process group $1 (finished ones waiting to be reaped don't count)

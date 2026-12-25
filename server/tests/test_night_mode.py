@@ -131,7 +131,7 @@ def test_upgrading_from_v15(tmp_path, not_null):
     v15 have the column NOT NULL; ones upgraded to it don't."""
     import sqlite3
 
-    from app.db import init_db
+    from app.db import SCHEMA_VERSION, init_db
 
     path = tmp_path / "v15.db"
     db = sqlite3.connect(path)
@@ -149,4 +149,4 @@ def test_upgrading_from_v15(tmp_path, not_null):
     db = sqlite3.connect(path)
     assert db.execute("SELECT id, night_mode FROM source_categories ORDER BY id").fetchall() == [(1, 1), (2, None)]
     assert db.execute("SELECT night_mode FROM sources").fetchall() == [(0,)]
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 17
+    assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION

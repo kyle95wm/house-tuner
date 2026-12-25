@@ -100,6 +100,13 @@ fun GridOverlay(
     onClose: () -> Unit,
     /** Back: by default closes the grid (MainScreen makes it "Back twice to exit"). */
     onBack: () -> Unit = onClose,
+    /** OK held: choose lists for these channels (the highlighted one, or the ones ticked). */
+    onLists: (List<Channel>) -> Unit = {},
+    /** Several channels being picked, by id (null: not picking). OK then ticks a channel. */
+    picked: Set<Int>? = null,
+    onPicked: (Set<Int>?) -> Unit = {},
+    /** The lists window is open over this. */
+    covered: Boolean = false,
 ) {
     // Back returns to what's on now, if the highlight is elsewhere; then it slides out the
     // categories drawer, to switch list; with that out, Back (twice) is [onBack].
@@ -122,8 +129,8 @@ fun GridOverlay(
     val version by vm.gridCache.version.collectAsStateWithLifecycle()
     val state = rememberLazyListState(initialFirstVisibleItemIndex = (row - 3).coerceAtLeast(0))
     val focus = remember { FocusRequester() }
-    // Focus back on the grid when it opens and when the drawer closes.
-    LaunchedEffect(drawer) { if (!drawer) { delay(30); runCatching { focus.requestFocus() } } }
+    // Focus back on the grid when it opens, and when the drawer or a window over it closes.
+    LaunchedEffect(drawer, covered) { if (!drawer && !covered) { delay(30); runCatching { focus.requestFocus() } } }
     // A list picked in the drawer starts on the playing channel if it's in it, else the top.
     var shownKey by remember { mutableStateOf(list?.key) }
     LaunchedEffect(list?.key) {
@@ -176,7 +183,7 @@ fun GridOverlay(
         return true
     }
 
-    BackHandler { if (drawer) onBack() else if (!returnToNow()) drawer = true }
+    BackHandler { if (picked != null) onPicked(null) else if (drawer) onBack() else if (!returnToNow()) drawer = true }
 
     fun show(t: Long) {
         // Keep [t] on screen: scroll the window in 30-minute steps.
@@ -184,9 +191,15 @@ fun GridOverlay(
         while (t >= winStart + GridLayout.WINDOW_S - 15 * 60 && winStart < firstNow + GridLayout.AHEAD_S) winStart += GridLayout.STEP_S
     }
 
-    fun moveRow(to: Int) {
+    /** Stops at either end; a new press there goes round to the other. */
+    fun moveRow(by: Int, newPress: Boolean) {
         if (channels.isEmpty()) return
-        row = to.coerceIn(0, channels.size - 1)
+        val last = channels.size - 1
+        row = when {
+            newPress && by > 0 && row >= last -> 0
+            newPress && by < 0 && row <= 0 -> last
+            else -> (row + by).coerceIn(0, last)
+        }
         focusStart = null
     }
 
@@ -235,6 +248,22 @@ fun GridOverlay(
         else if (row >= last) state.animateScrollToItem((row - span + 1).coerceAtLeast(0))
     }
 
+    fun pressOk() {
+        val ch = channels.getOrNull(row)
+        val p = focused()?.programme
+        val now = System.currentTimeMillis() / 1000
+        when {
+            ch == null -> Unit
+            picked != null -> onPicked(if (ch.id in picked) picked - ch.id else picked + ch.id)
+            p == null || p.isOn(now) -> list?.let { onTune(ch, it.key) }
+            p.start > now -> vm.toggleReminder(ch, p)
+            ch.catchupDays > 0 && p.start >= now - ch.catchupDays * 86_400L -> list?.let { onCatchup(ch, p, it.key) }
+            ch.catchupDays > 0 -> onMessage("${ch.name} keeps only ${ch.catchupDays} days")
+            else -> onMessage("${ch.name} doesn't keep past programmes")
+        }
+    }
+    var okDown by remember { mutableStateOf(false) } // OK went down here and hasn't been held yet
+
     val fc = run { @Suppress("UNUSED_EXPRESSION") version; focused() }
     val fch = channels.getOrNull(row)
 
@@ -249,7 +278,21 @@ fun GridOverlay(
             .focusRequester(focus)
             .focusable()
             .onPreviewKeyEvent { ev ->
+                // OK acts when it's let go, so that holding it can choose lists instead.
+                if (!drawer && ev.nativeKeyEvent.keyCode in OK_KEYS) {
+                    val e = ev.nativeKeyEvent
+                    when {
+                        ev.type == KeyEventType.KeyUp -> { if (okDown) { okDown = false; pressOk() } }
+                        e.repeatCount == 0 -> okDown = true
+                        okDown && (e.isLongPress || e.eventTime - e.downTime >= OK_HOLD_MS) -> {
+                            okDown = false
+                            channels.getOrNull(row)?.let { onLists(index.pickedOr(picked, it)) }
+                        }
+                    }
+                    return@onPreviewKeyEvent true
+                }
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                okDown = false
                 if (drawer) {
                     // The drawer has the keys; Right (or Guide) puts it away.
                     return@onPreviewKeyEvent when (ev.key.nativeKeyCode) {
@@ -261,29 +304,16 @@ fun GridOverlay(
                 // Held keys speed up: remotes without Channel or Page keys (Google TV, Shield)
                 // still get through thousands of channels and days of programmes quickly.
                 val held = ev.nativeKeyEvent.repeatCount > 3
+                val fresh = ev.nativeKeyEvent.repeatCount == 0
                 when (ev.key.nativeKeyCode) {
-                    KeyEvent.KEYCODE_DPAD_UP -> { moveRow(row - if (held) 5 else 1); true }
-                    KeyEvent.KEYCODE_DPAD_DOWN -> { moveRow(row + if (held) 5 else 1); true }
+                    KeyEvent.KEYCODE_DPAD_UP -> { moveRow(if (held) -5 else -1, fresh); true }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { moveRow(if (held) 5 else 1, fresh); true }
                     KeyEvent.KEYCODE_MEDIA_REWIND -> { moveDay(false); true }
                     KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { moveDay(true); true }
-                    KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> { moveRow(row - 8); true }
-                    KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> { moveRow(row + 8); true }
+                    KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> { moveRow(-8, fresh); true }
+                    KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> { moveRow(8, fresh); true }
                     KeyEvent.KEYCODE_DPAD_LEFT -> { repeat(if (held) 3 else 1) { moveTime(false) }; true }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> { repeat(if (held) 3 else 1) { moveTime(true) }; true }
-                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                        val ch = channels.getOrNull(row)
-                        val p = focused()?.programme
-                        val now = System.currentTimeMillis() / 1000
-                        when {
-                            ch == null -> Unit
-                            p == null || p.isOn(now) -> list?.let { onTune(ch, it.key) }
-                            p.start > now -> vm.toggleReminder(ch, p)
-                            ch.catchupDays > 0 && p.start >= now - ch.catchupDays * 86_400L -> list?.let { onCatchup(ch, p, it.key) }
-                            ch.catchupDays > 0 -> onMessage("${ch.name} keeps only ${ch.catchupDays} days")
-                            else -> onMessage("${ch.name} doesn't keep past programmes")
-                        }
-                        true
-                    }
                     KeyEvent.KEYCODE_GUIDE -> { onClose(); true }
                     else -> false
                 }
@@ -295,7 +325,7 @@ fun GridOverlay(
                     if (current == null) Text("Nothing playing", color = Tuner.Muted, fontSize = 16.sp)
                 }
                 Spacer(Modifier.width(32.dp))
-                GridDetails(vm, index, fch, fc?.programme, current, nowS, Modifier.weight(1f).fillMaxHeight())
+                GridDetails(vm, index, fch, fc?.programme, current, nowS, picked, Modifier.weight(1f).fillMaxHeight())
             }
             Spacer(Modifier.height(12.dp))
             TimeHeader(list, winStart, nowS)
@@ -308,6 +338,7 @@ fun GridOverlay(
                             vm, ch, cells(ch, winStart, winEnd), winStart, nowS,
                             focusedStart = if (i == row) fc?.start else null,
                             playing = ch.id == current?.id,
+                            ticked = picked?.contains(ch.id),
                         )
                     }
                 }
@@ -364,6 +395,8 @@ private fun GridRow(
     nowS: Long,
     focusedStart: Long?,
     playing: Boolean,
+    /** Several channels being picked: is this one ticked (null: not picking). */
+    ticked: Boolean? = null,
 ) {
     val winEnd = winStart + GridLayout.WINDOW_S
     val reminders by vm.reminders.collectAsStateWithLifecycle()
@@ -375,6 +408,10 @@ private fun GridRow(
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (ticked != null) {
+                Tick(ticked, size = 16, color = Tuner.Text)
+                Spacer(Modifier.width(6.dp))
+            }
             Box(Modifier.size(38.dp, 24.dp), contentAlignment = Alignment.Center) {
                 if (ch.logo.isNotBlank()) AsyncImage(model = ch.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.fillMaxSize())
             }
@@ -433,11 +470,14 @@ private fun GridRow(
 }
 
 @Composable
-private fun GridDetails(vm: AppViewModel, index: LineupIndex, ch: Channel?, p: Programme?, current: Channel?, nowS: Long, modifier: Modifier) {
+private fun GridDetails(vm: AppViewModel, index: LineupIndex, ch: Channel?, p: Programme?, current: Channel?, nowS: Long, picked: Set<Int>?, modifier: Modifier) {
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("TV Guide", color = Tuner.Head, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Text(clock(nowS), color = Tuner.Text, fontSize = 20.sp)
+            Text(if (picked != null) "${picked.size} picked" else "TV Guide",
+                color = Tuner.Head, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
+            Text(if (picked != null) "Hold OK to add" else "Hold OK: lists",
+                color = Tuner.Muted, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(end = 14.dp))
+            Text(clock(nowS), color = Tuner.Text, fontSize = 20.sp, maxLines = 1, softWrap = false)
         }
         Spacer(Modifier.height(8.dp))
         if (ch == null) return@Column

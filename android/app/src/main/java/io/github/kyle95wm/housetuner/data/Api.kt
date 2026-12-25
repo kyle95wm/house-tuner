@@ -326,7 +326,12 @@ class Api(private val client: OkHttpClient, private val prefs: Prefs) {
 
     /** The sports hub: games on now and over the next two days, the best 3 channels of each. */
     suspend fun sports(): SportsResponse =
-        json.decodeFromString(SportsResponse.serializer(), call("GET", "/api/v1/sports?airings=3"))
+        json.decodeFromString(SportsResponse.serializer(), call("GET", "/api/v1/sports?airings=3&calendar=1"))
+
+    suspend fun sportsScores(): SportsScores =
+        json.decodeFromString(SportsScores.serializer(), call("GET", "/api/v1/sports/scores"))
+
+    fun badgeUrl(name: String): String = "$base/api/v1/sports/badges/$name"
 
     /** One game with every channel showing it. */
     suspend fun sportsGame(id: String): SportsGame =

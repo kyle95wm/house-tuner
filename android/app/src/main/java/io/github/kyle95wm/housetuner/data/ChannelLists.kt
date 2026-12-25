@@ -45,8 +45,11 @@ class LineupIndex private constructor(val lineup: Lineup, val watching: List<Wat
     fun withFavourite(groupId: Int, channelId: Int, on: Boolean, at: Int = -1): LineupIndex {
         val group = lineup.favourites.firstOrNull { it.id == groupId } ?: return this
         if ((channelId in group.channelIds) == on) return this
-        val ids = if (!on) group.channelIds - channelId
-            else group.channelIds.toMutableList().apply { if (at in 0..size) add(at, channelId) else add(channelId) }
+        return withGroupChannels(groupId, if (!on) group.channelIds - channelId
+            else group.channelIds.toMutableList().apply { if (at in 0..size) add(at, channelId) else add(channelId) })
+    }
+
+    private fun withGroupChannels(groupId: Int, ids: List<Int>): LineupIndex {
         val changed = lineup.favourites.map { if (it.id == groupId) it.copy(channelIds = ids) else it }
         // A folder lists every channel in its groups, as the server sends it.
         val favourites = changed.map { f ->
@@ -54,6 +57,12 @@ class LineupIndex private constructor(val lineup: Lineup, val watching: List<Wat
             else f.copy(channelIds = changed.filter { it.parentId == f.id }.flatMap { it.channelIds }.distinct())
         }
         return LineupIndex(lineup.copy(favourites = favourites), watching, this)
+    }
+
+    /** The same lineup with several channels added to the end of a favourite group, or taken out. */
+    fun withFavourites(groupId: Int, channelIds: List<Int>, on: Boolean): LineupIndex {
+        val group = lineup.favourites.firstOrNull { it.id == groupId } ?: return this
+        return withGroupChannels(groupId, if (on) (group.channelIds + channelIds).distinct() else group.channelIds - channelIds.toSet())
     }
 
     /** The main Favourites list, which can hold any provider's channels. */
@@ -128,6 +137,12 @@ class LineupIndex private constructor(val lineup: Lineup, val watching: List<Wat
     /** Favourite groups a channel can be added to: the global list and its provider's groups. */
     fun favGroupsFor(ch: Channel): List<FavGroup> =
         lineup.favourites.filter { !it.folder && (it.sourceId == null || it.sourceId == ch.sourceId) }
+
+    /** Favourite groups that can hold every one of [channels]. */
+    fun favGroupsFor(channels: List<Channel>): List<FavGroup> {
+        val sources = channels.map { it.sourceId }.toSet()
+        return lineup.favourites.filter { !it.folder && (it.sourceId == null || sources == setOf(it.sourceId)) }
+    }
 
     fun search(query: String): List<Channel> {
         val q = query.trim()

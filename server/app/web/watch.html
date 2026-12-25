@@ -79,7 +79,10 @@
   </section>
   <section id="sports" class="guide sports" hidden aria-label="Sports">
     <div class="guide-head">
-      <input id="s-find" class="s-find" type="search" placeholder="Find a team or league" autocomplete="off" aria-label="Find a team or league">
+      <div class="s-tools">
+        <input id="s-find" class="s-find" type="search" placeholder="Find a team or league" autocomplete="off" aria-label="Find a team or league">
+        <button id="s-scores" class="chip" hidden title="Live scores on the games, in this browser only">Scores: off</button>
+      </div>
       <div id="s-leagues" class="s-leagues" role="toolbar" aria-label="Leagues"></div>
     </div>
     <div id="s-list" class="s-list"></div>

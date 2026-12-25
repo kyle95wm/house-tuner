@@ -155,6 +155,7 @@ fun CaptionStyleOverlay(vm: AppViewModel, onClose: () -> Unit) {
     val captionsOn by vm.captionsOn.collectAsStateWithLifecycle()
     val look = saved ?: CaptionLook()
     val first = remember { FocusRequester() }
+    val done = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
     SidePanel(460) {
         Column(Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 22.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -173,7 +174,7 @@ fun CaptionStyleOverlay(vm: AppViewModel, onClose: () -> Unit) {
                 ListRow(
                     onClick = { pick(1) },
                     height = 40,
-                    modifier = (if (i == 0) Modifier.focusRequester(first) else Modifier).onPreviewKeyEvent { ev ->
+                    modifier = (if (i == 0) Modifier.focusRequester(first).wrapUp { runCatching { done.requestFocus() } } else Modifier).onPreviewKeyEvent { ev ->
                         if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                         when (ev.key) {
                             Key.DirectionLeft -> { pick(-1); true }
@@ -187,8 +188,8 @@ fun CaptionStyleOverlay(vm: AppViewModel, onClose: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                TunerButton("Done", onClose)
+            Row(Modifier.wrapDown { runCatching { first.requestFocus() } }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TunerButton("Done", onClose, Modifier.focusRequester(done))
                 if (saved != null) TunerButton("Use Google TV's", { vm.setCaptionLook(null) })
             }
         }

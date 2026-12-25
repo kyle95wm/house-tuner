@@ -89,12 +89,13 @@
 <h2>Now playing</h2>
 {% if not playing %}<p class="muted">No TV providers set up yet.</p>{% endif %}
 {# Sources with something to show get a full-width card; idle ones share one line below. #}
-{% set busy = playing|selectattr("leases")|list + playing|rejectattr("leases")|selectattr("external")|list %}
+{% set busy = playing|selectattr("leases")|list + playing|rejectattr("leases")|selectattr("external")|list + playing|selectattr("contested")|list %}
 <div class="slots">
 {% for p in playing if p in busy %}
   <div class="card slot-card">
     <h3>{{ p.source.name }} <span class="muted">· {{ p.connections }} / {{ p.capacity + p.external if p.external else p.source.max_streams }} streams in use{% if p.source.mode == "proxy" and me.owner %} · proxied{% endif %}</span></h3>
-    {% if p.external %}<p class="warn">{{ p.external }} stream{{ "s" if p.external != 1 }} in use outside House Tuner (another app or device on this account).</p>{% endif %}
+    {% if p.external %}<p class="warn">{{ p.external }} stream{{ "s" if p.external != 1 }} in use outside House Tuner (another app or device on this account).</p>
+    {% elif p.contested %}<p class="warn">Another app may be using this account: the provider keeps cutting off our stream, and all its connections are in use.</p>{% endif %}
     {% if not p.leases %}<p class="muted">Nothing playing.</p>{% else %}
     <table class="streams">
       {% for x in p.leases %}
@@ -110,7 +111,7 @@
         <td class="small muted when">{{ x.started|for_how_long }}</td>
         <td class="actions">{% if 'stop_streams' in perms %}<form method="post" action="/admin/streams/{{ x.id }}/stop">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/admin">
-          <input name="message" maxlength="120" placeholder="Message for the TV (optional)" class="stop-message"><button class="danger">Stop</button></form>{% endif %}</td>
+          {% if not x.device_id.startswith('app-') %}<input name="message" maxlength="120" placeholder="Message for the TV (optional)" class="stop-message">{% endif %}<button class="danger">Stop</button></form>{% endif %}</td>
       </tr>
       {% endfor %}
     </table>

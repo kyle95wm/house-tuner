@@ -111,6 +111,8 @@ class SlotManager:
         # found a provider full.
         self.finished: list[dict] = []
         self.full_events: list[dict] = []
+        # When someone last pressed Stop on each device's stream (see stopped_within).
+        self._stopped_at: dict[str, float] = {}
 
     def reset(self) -> None:
         with self._lock:
@@ -120,6 +122,7 @@ class SlotManager:
             self.provider_max.clear()
             self.finished.clear()
             self.full_events.clear()
+            self._stopped_at.clear()
 
     def capacity(self, source_id: int, max_streams: int) -> int:
         """Connections House Tuner may use now: the admin's limit, lowered by the provider's
@@ -349,7 +352,22 @@ class SlotManager:
                 return False
             lease.ended_message = message.strip()[:120]
             self._end(lease, "stopped", by=by)
+            self._stopped_at[owner_device(lease.device_id)] = self.clock()
             return True
+
+    def taken_over_within(self, device_id: str, seconds: float) -> bool:
+        """Whether this device's last stream was taken over in the last [seconds]."""
+        with self._lock:
+            mine = [x for x in self._ended.values() if x.device_id == device_id]
+            last = max(mine, key=lambda x: x.ended_at, default=None)
+            return (last is not None and last.ended_reason == "taken_over"
+                    and self.clock() - last.ended_at < seconds)
+
+    def stopped_within(self, device_id: str, seconds: float) -> bool:
+        """Whether Stop was pressed on this device's stream in the last [seconds]."""
+        with self._lock:
+            at = self._stopped_at.get(device_id)
+            return at is not None and self.clock() - at < seconds
 
     def end_device(self, device_id: str, reason: str = "stopped") -> None:
         """End every lease of a TV (revoked or deleted)."""

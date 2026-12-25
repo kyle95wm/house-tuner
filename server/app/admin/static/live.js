@@ -18,11 +18,13 @@
   }
 
   let running = false;
-  async function refresh() {
+  // [opened]: someone just came back to the page (the server may check the providers then,
+  // not every few seconds while the page is left open).
+  async function refresh(opened) {
     if (running || document.hidden) return;
     running = true;
     try {
-      const res = await fetch(location.href, { credentials: "same-origin", cache: "no-store" });
+      const res = await fetch(location.href, { credentials: "same-origin", cache: "no-store", headers: opened ? {} : { "X-Live-Refresh": "1" } });
       // Signed out meanwhile (redirect to the login page): leave the page as it is.
       if (!res.ok || res.redirected) return;
       const doc = new DOMParser().parseFromString(await res.text(), "text/html");
@@ -46,6 +48,6 @@
     }
   }
 
-  setInterval(refresh, EVERY_MS);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  setInterval(() => refresh(false), EVERY_MS);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(true); });
 })();

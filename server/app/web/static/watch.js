@@ -563,6 +563,9 @@
   const sportsEl = $("sports"), sportsBtn = $("sports-btn"), sList = $("s-list"), sLeagues = $("s-leagues");
   const sFind = $("s-find");
   let sportsOpen = false, sData = null, sAt = 0, sLeague = store.getItem("housetuner.sportsLeague") || "";
+  // Live scores: off unless turned on in this browser, and only offered when the server has them.
+  const sScoresBtn = $("s-scores");
+  let scoresOn = store.getItem("housetuner.scores") === "1", sScores = {}, sScoresAt = 0, sScoresTimer = null;
 
   function openSports(open) {
     if (open && guideOpen) openGuide(false);
@@ -570,7 +573,32 @@
     document.body.classList.toggle("guide-open", open);  // the guide's layout
     sportsBtn.classList.toggle("on", open);
     sportsEl.hidden = !open;
-    if (open) { window.scrollTo(0, 0); loadSports(); }
+    if (open) { window.scrollTo(0, 0); loadSports().then(loadScores); }
+    else clearTimeout(sScoresTimer);
+  }
+  sScoresBtn.addEventListener("click", () => {
+    scoresOn = !scoresOn;
+    store.setItem("housetuner.scores", scoresOn ? "1" : "0");
+    sScores = {};
+    if (sData) renderSports();
+    loadScores();
+  });
+
+  // Every minute while Sports is open with scores on; sooner when the first are on their way.
+  async function loadScores() {
+    clearTimeout(sScoresTimer);
+    if (!sportsOpen || !scoresOn || !sData || !sData.scores) return;
+    let wait = 60000;
+    try {
+      const { status: code, data } = await api("/watch/api/sports/scores");
+      if (code === 200) {
+        sScores = data.scores; sScoresAt = Date.now();
+        if (data.waiting) wait = 6000;
+        for (const card of sList.querySelectorAll(".s-card")) card.paintScore?.();
+      }
+    } catch (_) { /* the page works without them */ }
+    clearTimeout(sScoresTimer);
+    sScoresTimer = setTimeout(loadScores, wait);
   }
   sportsBtn.addEventListener("click", () => openSports(!sportsOpen));
   sFind.addEventListener("input", () => { renderSports(); sList.scrollTop = 0; });
@@ -604,6 +632,10 @@
   function renderSports() {
     const now = Date.now() / 1000;
     const games = sData.games.filter((g) => g.airings.some((a) => a.stop > now));
+    sScoresBtn.hidden = !sData.scores;
+    sScoresBtn.textContent = `Scores: ${scoresOn ? "on" : "off"}`;
+    sScoresBtn.classList.toggle("on", scoresOn);
+    sScoresBtn.setAttribute("aria-pressed", scoresOn);
     const known = new Set(sData.leagues.map((l) => l.id));
     if (sLeague && !known.has(sLeague)) sLeague = "";
     sLeagues.innerHTML = "";
@@ -622,7 +654,7 @@
     }
     const words = fold(sFind.value).split(/\s+/).filter(Boolean);
     const shown = games.filter((g) => (!sLeague || g.league === sLeague) &&
-      words.every((w) => fold(`${g.title} ${g.heading} ${g.league_name}`).includes(w)));
+      words.every((w) => fold(`${g.title} ${g.heading} ${g.league_name} ${(g.sides || []).map((x) => x.name).join(" ")}`).includes(w)));
     const today = new Date().toDateString();
     const tomorrow = new Date(Date.now() + 86400000).toDateString();
     const mine = [];
@@ -685,9 +717,13 @@
     const where = (next.fav ? "★ " : "") + esc(next.name) + (n > 1 ? ` and ${n - 1} more` : "");
     card.innerHTML =
       `<div class="s-top"><span>${esc(g.league_name)}</span><span>${when}</span></div>` +
-      `<h3>${esc(g.title)}</h3>` +
+      (g.sides ? `<div class="s-sides">${g.sides.map((x) => sideRow(x, g.sides.some((y) => y.badge))).join("")}</div>` : `<h3>${esc(g.title)}</h3>`) +
+      '<div class="s-state" hidden></div>' +
       (g.heading ? `<div class="s-head">${esc(g.heading)}</div>` : "") +
       `<div class="s-where">${where}</div>`;
+    for (const img of card.querySelectorAll(".s-badge img")) img.addEventListener("error", () => img.remove());
+    card.paintScore = () => paintScore(card, next);
+    card.paintScore();
     const pick = () => {
       // One channel, on now, and no teams to follow: straight to it.
       if (g.airings.length === 1 && onNow(g.airings[0], now) && !g.teams.length) watchGame(g.airings[0], g);
@@ -696,6 +732,27 @@
     card.addEventListener("click", pick);
     card.addEventListener("keydown", (e) => { if (e.key === "Enter") pick(); });
     return card;
+  }
+
+  // A team in the calendar: its badge (or the space for one when only the other team has it,
+  // so the names line up), name and score.
+  function sideRow(side, badges) {
+    const img = side.badge ? `<img src="/watch/api/sports/badges/${encodeURIComponent(side.badge)}" alt="">` : "";
+    return `<div class="s-side">${badges ? `<span class="s-badge">${img}</span>` : ""}<span class="s-name">${esc(side.name)}</span><span class="s-pts"></span></div>`;
+  }
+
+  // The score, only on a live showing that's on now (never a repeat), and not once the
+  // server hasn't been heard from for a while.
+  function paintScore(card, next) {
+    const cells = card.querySelectorAll(".s-pts");
+    if (cells.length !== 2) return;
+    const fresh = scoresOn && next.event && onNow(next, Date.now() / 1000) && Date.now() - sScoresAt < 5 * 60000;
+    const x = fresh ? sScores[next.event] : null;
+    const pts = x ? (next.away_first ? [x.away, x.home] : [x.home, x.away]) : ["", ""];
+    cells.forEach((el, i) => { el.textContent = pts[i]; });
+    const state = card.querySelector(".s-state");
+    state.textContent = x ? x.label : "";
+    state.hidden = !state.textContent;
   }
 
   function followed(team, sport) {
@@ -714,7 +771,7 @@
 
   function gameSheet(g) {
     sheetToken++;
-    $("g-sheet-title").textContent = g.title;
+    $("g-sheet-title").textContent = g.sides ? g.sides.map((x) => x.name).join(" v ") : g.title;
     sheetList.innerHTML = "";
     const now = Date.now() / 1000;
     if (g.teams.length) {

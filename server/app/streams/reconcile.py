@@ -14,6 +14,8 @@ something:
 - while we aren't: every ACTIVE_EVERY_S while something outside is on, IDLE_EVERY_S
   otherwise (the admin page's account status and expiry);
 - straight after the provider refuses a stream;
+- when someone opens the admin page's overview, if the last check is over FRESH_S old;
+- STOPPED_S after the last of our streams stops, to see whether anything else is still on;
 - every DOWN_EVERY_S while the provider is down (see below).
 A provider is *down* when its account check fails and none of our streams from it are
 working: tunes then fail straight away (or play the same channel from another provider)
@@ -23,6 +25,11 @@ Providers are slow to notice a closed connection, so an external count only coun
 two checks agree; a new one is checked again CONFIRM_S later. Every check uses the
 source's own user agent, like its playlists, guides and streams. M3U sources have no such
 API: their limit is the admin's setting alone.
+
+An account with every connection in use can hide another app: the two keep cutting each other
+off, and the provider never reports more than its limit. So when it cuts our streams off
+CUT_OFFS times within CUT_OFF_WINDOW_S and says the account is full, the overview says another
+app may be using it (see contested()). That's only a hint: it never changes the free streams.
 """
 
 from __future__ import annotations
@@ -52,11 +59,20 @@ FRESH_S = 60
 BEFORE_TUNE_TIMEOUT_S = 2.0
 TICK_S = 2
 DOWN_EVERY_S = 60
+STOPPED_S = 60  # long enough for most providers to notice our own connection has closed
+CUT_OFFS = 3
+CUT_OFF_WINDOW_S = 120
+CONTESTED_FOR_S = 600  # how long the hint stays after the last cut-off
 
 _last_poll: dict[int, float] = {}
 _last_external: dict[int, int] = {}
 _confirm_at: dict[int, float] = {}
 _urgent: set[int] = set()
+_was_busy: set[int] = set()
+_stopped_check_at: dict[int, float] = {}
+_cut_offs: dict[int, list[float]] = {}
+_contested_at: dict[int, float] = {}
+_full: dict[int, bool] = {}  # at the last check: was every connection in use?
 _background: set[asyncio.Task] = set()
 down: dict[int, dict] = {}  # source id -> {"since": epoch s, "why": the check's error}
 
@@ -90,6 +106,46 @@ def poll_soon(source_id: int) -> None:
     _urgent.add(source_id)
 
 
+def _stale(source_id: int, now: float) -> bool:
+    return now - _last_poll.get(source_id, -1e9) >= FRESH_S
+
+
+def overview_opened(source_ids: list[int]) -> None:
+    """Someone is looking at the admin page: make sure what it says is recent."""
+    now = time.monotonic()
+    for sid in source_ids:
+        # Just stopped: the provider may still count our own stream, and a check is coming.
+        if _stale(sid, now) and sid not in _stopped_check_at:
+            poll_soon(sid)
+
+
+def note_busy(source_id: int, busy: bool, now: float) -> None:
+    """Plan a check for after our last stream stops; playing again cancels it."""
+    if busy:
+        _was_busy.add(source_id)
+        _stopped_check_at.pop(source_id, None)
+    elif source_id in _was_busy:
+        _was_busy.discard(source_id)
+        _stopped_check_at[source_id] = now + STOPPED_S
+
+
+def cut_off(source_id: int) -> None:
+    """The provider ended a stream of ours that was playing."""
+    now = time.monotonic()
+    recent = [t for t in _cut_offs.get(source_id, []) if now - t < CUT_OFF_WINDOW_S] + [now]
+    _cut_offs[source_id] = recent
+    if len(recent) >= CUT_OFFS:
+        _contested_at[source_id] = now
+        if _stale(source_id, now):
+            poll_soon(source_id)  # is the account full?
+
+
+def contested(source_id: int) -> bool:
+    """Does it look like another app is fighting us for this account's connections?"""
+    at = _contested_at.get(source_id)
+    return at is not None and time.monotonic() - at < CONTESTED_FOR_S and _full.get(source_id, False)
+
+
 def _as_dict(s, r: Source) -> dict:
     return {"id": r.id, "url": r.url, "username": r.username, "password": r.password, "mode": r.mode,
             "via_vpn": r.vpn, "user_agent": user_agent_for(s, r)}
@@ -120,6 +176,7 @@ def ours(source_id: int, proxied: bool) -> int:
 def apply(source_id: int, active_cons: int, max_connections: int, our_count: int) -> int:
     """Update the slot manager from one poll. Returns the external count now in force."""
     slots.provider_max[source_id] = max_connections
+    _full[source_id] = 0 < max_connections <= active_cons
     seen = max(0, active_cons - our_count)
     prev = _last_external.get(source_id, 0)
     _last_external[source_id] = seen
@@ -161,6 +218,9 @@ def due_in(sid: int, busy: bool, now: float) -> float:
     confirm = _confirm_at.get(sid)
     if confirm is not None and now >= confirm:
         return 0.0
+    stopped = _stopped_check_at.get(sid)
+    if stopped is not None and now >= stopped:
+        return 0.0
     if not busy:
         # Nothing of ours playing: the check before the next tune covers the moment it matters.
         every = ACTIVE_EVERY_S if slots.external.get(sid) else IDLE_EVERY_S
@@ -200,15 +260,19 @@ def before_tune(s, src: Source, *, device_id: str, channel_id: int) -> None:
 async def run() -> None:
     hub.on_refused_hook = poll_soon
     hub.on_working_hook = mark_up
+    hub.on_cut_off_hook = cut_off
     while True:
         try:
             now = time.monotonic()
             for src in await anyio.to_thread.run_sync(_xtream_sources):
                 sid = src["id"]
                 busy = ours(sid, src["mode"] == "proxy") > 0
+                note_busy(sid, busy, now)
                 if due_in(sid, busy, now) <= 0:
                     _urgent.discard(sid)
                     _confirm_at.pop(sid, None)
+                    if _stopped_check_at.get(sid, now + 1) <= now:
+                        del _stopped_check_at[sid]
                     _last_poll[sid] = now
                     try:
                         await poll(src)

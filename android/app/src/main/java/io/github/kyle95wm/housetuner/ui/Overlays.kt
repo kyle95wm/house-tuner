@@ -1,5 +1,7 @@
 package io.github.kyle95wm.housetuner.ui
 
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateMapOf
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -501,21 +503,31 @@ fun SearchOverlay(
                 )
             }
             Spacer(Modifier.height(10.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+            val resultsState = rememberLazyListState()
+            val firstRecent = remember { FocusRequester() }
+            val scope = rememberCoroutineScope()
+            // Down on the last result goes round to the first.
+            val lastResult = Modifier.wrapDown {
+                scope.launch { resultsState.scrollToItem(0); delay(40); runCatching { firstResult.requestFocus() } }
+            }
+            LazyColumn(state = resultsState, verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
                 if (query.isBlank()) {
                     if (recentSearches.isEmpty()) {
                         item { Text("Search channels, or programmes on now, coming up, or from the last few days (catch-up).", color = Tuner.Muted, fontSize = 16.sp, modifier = Modifier.padding(8.dp)) }
                     } else {
                         item { SectionLabel("Recent searches") }
-                        items(recentSearches, key = { "r:$it" }) { r ->
+                        itemsIndexed(recentSearches, key = { _, it -> "r:$it" }) { i, r ->
                             // This row goes away with the query set: keep focus in the panel.
-                            ListRow(onClick = { focusFirstResult = true; query = r; vm.rememberSearch(r) }, height = 48) {
+                            ListRow(onClick = { focusFirstResult = true; query = r; vm.rememberSearch(r) }, height = 48,
+                                modifier = if (i == 0) Modifier.focusRequester(firstRecent) else Modifier) {
                                 Text("⟲", fontSize = 16.sp, modifier = Modifier.width(32.dp))
                                 Text(r, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         item(key = "clear") {
-                            ListRow(onClick = { vm.clearSearches(); refocusQuietly() }, height = 44) {
+                            ListRow(onClick = { vm.clearSearches(); refocusQuietly() }, height = 44, modifier = Modifier.wrapDown {
+                                scope.launch { resultsState.scrollToItem(0); delay(40); runCatching { firstRecent.requestFocus() } }
+                            }) {
                                 Text("Clear all", fontSize = 16.sp, color = inRow(Tuner.Muted))
                             }
                         }
@@ -546,9 +558,9 @@ fun SearchOverlay(
                 if (tab == SearchTab.Channels) {
                     itemsIndexed(channels, key = { _, it -> "c:${it.id}" }) { i, ch ->
                         ListRow(onClick = { vm.rememberSearch(query); onPick(ch) },
-                            modifier = if (i == 0) Modifier.focusRequester(firstResult).onPreviewKeyEvent { ev ->
+                            modifier = (if (i == 0) Modifier.focusRequester(firstResult).onPreviewKeyEvent { ev ->
                                     isKeyDown(ev, androidx.compose.ui.input.key.Key.DirectionUp) && focusTab()
-                                } else Modifier) {
+                                } else Modifier).then(if (i == channels.size - 1) lastResult else Modifier)) {
                             Box(Modifier.size(48.dp, 30.dp), contentAlignment = Alignment.Center) {
                                 if (ch.logo.isNotBlank()) AsyncImage(model = ch.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.fillMaxSize())
                             }
@@ -570,9 +582,9 @@ fun SearchOverlay(
                         itemsIndexed(h, key = { _, it -> "p:${it.channelId}:${it.start}" }) { i, hit ->
                             val ch = index.channelsById[hit.channelId] ?: return@itemsIndexed
                             ProgrammeResult(vm, ch, hit, nowS, onClick = { vm.rememberSearch(query); onPickProgramme(ch, hit) },
-                                modifier = if (i == 0) Modifier.focusRequester(firstResult).onPreviewKeyEvent { ev ->
+                                modifier = (if (i == 0) Modifier.focusRequester(firstResult).onPreviewKeyEvent { ev ->
                                     isKeyDown(ev, androidx.compose.ui.input.key.Key.DirectionUp) && focusTab()
-                                } else Modifier)
+                                } else Modifier).then(if (i == h.size - 1) lastResult else Modifier))
                         }
                     }
                     when {
@@ -673,13 +685,19 @@ private fun untilText(s: Long): String {
 fun AudioOverlay(tracks: List<AudioTrack>, onPick: (String) -> Unit, onClose: () -> Unit) {
     BackHandler(onBack = onClose)
     val first = remember { FocusRequester() }
+    val last = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
     SidePanel(560) {
         Column(Modifier.fillMaxSize().padding(40.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Title("Audio")
             Spacer(Modifier.height(8.dp))
             tracks.forEachIndexed { i, t ->
-                ListRow(onClick = { onPick(t.id) }, modifier = if (i == 0) Modifier.focusRequester(first) else Modifier) {
+                ListRow(
+                    onClick = { onPick(t.id) },
+                    modifier = Modifier
+                        .then(if (i == 0) Modifier.focusRequester(first).wrapUp { runCatching { last.requestFocus() } } else Modifier)
+                        .then(if (i == tracks.size - 1) Modifier.focusRequester(last).wrapDown { runCatching { first.requestFocus() } } else Modifier),
+                ) {
                     Text(if (t.selected) "✓" else "", fontSize = 18.sp, modifier = Modifier.width(32.dp))
                     Text(t.label, fontSize = 18.sp)
                 }
@@ -714,45 +732,90 @@ fun InfoOverlay(vm: AppViewModel, channel: Channel?, onClose: () -> Unit, modifi
 
 // ---- favourites --------------------------------------------------------------
 
+/** Choose the lists for one channel, or for several picked in a guide. */
 @Composable
 fun FavouritesOverlay(
     index: LineupIndex,
-    channel: Channel,
-    onToggle: (FavGroup, Boolean) -> Unit,
+    channels: List<Channel>,
+    onSet: (FavGroup, List<Channel>, Boolean) -> Unit,
+    /** Back to the guide to tick more channels (null: not opened from one, or already picking). */
+    onPickMore: (() -> Unit)?,
     onNewGroup: () -> Unit,
     onManage: () -> Unit,
-    onClose: () -> Unit,
+    onBack: () -> Unit,
+    onDone: () -> Unit,
 ) {
-    BackHandler(onBack = onClose)
-    val groups = index.favGroupsFor(channel)
+    BackHandler(onBack = onBack)
+    val groups = index.favGroupsFor(channels)
+    val providers = channels.map { it.sourceId }.toSet()
+    // What this window added to each group, so OK again undoes just that.
+    val added = remember { mutableStateMapOf<Int, Set<Int>>() }
     val first = remember { FocusRequester() }
+    val done = remember { FocusRequester() }
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
+    // Up from the first row goes round to Done, and Down from Done to the first row.
+    val firstRow = Modifier.focusRequester(first).wrapUp { runCatching { done.requestFocus() } }
     SidePanel(640) {
-        Column(Modifier.fillMaxSize().padding(40.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.fillMaxSize().padding(40.dp)) {
             Title("Favourites")
-            Text(channel.name, color = Tuner.Text, fontSize = 18.sp)
-            Text("Shows on every TV that uses these favourites.", color = Tuner.Muted, fontSize = 14.sp)
-            Spacer(Modifier.height(10.dp))
-            groups.forEachIndexed { i, g ->
-                val on = channel.id in g.channelIds
-                ListRow(
-                    onClick = { onToggle(g, !on) },
-                    modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
-                ) {
-                    Text(if (on) "★" else "☆", fontSize = 20.sp, modifier = Modifier.width(36.dp))
-                    Text(g.label, fontSize = 18.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(channels.singleOrNull()?.name ?: "${channelCount(channels.size)}: ${channels.joinToString(", ") { it.name }}",
+                color = Tuner.Text, fontSize = 18.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                if (providers.size > 1) "These are from different providers, so only lists that can hold them all are here."
+                else "Shows on every TV that uses these favourites.",
+                color = Tuner.Muted, fontSize = 14.sp,
+            )
+            Spacer(Modifier.height(16.dp))
+            LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f, fill = false)) {
+                itemsIndexed(groups, key = { _, g -> g.id }) { i, g ->
+                    val missing = channels.filter { it.id !in g.channelIds }
+                    ListRow(
+                        onClick = {
+                            if (missing.isNotEmpty()) {
+                                added[g.id] = missing.map { it.id }.toSet()
+                                onSet(g, missing, true)
+                            } else {
+                                val ours = added.remove(g.id)
+                                onSet(g, channels.filter { ours == null || it.id in ours }, false)
+                            }
+                        },
+                        modifier = if (i == 0) firstRow else Modifier,
+                    ) {
+                        Text(if (missing.isEmpty()) "★" else "☆", fontSize = 20.sp, modifier = Modifier.width(36.dp))
+                        Text(g.label, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (missing.isNotEmpty() && missing.size < channels.size) {
+                            Text("${channels.size - missing.size} of ${channels.size} in it", fontSize = 14.sp, color = inRow(Tuner.Muted))
+                        }
+                    }
+                }
+                if (onPickMore != null) item(key = "more") {
+                    ListRow(onClick = onPickMore) {
+                        Text("✓", fontSize = 20.sp, modifier = Modifier.width(36.dp))
+                        Text("Pick more channels…", fontSize = 18.sp)
+                    }
+                }
+                // A new group holds one provider's channels.
+                if (providers.size == 1) item(key = "new") {
+                    ListRow(onClick = onNewGroup) {
+                        Text("+", fontSize = 20.sp, modifier = Modifier.width(36.dp))
+                        Text("New group for ${index.providerName(channels.first())}…", fontSize = 18.sp)
+                    }
+                }
+                item(key = "manage") {
+                    ListRow(onClick = onManage, modifier = if (groups.isEmpty()) firstRow else Modifier) {
+                        Text("⚙", fontSize = 18.sp, modifier = Modifier.width(36.dp))
+                        Text("Manage groups…", fontSize = 18.sp)
+                    }
                 }
             }
-            ListRow(onClick = onNewGroup) {
-                Text("+", fontSize = 20.sp, modifier = Modifier.width(36.dp))
-                Text("New group for ${index.providerName(channel)}…", fontSize = 18.sp)
-            }
-            ListRow(onClick = onManage) {
-                Text("⚙", fontSize = 18.sp, modifier = Modifier.width(36.dp))
-                Text("Manage groups…", fontSize = 18.sp)
-            }
-            Spacer(Modifier.height(10.dp))
-            TunerButton("Done", onClose)
+            Spacer(Modifier.height(16.dp))
+            TunerButton("Done", onDone, Modifier.focusRequester(done).wrapDown {
+                scope.launch { state.scrollToItem(0); delay(40); runCatching { first.requestFocus() } }
+            })
         }
     }
 }

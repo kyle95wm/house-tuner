@@ -6,8 +6,10 @@ backup gets them with its copy of the database.
 
 [match] then pairs the hub's games (app/sports.py) with fixtures by their two sides, their
 sport and when they start. A wrong pairing is worse than none, so anything unsure is left
-alone. Nothing uses the pairs yet: `python -m app.fixtures_cli` reports how many games have
-one, to see how good they are first.
+alone. `python -m app.fixtures_cli` reports how many games have one.
+
+The sports screens (web player and TV app) use the pairs ([for_web]): the calendar's team names, badges
+(badges.py) and live scores (scores.py).
 """
 from __future__ import annotations
 
@@ -22,7 +24,7 @@ import httpx
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from . import sports
+from . import badges, sports
 from .config import get_settings
 from .db import session_scope
 from .models import Fixture
@@ -98,7 +100,8 @@ def parse(body: object, day: str) -> list[dict]:
             id=eid, day=day, start=start, sport=_text(e, "strSport", 60),
             league_id=_text(e, "idLeague", 20), league=_text(e, "strLeague"),
             home_id=_text(e, "idHomeTeam", 20), home=home, away_id=_text(e, "idAwayTeam", 20), away=away,
-            postponed=_text(e, "strPostponed").lower() == "yes")
+            postponed=_text(e, "strPostponed").lower() == "yes",
+            home_badge=_text(e, "strHomeTeamBadge", 300), away_badge=_text(e, "strAwayTeamBadge", 300))
     return list(rows.values())
 
 
@@ -171,6 +174,7 @@ async def run() -> None:
             n = await refresh()
             status.update(fetched_at=time.time(), error="")
             log.info("Sports calendar: %d games", n)
+            await asyncio.to_thread(_ask_for_badges)
         except FetchError as e:
             status["error"] = str(e)
             log.warning("Couldn't fetch the sports calendar: %s", e)
@@ -222,7 +226,12 @@ _PLACES = {"la": ["los", "angeles"], "ny": ["new", "york"], "nj": ["new", "jerse
 # ...and whole names.
 _OTHER_NAMES = {"csu northridge": "Cal State Northridge", "csu bakersfield": "Cal State Bakersfield",
                 "csu fullerton": "Cal State Fullerton", "texas san antonio": "UTSA"}
-_CLUB = {"wfc", "kk"}  # "KK Cibona" is Cibona
+_CLUB = {"wfc", "kk", "and"}  # "KK Cibona" is Cibona; "Brighton and Hove Albion" is written with "&" too
+
+# A cup, not a league. Two clubs can meet in both within days, so a repeat has to be the same kind.
+_CUP = re.compile(r"\b(super ?)?(cup|copa|coppa|coupe|pokal|ta[cç]a|shield|trophy|libertadores|sudamericana)\b|"
+                  r"champions league|europa league|conference league", re.I)
+_CUP_SPORTS = {"Soccer", "Rugby"}
 
 
 @dataclass
@@ -232,6 +241,8 @@ class Match:
     fixture: Fixture
     repeat: bool = False
     others: list[Fixture] = field(default_factory=list)
+    # The fixture each live showing is of, by its start and stop. Repeats aren't here.
+    live: dict[tuple[int, int], Fixture] = field(default_factory=dict)
 
 
 @dataclass
@@ -301,6 +312,17 @@ def _on_time(airing: dict, f: Fixture) -> bool:
     return airing["start"] - LATE_S <= f.start <= airing["start"] + BUILD_UP_S and f.start < airing["stop"]
 
 
+def _other_competition(g: dict, f: Fixture) -> bool:
+    """Does the guide say a cup when [f] is a league game, or the other way round?"""
+    if f.sport not in _CUP_SPORTS:
+        return False
+    said = [g["heading"], *(a["title"] for a in g["airings"])]
+    if any(_CUP.search(t) for t in said):
+        return not _CUP.search(f.league)
+    named = sports.league_of(*said)
+    return bool(_CUP.search(f.league) and named and named[0] not in ("soccer", "rugby", "other"))
+
+
 def _nearest(airing: dict, found: list[tuple[int, _Entry]]) -> _Entry | None:
     """The one of [found] this airing shows, or None when two different games fit as well."""
     if not found:
@@ -353,16 +375,19 @@ def match(games: list[dict], fixtures: list[Fixture]) -> Result:
             continue
 
         picked: list[Fixture] = []
+        live: dict[tuple[int, int], Fixture] = {}
         unsure = False
         for airing in g["airings"]:
             now = [(fit, e) for fit, e in found if _on_time(airing, e.fixture)]
             hit = _nearest(airing, now)
             if hit is None:
                 unsure = unsure or bool(now)
-            elif hit.fixture not in picked:
+                continue
+            live[airing["start"], airing["stop"]] = hit.fixture
+            if hit.fixture not in picked:
                 picked.append(hit.fixture)
         if picked:
-            out.matched[gid] = Match(picked[0], others=picked[1:])
+            out.matched[gid] = Match(picked[0], others=picked[1:], live=live)
             continue
         if unsure:
             out.missed[gid] = "unsure"
@@ -370,7 +395,8 @@ def match(games: list[dict], fixtures: list[Fixture]) -> Result:
         # Shown only after it was played. Not cricket: a match goes on for days, so a later
         # programme may be the next day's play.
         first = min(x["start"] for x in g["airings"])
-        before = [] if sport == "Cricket" else [e for _, e in found if e.fixture.start < first]
+        before = [] if sport == "Cricket" else [
+            e for _, e in found if e.fixture.start < first and not _other_competition(g, e.fixture)]
         if len(before) == 1:
             out.matched[gid] = Match(before[0].fixture, repeat=True)
         else:
@@ -380,3 +406,70 @@ def match(games: list[dict], fixtures: list[Fixture]) -> Result:
 
 def load(s: Session) -> list[Fixture]:
     return list(s.scalars(select(Fixture).order_by(Fixture.start, Fixture.id)))
+
+
+# ---- for the sports screens ----------------------------------------------------------------
+
+
+def _other_way(f: Fixture, a: list[str], b: list[str]) -> bool:
+    """Does the hub name the away side first ("Bruins at Hurricanes")?"""
+    home, away = _words(f.home, f.sport), _words(f.away, f.sport)
+    fit = [x + y if x and y else 0 for x, y in ((_side(a, home), _side(b, away)), (_side(a, away), _side(b, home)))]
+    return fit[1] > fit[0]
+
+
+def for_web(data: dict, stored: list[Fixture], hidden: set[str] = frozenset()) -> tuple[dict, dict]:
+    """The hub's list (sports.for_owner) with what the calendar adds to the games it has:
+
+    - "sides": each team's full name and badge (a file name, or ""), in the guide's order;
+    - its league, for a game under "Other sports";
+    - on a live showing, "event" (the fixture, for its score) and "away_first".
+
+    Also gives when each event's live showings are on, for scores.note. [data] isn't changed."""
+    found = match(data["games"], stored).matched
+    if not found:
+        return data, {}
+    games, windows = [], {}
+    for g in data["games"]:
+        m = found.get(g["id"])
+        if m is None:
+            games.append(g)
+            continue
+        f = m.fixture
+        want = _SPORTS.get(g["sport"], "")
+        a, b = _words(g["teams"][0], want), _words(g["teams"][1], want)
+        sides = [{"name": f.home, "badge": badges.get(f.home_id or "", f.home_badge or "")},
+                 {"name": f.away, "badge": badges.get(f.away_id or "", f.away_badge or "")}]
+        if _other_way(f, a, b):
+            sides.reverse()
+        airings = []
+        for x in g["airings"]:
+            if event := m.live.get((x["start"], x["stop"])):
+                x = {**x, "event": event.id, "away_first": _other_way(event, a, b)}
+                start, stop = windows.get(event.id, (x["start"], x["stop"]))
+                windows[event.id] = (min(start, x["start"]), max(stop, x["stop"]))
+            airings.append(x)
+        g = {**g, "sides": sides, "airings": airings}
+        if g["league"] == "other" and f.league:
+            known = sports.league_of(f.league)
+            if known and known[0] != "other":
+                if known[0] in hidden and not g.get("mine"):
+                    continue
+                g.update(league=known[0], league_name=known[1], sport=known[2])
+            else:
+                g["league_name"] = f.league
+        games.append(g)
+    counts: dict[str, int] = {}
+    for g in games:
+        counts[g["league"]] = counts.get(g["league"], 0) + 1
+    leagues = [{"id": lid, "name": name, "count": counts[lid]} for lid, name in sports.league_choices() if lid in counts]
+    return {**data, "games": games, "leagues": leagues}, windows
+
+
+def _ask_for_badges() -> None:
+    """Have the household's badges fetched before anybody opens the screen."""
+    try:
+        with session_scope() as s:
+            for_web(sports.games(s), load(s))
+    except Exception:  # noqa: BLE001 - only pictures
+        log.exception("Looking for team badges failed")

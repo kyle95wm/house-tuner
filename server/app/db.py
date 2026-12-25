@@ -16,7 +16,7 @@ from .models import Base, FavGroup, Setting
 log = logging.getLogger(__name__)
 
 # Bump when the schema changes, and add a step to _migrate().
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 DEFAULT_SETTINGS = {
     "lineup_version": "1",
@@ -174,6 +174,11 @@ def _migrate(conn, from_version: int) -> None:
         cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(sources)")}
         if "household" not in cols:
             conn.exec_driver_sql("ALTER TABLE sources ADD COLUMN household BOOLEAN NOT NULL DEFAULT 1")
+    if from_version < 18:  # team badges in the sports calendar
+        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(fixtures)")}
+        for name in ("home_badge", "away_badge"):
+            if name not in cols:
+                conn.exec_driver_sql(f"ALTER TABLE fixtures ADD COLUMN {name} VARCHAR(300) DEFAULT ''")
 
 
 def _forget_reused_ids(db) -> None:

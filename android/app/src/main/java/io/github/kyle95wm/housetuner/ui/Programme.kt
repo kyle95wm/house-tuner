@@ -95,9 +95,9 @@ fun NowNextDetails(now: Programme?, next: Programme?, nowS: Long, descriptionLin
             if (now.detail.isNotBlank()) OneLine(now.detail, scroll = true, color = Tuner.Text, fontSize = 15.sp)
             Spacer(Modifier.height(6.dp))
             Row {
-                Text(timeRange(now), color = Tuner.Muted, fontSize = 14.sp)
+                Text(timeRange(now), color = Tuner.Muted, fontSize = 14.sp, maxLines = 1)
                 Spacer(Modifier.width(12.dp))
-                Text("${((now.stop - nowS) / 60).coerceAtLeast(0)} min left", color = Tuner.Muted, fontSize = 14.sp)
+                Text("${((now.stop - nowS) / 60).coerceAtLeast(0)} min left", color = Tuner.Muted, fontSize = 14.sp, maxLines = 1, softWrap = false)
             }
             Spacer(Modifier.height(4.dp))
             ProgressBar(now.progress(nowS), Modifier.fillMaxWidth())

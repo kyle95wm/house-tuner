@@ -58,6 +58,7 @@ Its data (the database, the guide, certificates, downloaded app versions) is in 
 | `8787` | API for the TVs, and the admin page (HTTPS, the server's own certificate) |
 | `8788` | Plain HTTP: the app download and the browser certificate only |
 | `8789` | The web player and the admin page for browsers (HTTPS, signed by *House Tuner Home*) |
+| `8790` | Other apps, like TiviMate: plain HTTP, each with its own login |
 
 House Tuner is for your home network only. Don't forward these ports on your router. For
 watching away from home, see [Away from home](#away-from-home).
@@ -244,6 +245,23 @@ provider's catch-up.
 
 The same help, with pictures, is at `/guides` on the server.
 
+### Sports: badges and live scores (optional)
+
+Sports works from the TV guide alone. With a key from [TheSportsDB](https://www.thesportsdb.com),
+games it recognises also show the teams' badges and full names, on the TVs (app 0.9.44 on) and in
+the web player.
+
+1. Get a paid key (the free one gives 3 games a day, too few to be useful).
+2. Put it on the `SPORTSDB_KEY=` line of `.env` and run `docker compose up -d`.
+
+Live scores are off until turned on for each TV or browser, with **Scores: off**: next to the
+search box in a browser, or at the end of the league buttons on a TV (◀ from **All**). They run
+a minute or two behind, and only show on games being played now. To check that games are being
+recognised, run `docker compose exec housetuner python -m app.fixtures_cli`.
+
+Only the server contacts TheSportsDB, never the TVs or browsers. Without a key it isn't
+contacted at all.
+
 ## 6. Phones and computers
 
 Open `http://<server address>:8788/watch` once on each phone or computer. It downloads the
@@ -252,6 +270,22 @@ player at `https://<server address>:8789/watch`.
 
 A phone or computer counts like a TV: it uses one of the provider's streams, and appears on the
 Devices page under Browsers, where an owner can change its priority or remove it.
+
+### Other apps (TiviMate, UHF...)
+
+TiviMate, UHF and other apps that take an **Xtream Codes** account can use House Tuner too:
+
+1. On the admin page, **Devices → Other apps**: type a name (*TiviMate in the den*) and **Make a login**.
+2. In the app, add an Xtream Codes account with the server address (`http://<server address>:8790`), username and password it shows. The password is shown for 10 minutes; **New password** makes another.
+
+- They get the same channels as the TVs, with favourites first, plus the guide and catch-up. There are no films or series.
+- **One login plays one stream at a time**, so make one for each TV or phone. In the table you can give a login to someone, so it shows their favourites, and set its priority.
+- These apps can't ask to take over a stream. When every stream is in use (and no other provider has the channel), it doesn't play. A TV can take over an app's stream, by priority.
+- When something can't play, the app shows a short silent video that says why: every stream is in use, someone else took the stream, it was stopped from the admin page, the channel isn't working, or this is the backup server. It isn't a stream, so it doesn't count as one. When a stream is cut off partway, the video only shows if the app reconnects.
+- **Stop stream** on the admin page also keeps that login from playing anything for a minute, because many of these apps reconnect by themselves. One that keeps retrying the same channel stays off until it stops trying, or someone picks another channel. You can't add a message of your own. To keep one out for good, **Revoke** its login.
+- Everything goes through the server, even for sources in direct mode, so the app never sees a provider's login.
+- An app that only takes a playlist can use the M3U and guide addresses shown under the login.
+- This port isn't encrypted, because many of these apps refuse a home-made certificate. It's for the home network (or a VPN into it) only, and serves nothing but this. A login here can't open the admin page.
 
 ### Away from home
 

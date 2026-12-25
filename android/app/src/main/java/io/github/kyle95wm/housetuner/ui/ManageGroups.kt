@@ -1,5 +1,8 @@
 package io.github.kyle95wm.housetuner.ui
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -74,6 +77,12 @@ fun ManageGroupsOverlay(
     var confirmDelete by remember { mutableStateOf<Int?>(null) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(40); runCatching { first.requestFocus() } }
+    val done = remember { FocusRequester() }
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    // Up from the first row goes round to the button, and Down from there to the first row.
+    fun toBottom() { runCatching { done.requestFocus() } }
+    fun toTop() { scope.launch { state.scrollToItem(0); delay(40); runCatching { first.requestFocus() } } }
     val groups = index.lineup.favourites
 
     SidePanel(820) {
@@ -83,11 +92,11 @@ fun ManageGroupsOverlay(
                 "Changes show on every TV that uses these favourites. To add a group, hold OK on a channel's ★ star.",
                 color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
             )
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f, fill = false)) {
                 items(groups, key = { it.id }) { g ->
                     val siblings = groups.filter { it.builtin == null && it.sourceId == g.sourceId }
                     val pos = siblings.indexOfFirst { it.id == g.id }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = if (g == groups.first()) Modifier.wrapUp(::toBottom) else Modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         ListRow(
                             onClick = { onOpen(g) },
                             height = 44,
@@ -113,7 +122,7 @@ fun ManageGroupsOverlay(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Row(Modifier.fillMaxWidth()) { TunerButton("Done", onClose) }
+            Row(Modifier.fillMaxWidth()) { TunerButton("Done", onClose, Modifier.focusRequester(done).wrapDown(::toTop)) }
         }
     }
 }
@@ -133,12 +142,18 @@ fun GroupChannelsOverlay(
     val providers = remember(index, groupId) { index.providerLabels(group) }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(40); runCatching { first.requestFocus() } }
+    val done = remember { FocusRequester() }
+    val state = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    // Up from the first row goes round to the button, and Down from there to the first row.
+    fun toBottom() { runCatching { done.requestFocus() } }
+    fun toTop() { scope.launch { state.scrollToItem(0); delay(40); runCatching { first.requestFocus() } } }
 
     SidePanel(820) {
         Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 28.dp, end = 24.dp, bottom = 20.dp)) {
             Text(group?.label ?: "Group", color = Tuner.Head, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
-                "Reorder or remove channels. To add one, hold OK on it in the channel list (◀).",
+                "Reorder or remove channels. To add one, hold OK on it in the channel list (◀) or the TV guide.",
                 color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
             )
             if (group == null || channels.isEmpty()) {
@@ -146,10 +161,10 @@ fun GroupChannelsOverlay(
                 TunerButton("Back", onClose, Modifier.focusRequester(first))
                 return@Column
             }
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f, fill = false)) {
+            LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f, fill = false)) {
                 items(channels, key = { it.id }) { ch ->
                     val i = channels.indexOf(ch)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = if (i == 0) Modifier.wrapUp(::toBottom) else Modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         ListRow(
                             onClick = {},
                             height = 44,
@@ -168,7 +183,7 @@ fun GroupChannelsOverlay(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            TunerButton("Back", onClose)
+            TunerButton("Back", onClose, Modifier.focusRequester(done).wrapDown(::toTop))
         }
     }
 }

@@ -5,12 +5,13 @@
 <nav class="tabs" aria-label="Devices">
   <a href="/admin/devices" class="{{ 'on' if tab == 'tvs' }}">TVs <span class="muted">{{ tv_count }}</span>{% if pending %} <span class="tag warn-tag">{{ pending|length }} waiting</span>{% endif %}</a>
   <a href="/admin/devices?show=browsers" class="{{ 'on' if tab == 'browsers' }}">Browsers <span class="muted">{{ browser_count }}</span></a>
+  <a href="/admin/devices?show=apps" class="{{ 'on' if tab == 'apps' }}">Other apps <span class="muted">{{ app_count }}</span></a>
 </nav>
 
 {% macro watching_cell(d, next_page) %}
     <td class="small">{% set w = watching.get(d.id) %}{% if w %}
       {% if categories.get(w.channel_id) %}<span class="muted">{{ categories[w.channel_id] }}</span> · {% endif %}{{ w.channel_name }}<br><span class="muted">{{ w.source_name }}</span>
-      <form method="post" action="/admin/streams/{{ w.id }}/stop"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next_page }}"><input name="message" maxlength="120" placeholder="Message (optional)" class="stop-message"><button class="danger small-button">Stop stream</button></form>
+      <form method="post" action="/admin/streams/{{ w.id }}/stop"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="{{ next_page }}">{% if tab != 'apps' %}<input name="message" maxlength="120" placeholder="Message (optional)" class="stop-message">{% endif %}<button class="danger small-button">Stop stream</button></form>
     {% else %}<span class="muted">—</span>{% endif %}
     {%- with device_id = d.id %}{% include "_tv_events.html" %}{% endwith %}</td>
 {% endmacro %}
@@ -84,6 +85,60 @@
 {% endif %}
 </div>
 
+{% elif tab == 'apps' %}
+<p class="muted">Watch in apps made by others, like TiviMate or UHF. Make a login here, then add it in the app as an <strong>Xtream Codes</strong> account. Make one for each TV or phone: a login plays one stream at a time.</p>
+{% if new_login %}
+<div class="card attention">
+  <h2>Type this into {{ new_login.name }}</h2>
+  <dl class="login">
+    <dt>Server address</dt><dd>{{ apps_address }}</dd>
+    <dt>Username</dt><dd>{{ new_login.username }}</dd>
+    <dt>Password</dt><dd>{{ new_login.password }}</dd>
+  </dl>
+  <p class="muted small">The password is shown for 10 minutes. If it's lost, New password below makes another.</p>
+  <details class="small"><summary>The app only takes a playlist (M3U) address?</summary>
+    <p>Playlist: <code>{{ apps_address }}/get.php?username={{ new_login.username }}&amp;password={{ new_login.password }}&amp;type=m3u_plus&amp;output=ts</code></p>
+    <p>Guide: <code>{{ apps_address }}/xmltv.php?username={{ new_login.username }}&amp;password={{ new_login.password }}</code></p>
+  </details>
+</div>
+{% endif %}
+<form method="post" action="/admin/devices/apps/new" class="filters">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input name="name" maxlength="60" placeholder="Name, e.g. TiviMate in the den" required>
+  <button>Make a login</button>
+</form>
+<div id="live-approved" data-live>
+<p class="muted small">Priority decides stream takeovers: a TV can take a stream from an app with the same or lower priority. These apps can't take one themselves: when every stream is in use, the channel doesn't play.</p>
+{% if not approved %}<p class="muted">No logins yet.</p>{% else %}
+<table>
+  <tr><th>Name</th><th>Priority</th><th title="Whose it is. It shows that person's own favourites instead of the household's, and gets any sources that are only for them.">Whose</th><th>Username</th><th>App</th><th>Watching</th><th>Last seen</th><th>IP</th><th></th></tr>
+  {% for d in approved %}
+  <tr>
+    <td><input name="name" value="{{ d.name }}" form="dev-{{ loop.index }}"></td>
+    <td><input type="number" name="priority" value="{{ d.priority }}" min="0" max="100" class="short" form="dev-{{ loop.index }}"></td>
+    <td><select name="user_id" form="dev-{{ loop.index }}">
+      <option value="">Household</option>
+      {% for u in people %}<option value="{{ u.id }}"{% if d.user_id == u.id %} selected{% endif %}>{{ u.display }}{% if me and u.id == me.id %} (you){% endif %}{% if u.id not in with_lists %}{% if 'owner' in perms or (me and u.id == me.id) %} — no lists yet; {{ 'they start empty' if household_empty else "they start as a copy of Household" }}{% else %} — no lists yet; an owner can give them some{% endif %}{% endif %}</option>{% endfor %}
+    </select>{% if d.user_id in own_sources %}<br><span class="small muted">also gets {{ own_sources[d.user_id]|join(', ') }}</span>{% endif %}</td>
+    <td><code>{{ d.pairing_code|lower }}</code></td>
+    <td class="small">{{ d.app_version or '—' }}</td>
+    {{ watching_cell(d, "/admin/devices?show=apps") }}
+    <td class="small">{{ d.last_seen_at|local_time if d.last_seen_at else 'never' }}</td>
+    <td class="small">{{ d.last_ip }}</td>
+    <td class="actions">
+      <form method="post" action="/admin/devices/{{ d.id }}" id="dev-{{ loop.index }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button name="action" value="save" class="secondary">Save</button>
+        <button name="action" value="new_password" class="secondary" onclick="return confirm('Make a new password for this login? The old one stops working immediately.')">New password</button>
+        <button name="action" value="revoke" class="danger" onclick="return confirm('Revoke this login? It stops working immediately.')">Revoke</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+</table>
+{% endif %}
+</div>
+
 {% else %}
 <div id="live-approved" data-live>
 <p class="muted">Phones and computers watching at <code>/watch</code>: one per person and browser, added when they first sign in there. Priority decides stream takeovers, the same as for TVs.</p>
@@ -119,7 +174,7 @@
   {% for d in revoked %}
   <tr><td>{{ d.name or '(unnamed)' }}</td><td>{{ d.model }}</td>
     <td><form method="post" action="/admin/devices/{{ d.id }}"><input type="hidden" name="csrf" value="{{ csrf }}">
-      <button name="action" value="delete" class="secondary">{{ 'Remove, so it can pair again' if tab == 'tvs' else 'Remove, so it can sign in again' }}</button></form></td></tr>
+      <button name="action" value="delete" class="secondary">{{ 'Remove, so it can pair again' if tab == 'tvs' else 'Remove' if tab == 'apps' else 'Remove, so it can sign in again' }}</button></form></td></tr>
   {% endfor %}
 </table>
 {% endif %}

@@ -86,6 +86,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("captions_on", false)
         set(v) = sp.edit().putBoolean("captions_on", v).apply()
 
+    /** Live scores in Sports, on this TV. */
+    var sportsScores: Boolean
+        get() = sp.getBoolean("sports_scores", false)
+        set(v) = sp.edit().putBoolean("sports_scores", v).apply()
+
     /** Whether to open the app again after an update: true when someone started it at the
      *  TV, false for a background update, null when unknown. */
     var reopenAfterUpdate: Boolean?

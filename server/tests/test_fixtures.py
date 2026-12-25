@@ -241,6 +241,39 @@ def test_when_it_starts():
     assert pair(game("India", "England", "2026-12-27T15:00", league="cricket", sport="Cricket"), test) == "wrong time"
 
 
+def test_a_repeat_is_of_the_same_competition():
+    late = "2026-12-28T05:00"
+    league = fx("Alajuelense", "Cartaginés", league="Costa-Rica Liga FPD")
+    cup = fx("Cartaginés", "Alajuelense", league="CONCACAF Central American Cup")
+    showing = game("Cartaginés", "Alajuelense", late, league="soccer", heading="Concacaf Central American Cup Soccer")
+    assert pair(showing, league) == "wrong time"
+    assert pair(showing, cup).fixture is cup
+    assert pair(showing, league, cup).fixture is cup
+    # The other way round, and a guide that doesn't say.
+    fa = fx("Fulham", "Everton", league="FA Cup")
+    assert pair(game("Fulham", "Everton", late, heading="Premier League"), fa) == "wrong time"
+    assert pair(game("Fulham", "Everton", late, league="soccer"), fa).repeat
+    assert pair(game("Fulham", "Everton", late, heading="Premier League"), fx("Fulham", "Everton")).repeat
+    # An NBA Cup game is in the NBA's fixtures.
+    nba = fx("Boston Celtics", "New York Knicks", sport="Basketball", league="NBA")
+    assert pair(game("Celtics", "Knicks", late, league="nba", sport="Basketball", heading="NBA Cup"), nba).repeat
+
+
+def test_names_with_and():
+    f = fx("Fulham", "Brighton and Hove Albion")
+    for name in ("Brighton & Hove Albion", "Brighton", "Brighton and Hove Albion FC"):
+        assert pair(game("Fulham", name), f).fixture is f
+    m = sports.matchup("Brighton \\u0026 Hove Albion FC @ Fulham")
+    assert m.teams == ("Brighton & Hove Albion FC", "Fulham") and pair(game(*m.teams), f).fixture is f
+    d = fx("Ebbsfleet United", "Dagenham and Redbridge", league="English National League South")
+    assert pair(game("Ebbsfleet", "Dagenham & Redbridge"), d).fixture is d
+
+
+def test_afc_wimbledon_play_football():
+    assert sports.league_of("AFC Wimbledon @ Leicester City") is None
+    assert sports.league_of("Wimbledon: Alcaraz v Sinner")[0] == "tennis"
+
+
 def test_two_games_between_the_same_sides():
     k = dict(sport="Baseball", league="MLB")
     one, two = fx("Boston Red Sox", "New York Yankees", "2026-12-26T18:00", **k), fx("Boston Red Sox", "New York Yankees", "2026-12-27T18:00", **k)

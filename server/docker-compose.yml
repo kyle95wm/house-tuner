@@ -8,6 +8,7 @@ services:
       - "8787:8787"   # API and admin (HTTPS)
       - "8788:8788"   # install page (HTTP: the APK and the browser certificate only)
       - "8789:8789"   # /watch in a browser (HTTPS, certificate from House Tuner Home)
+      - "8790:8790"   # other apps, like TiviMate (HTTP: only their API, each with its own login)
     env_file:
       - .env
     environment:

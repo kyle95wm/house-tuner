@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import __version__, fixtures, github_releases, standby, stats, tls, users, vpn
+from . import __version__, badges, fixtures, github_releases, scores, standby, stats, tls, users, vpn
 from .epg import ingest as epg_ingest
 from .web.pages import router as pages_router
 from .web.watch import router as watch_router
@@ -72,6 +72,8 @@ async def lifespan(app: FastAPI):
             tasks.append(asyncio.create_task(epg_ingest.scheduler()))
             if fixtures.key():
                 tasks.append(asyncio.create_task(fixtures.run()))
+                tasks.append(asyncio.create_task(badges.run()))
+                tasks.append(asyncio.create_task(scores.run()))
         else:
             tasks.append(asyncio.create_task(standby.run()))
         tasks.append(asyncio.create_task(vpn.run()))

@@ -103,6 +103,32 @@ def test_a_channel_nobody_watches_is_not_opened_again_when_it_drops():
     _run(main())
 
 
+def test_streams_the_provider_ends_are_counted_but_timeouts_arent():
+    async def main(error):
+        cut = []
+
+        async def stream():
+            yield PAT + PMT + IDR
+            await asyncio.sleep(0.02)
+            if error:
+                raise error
+
+        async def steady():
+            yield PAT + PMT + IDR
+            await asyncio.sleep(30)
+
+        h = ProxyHub(client=_provider(stream, steady, calls=[]))
+        h.on_cut_off_hook = cut.append
+        await h.join(key=(1, 1), url="http://p/1.ts", user_agent="VLC", max_streams=2, lease_id="a")
+        await asyncio.sleep(0.2)
+        await h.aclose()  # closing it ourselves doesn't count either
+        return cut
+
+    assert _run(main(None)) == [1]
+    assert _run(main(httpx.RemoteProtocolError("closed"))) == [1]
+    assert _run(main(httpx.ReadTimeout("quiet"))) == []
+
+
 def test_a_refusing_provider_is_retried_then_reported(monkeypatch):
     monkeypatch.setattr(proxy_module, "GRACE_S", 0.4)
     refused = []

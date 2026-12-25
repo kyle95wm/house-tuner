@@ -251,7 +251,9 @@ class Fixture(Base):
     home: Mapped[str] = mapped_column(String(200))
     away_id: Mapped[str] = mapped_column(String(20), default="")
     away: Mapped[str] = mapped_column(String(200))
-    postponed: Mapped[bool] = mapped_column(Boolean, default=False)
+    postponed: Mapped[bool] = mapped_column(Boolean, default=False)  # often wrong: never shown
+    home_badge: Mapped[str] = mapped_column(String(300), default="")  # the pictures' addresses there
+    away_badge: Mapped[str] = mapped_column(String(300), default="")
 
 
 class Device(Base):

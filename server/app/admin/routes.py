@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import time
 from urllib.parse import quote
 
 from datetime import datetime, timezone
@@ -22,7 +23,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
-from .. import __version__, github_releases, releases, restart, standby, tls, vpn
+from .. import __version__, app_logins, github_releases, releases, restart, standby, tls, vpn
 from ..api.devices import seen_checks
 from ..streams.tv_events import tv_events
 from ..epg import ingest as epg_ingest
@@ -81,7 +82,7 @@ from ..models import (
 )
 from ..sources import plex, pluto
 from ..sources.refresh import refresh_source
-from ..streams import timeshift
+from ..streams import reconcile, timeshift
 from ..streams.slots import slots
 from ..sources.xtream import normalise_base_url
 from ..useragents import PRESETS
@@ -424,6 +425,8 @@ def dashboard(request: Request):
         channels = s.scalar(select(func.count()).select_from(all_channels_stmt().subquery()))
         version = get_setting(s, "lineup_version")
         audit = accounts.recent_audit(s, 25) if accounts.can(current_user(request), "owner") else []
+    if "x-live-refresh" not in request.headers and accounts.can(current_user(request), "now_playing"):
+        reconcile.overview_opened([x.id for x in sources if x.enabled and x.type == "xtream"])
     leases = slots.active()
     playing = [
         {
@@ -432,6 +435,7 @@ def dashboard(request: Request):
             "connections": slots.connections(mine),
             "capacity": slots.capacity(src.id, src.max_streams),
             "external": slots.external.get(src.id, 0),
+            "contested": reconcile.contested(src.id),
         }
         for src in sources
         if src.enabled or any(x.source_id == src.id for x in leases)
@@ -498,7 +502,10 @@ async def stream_stop(request: Request, lease_id: str):
     lease = next((x for x in slots.active() if x.id == lease_id), None)
     if slots.stop(lease_id, message=str(form.get("message", ""))):
         what = f"Stopped {lease.device_name}'s stream ({lease.channel_name})" if lease else "Stream stopped"
-        flash(request, f"{what}. The TV stops within about 10 seconds.")
+        if lease and lease.device_id.startswith("app-"):  # another app (other_apps.py)
+            flash(request, f"{what}. It can't play anything for a minute, so it doesn't start again by itself.")
+        else:
+            flash(request, f"{what}. The TV stops within about 10 seconds.")
     else:
         flash(request, "That stream had already ended.")
     target = str(form.get("next", "/admin"))
@@ -1277,16 +1284,41 @@ async def favourite_update(request: Request, group_id: int):
 
 
 WEB_BROWSER = "Web browser"  # the model of a /watch browser (see app/web/watch.py)
+OTHER_APP = app_logins.OTHER_APP
+DEVICE_TABS = {WEB_BROWSER: "browsers", OTHER_APP: "apps"}  # any other model is a TV
 
 
 def _devices_page(device: Device | None) -> str:
     """The Devices page, on the tab [device] is listed under."""
-    return "/admin/devices?show=browsers" if device is not None and device.model == WEB_BROWSER else "/admin/devices"
+    tab = DEVICE_TABS.get(device.model) if device is not None else None
+    return f"/admin/devices?show={tab}" if tab else "/admin/devices"
+
+
+# New logins for other apps: device id -> (password, when it was made). Shown to whoever made
+# it, on the page they come back to, for NEW_LOGIN_S; only its hash is stored.
+_new_logins: dict[str, tuple[str, float]] = {}
+NEW_LOGIN_S = 600
+
+
+def _show_login(request: Request, d: Device, password: str) -> None:
+    for old in [k for k, (_, at) in _new_logins.items() if time.monotonic() - at > NEW_LOGIN_S]:
+        del _new_logins[old]
+    _new_logins[d.id] = (password, time.monotonic())
+    request.session["new_login"] = d.id
+
+
+def _login_to_show(request: Request, rows: list[Device]) -> dict | None:
+    found = _new_logins.get(request.session.get("new_login") or "")
+    d = next((d for d in rows if d.id == request.session.get("new_login") and d.status == "approved"), None)
+    if found is None or d is None or time.monotonic() - found[1] > NEW_LOGIN_S:
+        return None
+    return {"name": d.name, "username": app_logins.username_of(d), "password": found[0]}
 
 
 @router.get("/devices", dependencies=needs("tvs"))
 def devices(request: Request, show: str = ""):
-    """Two tabs: TVs (the app; pairing happens here) and browsers watching at /watch."""
+    """Three tabs: TVs (the app; pairing happens here), browsers watching at /watch, and
+    logins for other apps (other_apps.py)."""
     with session_scope() as s:
         rows = s.scalars(select(Device).order_by(Device.status, Device.name, Device.created_at)).all()
         people = s.scalars(select(accounts.User).order_by(accounts.User.name, accounts.User.username)).all()
@@ -1297,14 +1329,17 @@ def devices(request: Request, show: str = ""):
                 own_sources.setdefault(u.id, []).append(s.get(Source, src_id).name)
         # What a new person's lists would start as (ensure_own_lists copies the household's).
         household_empty = not any(g.members or not g.builtin for g in ordered_fav_groups(s, None))
-    tab = "browsers" if show == "browsers" else "tvs"
-    in_tab = [d for d in rows if (d.model == WEB_BROWSER) == (tab == "browsers")]
+    tab = show if show in DEVICE_TABS.values() else "tvs"
+    in_tab = [d for d in rows if DEVICE_TABS.get(d.model, "tvs") == tab]
     leases = slots.active()
     return render(
         request,
         "devices.html",
         tab=tab,
-        tv_count=sum(1 for d in rows if d.status == "approved" and d.model != WEB_BROWSER),
+        tv_count=sum(1 for d in rows if d.status == "approved" and d.model not in DEVICE_TABS),
+        app_count=sum(1 for d in rows if d.status == "approved" and d.model == OTHER_APP),
+        apps_address=f"http://{request.url.hostname}:{app_logins.PORT}",
+        new_login=_login_to_show(request, rows) if tab == "apps" else None,
         browser_count=sum(1 for d in rows if d.status == "approved" and d.model == WEB_BROWSER),
         pending=[d for d in rows if d.status == "pending"],
         approved=[d for d in in_tab if d.status == "approved"],
@@ -1329,6 +1364,21 @@ def _sign_out_browser_owner(s, d: Device) -> str:
         return ""
     person.session_version += 1
     return person.display
+
+
+@router.post("/devices/apps/new", dependencies=needs("tvs"))
+async def app_login_new(request: Request):
+    """A login for another app (TiviMate, UHF...): see other_apps.py."""
+    form = await form_data(request)
+    name = str(form.get("name", "")).strip()
+    if not name:
+        flash(request, "Give the login a name, like TiviMate in the den.", "error")
+        return back("/admin/devices?show=apps")
+    with session_scope() as s:
+        d, password = app_logins.create_login(s, name)
+        _show_login(request, d, password)
+    flash(request, f"Made a login for {d.name}.")
+    return back("/admin/devices?show=apps")
 
 
 @router.post("/devices/{device_id}", dependencies=needs("tvs"))
@@ -1399,6 +1449,10 @@ async def device_update(request: Request, device_id: str):
                     if person is not None and has_own_sources(s, person.id):
                         note += " It gets your own sources too." if mine else f" It gets {person.display}'s own sources too."
             flash(request, f"Saved {d.name}.{note}")
+        elif action == "new_password" and d.model == OTHER_APP and d.status == "approved":
+            slots.end_device(d.id)
+            _show_login(request, d, app_logins.set_password(d))
+            flash(request, f"{d.name} has a new password. The old one has stopped working.")
         elif action == "offer_update":
             releases.offer_update(d.id)
             newest = releases.latest()
@@ -1427,6 +1481,7 @@ async def device_update(request: Request, device_id: str):
                 _sign_out_browser_owner(s, d)
             s.delete(d)
             flash(request, "Browser removed." if d.model == WEB_BROWSER
+                  else "Login removed." if d.model == OTHER_APP
                   else "Device removed. If it opens the app again it gets a new pairing code.")
     return back(page)
 

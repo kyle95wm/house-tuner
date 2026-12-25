@@ -197,6 +197,7 @@ flowchart LR
 | `8787` | API and admin page, HTTPS with the server's own certificate | TVs, the admin page |
 | `8788` | Plain HTTP: the app download and the browser certificate, nothing else | New TVs, first-time browsers |
 | `8789` | The web player and the admin page, HTTPS signed by *House Tuner Home* | Phones and computers |
+| `8790` | Plain HTTP: other apps like TiviMate, each with its own login, and nothing else | [Other apps](docs/SETUP.md#other-apps-tivimate-uhf) |
 
 > [!IMPORTANT]
 > House Tuner is for your home network. Don't forward any of these ports on your router. To

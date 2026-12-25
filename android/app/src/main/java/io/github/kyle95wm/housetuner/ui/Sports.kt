@@ -43,11 +43,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.layout.ContentScale
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.ClickableSurfaceDefaults
 import androidx.tv.material3.LocalContentColor
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
+import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import io.github.kyle95wm.housetuner.data.Channel
@@ -55,6 +57,7 @@ import io.github.kyle95wm.housetuner.data.LineupIndex
 import io.github.kyle95wm.housetuner.data.SportsAiring
 import io.github.kyle95wm.housetuner.data.SportsGame
 import io.github.kyle95wm.housetuner.data.SportsResponse
+import io.github.kyle95wm.housetuner.data.SportsScore
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -66,6 +69,8 @@ import java.util.Locale
  * starting soon, later today, tomorrow, later. OK on a game on now plays it on its best
  * channel (a favourite, then one from the household's countries); on one later, sets a
  * reminder. Holding OK opens its details: follow either team, and every channel showing it.
+ * Games the server found in its sports calendar show both teams' badges and, if turned on
+ * for this TV, the live score (never on a repeat).
  */
 
 private var lastLeague = "" // kept while the app runs
@@ -113,6 +118,20 @@ fun SportsOverlay(
         val got = vm.sports()
         if (got != null) { data = got; focusTick++ } else if (data == null) failed = true
     }
+    // Live scores, every minute while they're on here; sooner when the first are on their way.
+    var scoresOn by remember { mutableStateOf(vm.scoresOn) }
+    var scores by remember { mutableStateOf<Map<String, SportsScore>>(emptyMap()) }
+    val canScore = data?.scores == true
+    LaunchedEffect(scoresOn, canScore) {
+        scores = emptyMap()
+        var failures = 0
+        while (scoresOn && canScore) {
+            val got = vm.sportsScores()
+            if (got != null) { scores = got.scores; failures = 0 }
+            else if (++failures >= 5) scores = emptyMap() // too old to trust
+            delay(if (got?.waiting == true) 6_000 else 60_000)
+        }
+    }
     BackHandler {
         if (details != null) { refocusId = details?.id; details = null; focusTick++ } else onClose()
     }
@@ -145,9 +164,11 @@ fun SportsOverlay(
                 d == null && failed -> Text("Couldn't load the games. Try again in a moment.", color = Tuner.Muted, fontSize = 18.sp)
                 d == null -> Text("Finding games…", color = Tuner.Muted, fontSize = 18.sp)
                 else -> SportsBody(
-                    d, nowS, league, reminders.map { it.channelId to it.start }.toSet(),
+                    vm, d, scores, nowS, league, reminders.map { it.channelId to it.start }.toSet(),
                     focusId = refocusId, focusTick = focusTick, canFocus = details == null,
                     onLeague = { league = it; lastLeague = it },
+                    scoresOn = scoresOn.takeIf { canScore },
+                    onScores = { scoresOn = !scoresOn; vm.scoresOn = scoresOn },
                     onPick = ::pick,
                     onDetails = { details = it },
                 )
@@ -168,7 +189,9 @@ private data class Section(val title: String, val games: List<Pair<SportsGame, S
 
 @Composable
 private fun SportsBody(
+    vm: AppViewModel,
     d: SportsResponse,
+    scores: Map<String, SportsScore>,
     now: Long,
     league: String,
     reminders: Set<Pair<Int, Long>>,
@@ -176,6 +199,8 @@ private fun SportsBody(
     focusTick: Int,
     canFocus: Boolean,
     onLeague: (String) -> Unit,
+    scoresOn: Boolean?, // null: the server has no scores
+    onScores: () -> Unit,
     onPick: (SportsGame) -> Unit,
     onDetails: (SportsGame) -> Unit,
 ) {
@@ -231,18 +256,38 @@ private fun SportsBody(
         }
         runCatching { chipFocus.requestFocus() }
     }
+    // Down from the last row of games goes round to the leagues at the top, and Up from there back.
+    val scope = rememberCoroutineScope()
+    val lastWithGames = sections.indexOfLast { it.games.isNotEmpty() }
+    fun toTop() { scope.launch { listState.scrollToItem(0); runCatching { chipFocus.requestFocus() } } }
+    fun toBottom() {
+        val sec = sections.getOrNull(lastWithGames) ?: return
+        scope.launch {
+            listState.scrollToItem(lastWithGames)
+            delay(40)
+            val g = sec.games.getOrNull(rowStates[sec.title]?.firstVisibleItemIndex ?: 0) ?: sec.games.first()
+            runCatching { cardFocus[g.first.id]?.requestFocus() }
+        }
+    }
     val chipState = rememberLazyListState()
-    LazyRow(state = chipState, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 24.dp)) {
+    val scoresFocus = remember { FocusRequester() }
+    Row(Modifier.wrapUp(::toBottom), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyRow(modifier = Modifier.weight(1f), state = chipState, horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 24.dp)) {
         val all = listOf("" to "All") + leagues.map { it.id to it.name }
         items(all, key = { it.first }) { (id, name) ->
-            Chip(name, id == chosen, if (id == chosen) Modifier.focusRequester(chipFocus) else Modifier) { onLeague(id) }
+            Chip(name, id == chosen, (if (id == chosen) Modifier.focusRequester(chipFocus) else Modifier).onPreviewKeyEvent { ev ->
+                // Left of All is the scores button, at the other end.
+                (id.isEmpty() && scoresOn != null && isKey(ev, KeyEvent.KEYCODE_DPAD_LEFT)).also { if (it) runCatching { scoresFocus.requestFocus() } }
+            }) { onLeague(id) }
         }
+    }
+    if (scoresOn != null) Chip("Scores: ${if (scoresOn) "on" else "off"}", scoresOn, Modifier.focusRequester(scoresFocus), onScores)
     }
     Spacer(Modifier.height(10.dp))
     LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-        for (sec in sections) {
+        sections.forEachIndexed { si, sec ->
             item(key = "s:${sec.title}") {
-                Column {
+                Column(if (si == lastWithGames) Modifier.wrapDown(::toTop) else Modifier) {
                     Text(sec.title.uppercase(), color = Tuner.Muted, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 6.dp))
                     if (sec.games.isEmpty()) {
@@ -256,7 +301,7 @@ private fun SportsBody(
                         LazyRow(state = rowState, horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 24.dp)) {
                             items(sec.games, key = { it.first.id }) { (g, a) ->
                                 val fr = cardFocus.getOrPut(g.id) { FocusRequester() }
-                                GameCard(g, a, now, reminders.contains(a.channelId to a.start), Modifier.focusRequester(fr),
+                                GameCard(vm, g, a, a.event?.takeIf { a.isOn(now) }?.let { scores[it] }, now, reminders.contains(a.channelId to a.start), Modifier.focusRequester(fr),
                                     onClick = { onPick(g) }, onLongClick = { onDetails(g) })
                             }
                         }
@@ -292,8 +337,10 @@ private fun Chip(text: String, on: Boolean, modifier: Modifier = Modifier, onCli
 
 @Composable
 private fun GameCard(
+    vm: AppViewModel,
     g: SportsGame,
     a: SportsAiring,
+    score: SportsScore?,
     now: Long,
     reminded: Boolean,
     modifier: Modifier,
@@ -322,12 +369,29 @@ private fun GameCard(
             Row {
                 Text(g.leagueName, fontSize = 13.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f))
-                val w = whenText(a, now)
+                val w = score?.label?.ifEmpty { "Live" } ?: whenText(a, now)
+                val live = if (score != null) w != "Final" else w == "Live"
                 Text(if (reminded) "⏰ $w" else w, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                    color = if (w == "Live" && !focused) Tuner.Live else if (reminded && !focused) Tuner.Head else muted)
+                    color = if (live && !focused) Tuner.Live else if (reminded && !focused) Tuner.Head else muted)
             }
             Spacer(Modifier.height(3.dp))
-            Text(g.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            if (g.sides.size == 2) Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                val points = score?.let { if (a.awayFirst) listOf(it.away, it.home) else listOf(it.home, it.away) }
+                val badges = g.sides.any { it.badge.isNotEmpty() } // with only one, the names still line up
+                g.sides.forEachIndexed { i, side ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (badges) Box(Modifier.size(22.dp)) {
+                            if (side.badge.isNotEmpty()) AsyncImage(model = vm.badgeUrl(side.badge), imageLoader = vm.badgeLoader,
+                                contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
+                        }
+                        if (badges) Spacer(Modifier.width(8.dp))
+                        Text(side.name, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, lineHeight = 22.sp,
+                            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (points != null) Text("${points[i]}", fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                            lineHeight = 22.sp, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+            } else Text(g.title, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 lineHeight = 20.sp, modifier = Modifier.weight(1f))
             val n = g.airings.size + g.more
             Row {
@@ -374,7 +438,17 @@ private fun GameDetails(
         modifier.fillMaxHeight().width(560.dp).background(Tuner.PanelSolid)
             .onPreviewKeyEvent { ev -> isKey(ev, KeyEvent.KEYCODE_DPAD_LEFT) || isKey(ev, KeyEvent.KEYCODE_DPAD_RIGHT) },
     ) {
+        // Round from the last row to the first, and back.
+        val state = rememberLazyListState()
+        val last = remember { FocusRequester() }
+        val top = Modifier.focusRequester(first).wrapUp {
+            scope.launch { state.scrollToItem(maxOf(0, state.layoutInfo.totalItemsCount - 1)); delay(40); runCatching { last.requestFocus() } }
+        }
+        val bottom = Modifier.focusRequester(last).wrapDown {
+            scope.launch { state.scrollToItem(0); delay(40); runCatching { first.requestFocus() } }
+        }
         LazyColumn(
+            state = state,
             verticalArrangement = Arrangement.spacedBy(4.dp),
             contentPadding = PaddingValues(start = 28.dp, end = 24.dp, top = 24.dp, bottom = 24.dp),
         ) {
@@ -382,7 +456,7 @@ private fun GameDetails(
                 Column(Modifier.padding(start = 6.dp, bottom = 8.dp)) {
                     Text(g.leagueName + if (g.heading.isNotEmpty() && g.heading != g.leagueName) "  ·  ${g.heading}" else "",
                         color = Tuner.Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(g.title, color = Tuner.Head, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2,
+                    Text(g.fullTitle, color = Tuner.Head, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
                 }
             }
@@ -401,7 +475,7 @@ private fun GameDetails(
                             }
                         },
                         height = 48,
-                        modifier = if (i == 0) Modifier.focusRequester(first) else Modifier,
+                        modifier = if (i == 0) top else Modifier,
                     ) {
                         Text(if (t != null) "★" else "☆", fontSize = 18.sp, color = if (LocalContentColor.current == Tuner.Navy) Tuner.Navy else Tuner.Head,
                             modifier = Modifier.width(30.dp))
@@ -429,7 +503,7 @@ private fun GameDetails(
                             }
                         },
                         height = 62,
-                        modifier = if (i == 0 && g.teams.isEmpty()) Modifier.focusRequester(first) else Modifier,
+                        modifier = (if (i == 0 && g.teams.isEmpty()) top else Modifier).then(if (i == list.size - 1 && !hideOthers) bottom else Modifier),
                     ) {
                         val focused = LocalContentColor.current == Tuner.Navy
                         Column(Modifier.weight(1f)) {
@@ -453,7 +527,7 @@ private fun GameDetails(
                 }
             }
             if (hideOthers) item(key = "others") {
-                ListRow(onClick = { showOthers = true }, height = 48) {
+                ListRow(onClick = { showOthers = true }, height = 48, modifier = bottom) {
                     Text("Show ${others.size} channel${if (others.size == 1) "" else "s"} from other countries",
                         fontSize = 16.sp, color = if (LocalContentColor.current == Tuner.Navy) Tuner.Navy else Tuner.Muted)
                 }

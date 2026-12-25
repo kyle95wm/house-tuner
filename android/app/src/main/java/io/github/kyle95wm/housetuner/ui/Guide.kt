@@ -2,6 +2,7 @@ package io.github.kyle95wm.housetuner.ui
 
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -166,22 +167,30 @@ internal fun GroupList(
         delay(40)
         runCatching { focus.requestFocus() }
     }
+    fun jumpTo(target: Int, scrollTo: Int) {
+        jumpKey = rows[target].key
+        scope.launch {
+            state.scrollToItem(maxOf(0, scrollTo))
+            delay(40)
+            runCatching { jumpFocus.requestFocus() }
+        }
+    }
     LazyColumn(
         state = state,
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.fillMaxSize().onPreviewKeyEvent { ev ->
             val focusedRow = rows.indexOfFirst { it.key == focusedKey }
+            // Round from the bottom to the top, and back.
+            val firstRow = rows.indexOfFirst { it !is HeadingRow }
+            val lastRow = rows.indexOfLast { it !is HeadingRow }
+            if (focusedRow >= 0 && firstRow != lastRow) {
+                if (focusedRow == lastRow && newPress(ev, KeyEvent.KEYCODE_DPAD_DOWN)) { jumpTo(firstRow, 0); return@onPreviewKeyEvent true }
+                if (focusedRow == firstRow && newPress(ev, KeyEvent.KEYCODE_DPAD_UP)) { jumpTo(lastRow, lastRow); return@onPreviewKeyEvent true }
+            }
             if (!leftJumps || focusedRow < 0 || !isKey(ev, KeyEvent.KEYCODE_DPAD_LEFT)) return@onPreviewKeyEvent false
             val top = sectionStart(focusedRow)
             val target = if (focusedRow != top) top else if (top > 1) sectionStart(top - 2) else top
-            if (target != focusedRow) {
-                jumpKey = rows[target].key
-                scope.launch {
-                    state.scrollToItem(maxOf(0, target - 1)) // its heading too
-                    delay(40)
-                    runCatching { jumpFocus.requestFocus() }
-                }
-            }
+            if (target != focusedRow) jumpTo(target, target - 1) // its heading too
             true
         },
     ) {
@@ -269,6 +278,10 @@ private fun ChannelColumn(
     watchers: Map<Int, String> = emptyMap(),
     /** Favourites from any provider: whose each channel is, shown under its name. */
     providers: Map<Int, String> = emptyMap(),
+    /** Several channels being picked: the ones ticked so far. */
+    picked: Set<Int>? = null,
+    /** A window is open over the list; when it closes, focus goes back to the same channel. */
+    covered: Boolean = false,
 ) {
     val channels = list?.channels.orEmpty()
     val state = rememberLazyListState()
@@ -282,6 +295,25 @@ private fun ChannelColumn(
         delay(40)
         runCatching { focus.requestFocus() }
     }
+    var focusedId by remember(list?.key) { mutableStateOf<Int?>(null) }
+    var focusedAt by remember(list?.key) { mutableStateOf(0) }
+    var jumpId by remember { mutableStateOf<Int?>(null) }
+    val jump = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    suspend fun goTo(i: Int) {
+        jumpId = channels.getOrNull(i)?.id
+        if (state.layoutInfo.visibleItemsInfo.none { it.index == i }) state.scrollToItem(maxOf(0, i))
+        delay(40)
+        runCatching { (if (jumpId == null) focus else jump).requestFocus() }
+    }
+    var wasCovered by remember { mutableStateOf(covered) }
+    LaunchedEffect(covered) {
+        if (wasCovered && !covered && takeFocus) {
+            // Gone from this list (just taken out of it): the one now in its place.
+            goTo(channels.indexOfFirst { it.id == focusedId }.takeIf { it >= 0 } ?: minOf(focusedAt, channels.size - 1))
+        }
+        wasCovered = covered
+    }
     val hasLogos = channels.any { it.logo.isNotBlank() }
     val nowS = rememberNowS()
     val guide by vm.nowNext.data.collectAsStateWithLifecycle()
@@ -294,7 +326,19 @@ private fun ChannelColumn(
                 if (from < to) vm.nowNext.want(channels.subList(from, to))
             }
     }
-    LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.fillMaxSize()) {
+    LazyColumn(
+        state = state,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        // Round from the bottom to the top, and back.
+        modifier = Modifier.fillMaxSize().onPreviewKeyEvent { ev ->
+            when {
+                channels.size < 2 -> false
+                focusedId == channels.last().id && newPress(ev, KeyEvent.KEYCODE_DPAD_DOWN) -> { scope.launch { goTo(0) }; true }
+                focusedId == channels.first().id && newPress(ev, KeyEvent.KEYCODE_DPAD_UP) -> { scope.launch { goTo(channels.size - 1) }; true }
+                else -> false
+            }
+        },
+    ) {
         if (channels.isEmpty()) {
             item {
                 ListRow(onClick = onEmpty, height = rowHeight, modifier = Modifier.focusRequester(focus)) {
@@ -312,8 +356,13 @@ private fun ChannelColumn(
                 onLongClick = { onLongPress(ch) },
                 height = rowHeight,
                 modifier = (if (i == start) Modifier.focusRequester(focus) else Modifier)
-                    .onFocusChanged { if (it.isFocused) onFocus(ch) },
+                    .then(if (ch.id == jumpId) Modifier.focusRequester(jump) else Modifier)
+                    .onFocusChanged { if (it.isFocused) { focusedId = ch.id; focusedAt = i; onFocus(ch) } },
             ) {
+                if (picked != null) {
+                    Tick(ch.id in picked)
+                    Spacer(Modifier.width(12.dp))
+                }
                 if (hasLogos) {
                     Box(Modifier.size(52.dp, 30.dp), contentAlignment = Alignment.Center) {
                         if (ch.logo.isNotBlank()) {
@@ -350,6 +399,10 @@ private fun ChannelColumn(
     }
 }
 
+/** The channels ticked, in the order they were; [held] when there are none. */
+internal fun LineupIndex.pickedOr(picked: Set<Int>?, held: Channel): List<Channel> =
+    picked.orEmpty().mapNotNull { channelsById[it] }.ifEmpty { listOf(held) }
+
 // ---- drawer (Left) ---------------------------------------------------------------
 
 /**
@@ -364,9 +417,15 @@ fun ChannelDrawer(
     current: Channel?,
     listKey: String?,
     onPick: (Channel, String) -> Unit,
-    onLongPress: (Channel) -> Unit,
+    /** OK held: choose lists for these channels (the one held, or the ones ticked). */
+    onLists: (List<Channel>) -> Unit,
     onSports: () -> Unit,
     onClose: () -> Unit,
+    /** Several channels being picked, by id (null: not picking). OK then ticks a channel. */
+    picked: Set<Int>? = null,
+    onPicked: (Set<Int>?) -> Unit = {},
+    /** The lists window is open over this. */
+    covered: Boolean = false,
 ) {
     var key by remember { mutableStateOf(startKey(index, current, listKey)) }
     var groups by remember { mutableStateOf(false) }      // the two-column view
@@ -375,14 +434,21 @@ fun ChannelDrawer(
     var refocusGroups by remember { mutableStateOf(0) }
     val list = key?.let { index.listsByKey[it] }
     val favouriteIds = remember(index) { index.lineup.favourites.flatMap { it.channelIds }.toSet() }
-    BackHandler { if (groups && inChannels) { inChannels = false; refocusGroups++ } else onClose() }
+    BackHandler { if (picked != null) onPicked(null) else if (groups && inChannels) { inChannels = false; refocusGroups++ } else onClose() }
     // The channel column follows the highlighted group once the highlight settles, so
     // holding Up/Down through the groups doesn't rebuild it at every step.
     LaunchedEffect(focusedGroup) {
         if (groups && !inChannels && focusedGroup != key) { delay(150); key = focusedGroup }
     }
     fun enterChannels() { focusedGroup?.let { key = it }; inChannels = true }
+    var highlighted by remember { mutableStateOf(current) } // the channel the programme window is about
 
+    val nowS = rememberNowS()
+    if (!groups) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
+        highlighted?.takeIf { list?.channels?.isNotEmpty() == true }?.let {
+            ProgrammeWindow(vm, it, nowS, descriptionLines = 7, Modifier.padding(top = 28.dp, end = 16.dp).width(368.dp))
+        }
+    }
     SidePanel(if (groups) 1120 else 560) {
         Row(
             Modifier.fillMaxSize().padding(start = 36.dp, top = 28.dp, end = 20.dp, bottom = 20.dp)
@@ -409,22 +475,59 @@ fun ChannelDrawer(
                 Spacer(Modifier.width(20.dp))
             }
             Column(Modifier.weight(1f).fillMaxHeight()) {
+                // Side by side, the two lists fill the screen: the window goes above the channels.
+                val ch = highlighted
+                if (groups && inChannels && ch != null && list?.channels?.isNotEmpty() == true) {
+                    ProgrammeWindow(vm, ch, nowS, descriptionLines = 2, Modifier.fillMaxWidth().height(196.dp), oneLineTitle = true)
+                    Spacer(Modifier.height(12.dp))
+                }
                 PanelHeading(
-                    list?.let { if (it.section == it.title) it.title else "${it.section} · ${it.title}" } ?: "Channels",
-                    when { !groups -> "◀ Groups"; inChannels -> "OK to watch"; else -> "" },
+                    if (picked != null) "${picked.size} picked"
+                    else list?.let { if (it.section == it.title) it.title else "${it.section} · ${it.title}" } ?: "Channels",
+                    when {
+                        picked != null -> "OK ticks · hold OK to add · Back cancels"
+                        !groups -> "Hold OK: lists · ◀ Groups"
+                        inChannels -> "OK to watch · hold for lists"
+                        else -> ""
+                    },
                 )
                 ChannelColumn(
                     vm, list, current, favouriteIds, rowHeight = 50,
-                    onFocus = {},
-                    onPick = { ch -> list?.let { onPick(ch, it.key) } },
-                    onLongPress = onLongPress,
+                    onFocus = { highlighted = it },
+                    onPick = { ch ->
+                        if (picked != null) onPicked(if (ch.id in picked) picked - ch.id else picked + ch.id)
+                        else list?.let { onPick(ch, it.key) }
+                    },
+                    onLongPress = { ch -> onLists(index.pickedOr(picked, ch)) },
                     onEmpty = { if (groups) { inChannels = false; refocusGroups++ } else { groups = true; focusedGroup = key } },
                     takeFocus = !groups || inChannels,
                     watchers = if (list?.key == WATCHING_KEY) index.watchersById else emptyMap(),
                     providers = remember(index, list?.key) { index.providerLabels(list?.favGroup) },
+                    picked = picked,
+                    covered = covered,
                 )
             }
         }
+    }
+}
+
+/** What's on the highlighted channel: name, time, time left, description, and what's next. */
+@Composable
+private fun ProgrammeWindow(
+    vm: AppViewModel,
+    ch: Channel,
+    nowS: Long,
+    descriptionLines: Int,
+    modifier: Modifier,
+    oneLineTitle: Boolean = false,
+) {
+    val (on, next) = nowNextOf(vm, ch, nowS)
+    val shape = RoundedCornerShape(12.dp)
+    Column(modifier.background(Tuner.PanelSolid.copy(alpha = 0.94f), shape).border(1.dp, Tuner.Row, shape).padding(horizontal = 14.dp, vertical = 12.dp)) {
+        OneLine(ch.name, scroll = true, color = Tuner.Muted, fontSize = 14.sp)
+        Spacer(Modifier.height(4.dp))
+        // No room for what's next in the short window, unless nothing is on now.
+        NowNextDetails(on, next.takeIf { !oneLineTitle || on == null }, nowS, descriptionLines, titleLines = if (oneLineTitle) 1 else 2, compact = true)
     }
 }
 

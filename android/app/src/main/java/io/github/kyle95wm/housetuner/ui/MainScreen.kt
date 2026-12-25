@@ -1,5 +1,8 @@
 package io.github.kyle95wm.housetuner.ui
 
+import io.github.kyle95wm.housetuner.data.LineupIndex
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.focusGroup
 import android.app.Activity
 import android.os.SystemClock
 import android.view.KeyEvent
@@ -73,11 +76,14 @@ sealed interface Overlay {
     data object Audio : Overlay
     data object CaptionStyle : Overlay
     data object Info : Overlay
-    data class Favourites(val channel: Channel) : Overlay
-    data class NewGroup(val channel: Channel) : Overlay
-    data object ManageGroups : Overlay
-    data class GroupChannels(val groupId: Int) : Overlay
-    data class RenameGroup(val group: FavGroup) : Overlay
+
+    /** The favourites windows. They open over a guide, which stays as it was underneath. */
+    sealed interface Window : Overlay
+    data class Favourites(val channels: List<Channel>) : Window
+    data class NewGroup(val channels: List<Channel>) : Window
+    data class ManageGroups(val from: Favourites) : Window
+    data class GroupChannels(val groupId: Int, val from: ManageGroups) : Window
+    data class RenameGroup(val group: FavGroup, val from: ManageGroups) : Window
 }
 
 @Composable
@@ -110,6 +116,12 @@ fun MainScreen(vm: AppViewModel) {
     var seekShownAt by remember { mutableLongStateOf(0L) }
 
     var overlay by remember { mutableStateOf<Overlay>(Overlay.None) }
+    // Under a favourites window: the guide (or OK menu) it was opened from, which Back returns to.
+    var under by remember { mutableStateOf<Overlay>(Overlay.None) }
+    val shown = if (overlay is Overlay.Window) under else overlay
+    var picked by remember { mutableStateOf<Set<Int>?>(null) } // channels being picked in a guide
+    val windowFocus = remember { FocusRequester() }
+    LaunchedEffect(shown) { if (shown != Overlay.Drawer && shown != Overlay.Grid) picked = null }
     var okOpenedHud by remember { mutableStateOf(false) }
     var okPressedOn by remember { mutableStateOf<Overlay?>(null) } // what was open when OK went down
     var okHoldDone by remember { mutableStateOf(false) } // this OK press was held: went to live
@@ -144,6 +156,7 @@ fun MainScreen(vm: AppViewModel) {
     }
 
     fun close() { overlay = Overlay.None; recentOpen = false; transportOpen = false; pickingSecond = false }
+    fun openLists(channels: List<Channel>) { under = overlay; overlay = Overlay.Favourites(channels) }
     LaunchedEffect(Unit) { vm.showVideo.collect { close() } }
     LaunchedEffect(overlay) {
         if (overlay != Overlay.Hud) { recentOpen = false; transportOpen = false }
@@ -241,7 +254,10 @@ fun MainScreen(vm: AppViewModel) {
                     when (ev.nativeKeyEvent.keyCode) {
                         KeyEvent.KEYCODE_SEARCH -> return@onPreviewKeyEvent true // never the system's search over ours
                         KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT ->
-                            if (rootSelfFocused) { focusManager.moveFocus(FocusDirection.Enter); return@onPreviewKeyEvent true }
+                            if (rootSelfFocused) {
+                                if (overlay is Overlay.Window) runCatching { windowFocus.requestFocus() } // not the guide under it
+                                else focusManager.moveFocus(FocusDirection.Enter)
+                                return@onPreviewKeyEvent true }
                     }
                 }
                 // Media keys (the Shield remote's ⏪ ⏯ ⏩) on live TV and catch-up, also with the
@@ -337,10 +353,10 @@ fun MainScreen(vm: AppViewModel) {
                 }
             },
     ) {
-        Pictures(vm, current, second, soundRight, secondBig, handover, inGuide = overlay == Overlay.Grid)
+        Pictures(vm, current, second, soundRight, secondBig, handover, inGuide = shown == Overlay.Grid)
         // The banner (and with it the clock) is up.
         val bannerUp = current != null && (bannerVisible || overlay == Overlay.Hud) &&
-            overlay !in listOf(Overlay.Drawer, Overlay.Grid, Overlay.Search, Overlay.Sports, Overlay.Info)
+            shown !in listOf(Overlay.Drawer, Overlay.Grid, Overlay.Search, Overlay.Sports, Overlay.Info)
 
         val err = tuneError ?: playback.error
         if (stopped != null) {
@@ -426,7 +442,7 @@ fun MainScreen(vm: AppViewModel) {
                             onCaptionStyle = { overlay = Overlay.CaptionStyle },
                             onAudio = { overlay = Overlay.Audio },
                             onFavourite = { vm.toggleFavourite(cur) },
-                            onFavouriteGroups = { overlay = Overlay.Favourites(cur) },
+                            onFavouriteGroups = { openLists(listOf(cur)) },
                             onPrevious = { vm.previousChannel(); close() },
                             onInfo = { overlay = Overlay.Info },
                             onClose = ::close,
@@ -458,15 +474,17 @@ fun MainScreen(vm: AppViewModel) {
         LaunchedEffect(overlay) {
             if (overlay == Overlay.Drawer) vm.refreshWatching()
         }
-        when (val o = overlay) {
+        when (shown) {
             Overlay.None -> Unit
             Overlay.Drawer -> index?.let { idx ->
                 ChannelDrawer(
                     vm = vm, index = idx, current = current, listKey = listKey,
                     onPick = { ch, key -> if (pickingSecond) vm.tuneSecond(ch, key) else vm.tune(ch, key); close() },
-                    onLongPress = { ch -> overlay = Overlay.Favourites(ch) },
+                    onLists = ::openLists,
                     onSports = { overlay = Overlay.Sports },
                     onClose = ::close,
+                    picked = picked, onPicked = { picked = it },
+                    covered = overlay is Overlay.Window,
                 )
             }
             Overlay.Grid -> index?.let { idx ->
@@ -478,6 +496,9 @@ fun MainScreen(vm: AppViewModel) {
                     onMessage = vm::showMessage,
                     onClose = ::close,
                     onBack = ::backToExit,
+                    onLists = ::openLists,
+                    picked = picked, onPicked = { picked = it },
+                    covered = overlay is Overlay.Window,
                 )
             }
             Overlay.Hud -> Unit // drawn inside the banner above
@@ -512,53 +533,30 @@ fun MainScreen(vm: AppViewModel) {
             Overlay.CaptionStyle -> CaptionStyleOverlay(vm, onClose = ::close)
             Overlay.Audio -> AudioOverlay(playback.audioTracks, onPick = { vm.selectAudio(it); close() }, onClose = ::close)
             Overlay.Info -> InfoOverlay(vm, current, onClose = ::close, modifier = Modifier.align(Alignment.BottomStart))
-            is Overlay.Favourites -> index?.let { idx ->
-                FavouritesOverlay(
-                    index = idx,
-                    channel = o.channel,
-                    onToggle = { g, on -> vm.setFavourite(g, o.channel, on) },
-                    onNewGroup = { overlay = Overlay.NewGroup(o.channel) },
-                    onManage = { overlay = Overlay.ManageGroups },
-                    onClose = ::close,
-                )
-            }
-            is Overlay.NewGroup -> NewGroupOverlay(
-                providerName = index?.providersById?.get(o.channel.sourceId)?.name.orEmpty(),
-                onCreate = { name -> vm.createGroupAndAdd(name, o.channel); close() },
-                onClose = { overlay = Overlay.Favourites(o.channel) },
-            )
-            else -> Unit // group management, below
+            is Overlay.Window -> Unit // below
         }
 
-        when (val o = overlay) {
-            Overlay.ManageGroups -> index?.let { idx ->
-                ManageGroupsOverlay(
-                    index = idx,
-                    onOpen = { g -> overlay = Overlay.GroupChannels(g.id) },
-                    onMove = vm::moveGroup,
-                    onRename = { g -> overlay = Overlay.RenameGroup(g) },
-                    onDelete = vm::deleteGroup,
-                    onClose = ::close,
-                )
+        val window = overlay as? Overlay.Window
+        val overGuide = shown == Overlay.Drawer || shown == Overlay.Grid
+        if (window != null) Box(Modifier.fillMaxSize().then(if (overGuide) Modifier.background(Color(0x99000000)) else Modifier)) {
+            Box(
+                // The arrows stay in the window: the guide under it is still there to move to.
+                Modifier.focusRequester(windowFocus).focusProperties { onExit = { cancelFocusChange() } }.focusGroup()
+                    .then(if (overGuide) Modifier.background(Tuner.PanelSolid) else Modifier),
+            ) {
+                index?.let { idx ->
+                    FavouritesWindow(
+                        vm, idx, window,
+                        // Picking several starts from a guide, with the channel held already ticked.
+                        onPickMore = if (overGuide && picked == null) {
+                            { picked = (window as? Overlay.Favourites)?.channels.orEmpty().map { it.id }.toSet(); overlay = under }
+                        } else null,
+                        onOpen = { overlay = it },
+                        onBack = { overlay = under },
+                        onDone = { picked = null; overlay = under },
+                    )
+                }
             }
-            is Overlay.GroupChannels -> index?.let { idx ->
-                GroupChannelsOverlay(
-                    index = idx,
-                    groupId = o.groupId,
-                    onMove = vm::moveChannelInGroup,
-                    onRemove = vm::removeFromGroup,
-                    onClose = { overlay = Overlay.ManageGroups },
-                )
-            }
-            is Overlay.RenameGroup -> NewGroupOverlay(
-                providerName = o.group.sourceId?.let { index?.providersById?.get(it)?.name }.orEmpty(),
-                initialName = o.group.name,
-                title = "Rename group",
-                confirmLabel = "Rename",
-                onCreate = { name -> vm.renameGroup(o.group, name); overlay = Overlay.ManageGroups },
-                onClose = { overlay = Overlay.ManageGroups },
-            )
-            else -> Unit
         }
 
         takeover?.let { TakeoverDialog(it, onTakeOver = vm::takeOver, onCancel = vm::cancelTakeover) }
@@ -942,5 +940,60 @@ private fun mmss(ms: Long): String {
 }
 
 /** How long OK is held, in full screen, to go back to live. */
-private const val OK_HOLD_MS = 800L
-private val OK_KEYS = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
+internal const val OK_HOLD_MS = 800L
+internal val OK_KEYS = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
+
+/** The favourites windows: choose lists, name a new one, and manage them. Back goes one step back. */
+@Composable
+private fun FavouritesWindow(
+    vm: AppViewModel,
+    index: LineupIndex,
+    window: Overlay.Window,
+    onPickMore: (() -> Unit)?,
+    onOpen: (Overlay.Window) -> Unit,
+    /** Closes the window, back to what's under it. */
+    onBack: () -> Unit,
+    /** The same, finished with the channels being picked. */
+    onDone: () -> Unit,
+) {
+    when (window) {
+        is Overlay.Favourites -> FavouritesOverlay(
+            index = index,
+            channels = window.channels,
+            onSet = { g, chs, on -> vm.setFavourites(g, chs, on) },
+            onPickMore = onPickMore,
+            onNewGroup = { onOpen(Overlay.NewGroup(window.channels)) },
+            onManage = { onOpen(Overlay.ManageGroups(window)) },
+            onBack = onBack,
+            onDone = onDone,
+        )
+        is Overlay.NewGroup -> NewGroupOverlay(
+            providerName = window.channels.firstOrNull()?.let { index.providerName(it) }.orEmpty(),
+            onCreate = { name -> vm.createGroupAndAdd(name, window.channels); onDone() },
+            onClose = { onOpen(Overlay.Favourites(window.channels)) },
+        )
+        is Overlay.ManageGroups -> ManageGroupsOverlay(
+            index = index,
+            onOpen = { g -> onOpen(Overlay.GroupChannels(g.id, window)) },
+            onMove = vm::moveGroup,
+            onRename = { g -> onOpen(Overlay.RenameGroup(g, window)) },
+            onDelete = vm::deleteGroup,
+            onClose = { onOpen(window.from) },
+        )
+        is Overlay.GroupChannels -> GroupChannelsOverlay(
+            index = index,
+            groupId = window.groupId,
+            onMove = vm::moveChannelInGroup,
+            onRemove = vm::removeFromGroup,
+            onClose = { onOpen(window.from) },
+        )
+        is Overlay.RenameGroup -> NewGroupOverlay(
+            providerName = window.group.sourceId?.let { index.providersById[it]?.name }.orEmpty(),
+            initialName = window.group.name,
+            title = "Rename group",
+            confirmLabel = "Rename",
+            onCreate = { name -> vm.renameGroup(window.group, name); onOpen(window.from) },
+            onClose = { onOpen(window.from) },
+        )
+    }
+}

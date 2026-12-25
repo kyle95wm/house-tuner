@@ -41,8 +41,9 @@ fi
 CODE=$(grep '^versionCode=' "$VP" | cut -d= -f2)
 NAME=$(grep '^versionName=' "$VP" | cut -d= -f2)
 
+# The limit keeps a build that runs short of memory from taking Docker's other containers with it.
 run() {
-  docker run --rm --platform linux/amd64 \
+  docker run --rm --platform linux/amd64 --memory 6g --memory-swap 6g \
     -v "$REPO/android:/work" \
     -v housetuner-gradle-cache:/gradle-cache \
     -v "$SECRETS:/secrets:ro" \
@@ -54,7 +55,13 @@ if [ ! -x "$REPO/android/gradlew" ]; then
   run gradle --no-daemon -q wrapper --gradle-version 8.14.3 --distribution-type bin
 fi
 
-run ./gradlew --no-daemon --console=plain assembleRelease
+# The code check and the shrinking each need a lot of memory, so one after the other.
+gradle() {
+  run ./gradlew --no-daemon --console=plain --max-workers=1 \
+    -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8" -Pkotlin.compiler.execution.strategy=in-process "$@"
+}
+gradle assembleRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease -x lintVitalRelease
+gradle lintVitalRelease
 
 mkdir -p "$REPO/dist"
 OUT="$REPO/dist/HouseTuner-$NAME-$CODE.apk"

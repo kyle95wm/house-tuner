@@ -124,7 +124,16 @@ body.guide-open .channels { display: none; }
 .s-head, .s-where { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .s-where { margin-top: 4px; }
 .s-live { color: var(--live, #ff5a5f); font-weight: 700; }
-.s-find { display: block; width: calc(100% - 24px); margin: 0 12px 8px; }
+.s-tools { display: flex; align-items: center; gap: 8px; margin: 0 12px 8px; }
+.s-find { flex: 1; min-width: 0; }
+#s-scores[hidden] { display: none; }
+.s-sides { margin: 5px 0 3px; }
+.s-side { display: flex; align-items: center; gap: 8px; min-height: 26px; font-size: 16px; font-weight: 700; line-height: 1.25; }
+.s-badge { width: 24px; height: 24px; flex: none; display: flex; align-items: center; justify-content: center; }
+.s-badge img { width: 100%; height: 100%; object-fit: contain; }
+.s-side .s-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.s-side .s-pts { font-variant-numeric: tabular-nums; }
+.s-state { color: var(--muted); font-size: 12px; }
 .s-card.mine { border-color: var(--head, var(--gold)); }
 .s-group h2 { display: flex; align-items: center; gap: 10px; }
 .s-edit { font-size: 12px; padding: 2px 10px; text-transform: none; letter-spacing: 0; }

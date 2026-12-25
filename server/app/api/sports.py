@@ -3,10 +3,11 @@ the teams this TV's household (or account) follows."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import sports
+from .. import badges, scores, sports
 from ..auth import current_device
 from ..db import get_session
 from ..lineup import lists_owner
@@ -26,11 +27,30 @@ class TeamIn(BaseModel):
 
 
 @router.get("")
-def games(airings: int | None = Query(None, ge=1, le=50), device: Device = Depends(current_device),
-          s: Session = Depends(get_session)) -> dict:
+def games(airings: int | None = Query(None, ge=1, le=50), calendar: bool = False,
+          device: Device = Depends(current_device), s: Session = Depends(get_session)) -> dict:
     """[airings]: only the best few channels for each game (the TVs ask for 3), the number
-    left out in "more"; /games/{id} has them all."""
-    return sports.for_owner(s, lists_owner(s, device), device.user_id, airings)
+    left out in "more"; /games/{id} has them all. [calendar]: with team names, badges and
+    leagues from the sports calendar, for apps that show them (0.9.44 on)."""
+    owner = lists_owner(s, device)
+    if not calendar:
+        return sports.for_owner(s, owner, device.user_id, airings)
+    data = scores.with_calendar(s, sports.for_owner(s, owner, device.user_id))
+    return sports.best_few(data, airings) if airings else data
+
+
+@router.get("/scores")
+def live_scores(device: Device = Depends(current_device)) -> dict:
+    """Live scores by event, asked for only by TVs that have them turned on."""
+    return scores.current()
+
+
+@router.get("/badges/{name}")
+def badge(name: str, device: Device = Depends(current_device)):
+    path = badges.path_of(name)
+    if path is None:
+        raise HTTPException(404, {"reason": "no_such_badge"})
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable"})
 
 
 @router.get("/games/{game_id}")
