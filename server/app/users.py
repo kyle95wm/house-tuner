@@ -24,6 +24,7 @@ PERMISSIONS: dict[str, tuple[str, str]] = {
     "favourites": ("Favourites", "Create, rename, reorder and delete the household's favourite groups and their channels. Not needed for someone's own lists: they can always manage those"),
     "now_playing": ("Now playing", "See what each TV is watching"),
     "stop_streams": ("Stop streams", "Stop a TV's stream, with a message"),
+    "recordings": ("Recordings", "Delete recordings, and stop someone else's. Not needed to record, watch recordings or stop your own"),
     "vpn": ("VPN", "Change the VPN's country and city, and reconnect it"),
     "lineup": ("Lineup", "Show or hide categories and channels, and pick channels' guides"),
     "tvs": ("Devices", "Approve pairing codes, rename TVs and browsers, set priority and updates, revoke"),
@@ -177,8 +178,9 @@ def authenticate(s: Session, username: str, password: str) -> User | None:
 KEEP_AUDIT = 2000
 
 
-def audit(s: Session, user: User | None, what: str) -> None:
-    s.add(AuditEntry(user_id=user.id if user else None, username=user.display if user else "", what=what[:500]))
+def audit(s: Session, user: User | None, what: str, by: str = "") -> None:
+    """[by]: who did it, when that's not an account (a TV)."""
+    s.add(AuditEntry(user_id=user.id if user else None, username=user.display if user else by, what=what[:500]))
     n = s.scalar(select(func.count()).select_from(AuditEntry)) or 0
     if n > KEEP_AUDIT + 100:
         cutoff = s.scalar(select(AuditEntry.id).order_by(AuditEntry.id.desc()).offset(KEEP_AUDIT).limit(1))

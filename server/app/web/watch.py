@@ -29,9 +29,10 @@ from urllib.parse import urlparse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session, selectinload
 
-from .. import badges, scores, sports, standby
+from .. import badges, nas, recordings, scores, sports, standby
 from ..admin.routes import STATIC_VERSION
 from ..api.epg import grid as epg_grid
 from ..api.epg import now_next as epg_now_next
@@ -40,8 +41,8 @@ from ..config import get_settings
 from ..db import get_session, get_setting, session_scope, set_setting
 from ..lineup import (FavouriteError, available, fav_label, has_own_lists, lists_owner, may_manage_lists, ordered_fav_groups,
                       set_membership, source_ids_for, visible_channels_stmt)
-from ..models import Device, FavGroup, Source, SourceChannel, User, utcnow
-from ..streams import health, reconcile, remote, webplay
+from ..models import Device, FavGroup, Recording, Source, SourceChannel, User, utcnow
+from ..streams import health, reconcile, recorder, recplay, remote, webplay
 from ..api.streams import _relay as relay_for, _relay_failed, ranged
 from ..streams.catchup import CatchupError, catchup_url
 from ..streams.hls_relay import MPEGURL, RelayError, is_hls_url
@@ -49,7 +50,7 @@ from ..streams.watching import others_watching
 from ..streams.server_tune import tune_live
 from ..streams.slots import HEARTBEAT_S, SECOND_PICTURE, Lease, SourceFull, TakeoverRefused, slots
 from ..useragents import user_agent_for
-from ..users import can, perms_of
+from ..users import audit, can, perms_of
 
 HERE = Path(__file__).parent
 templates = Jinja2Templates(directory=str(HERE))
@@ -136,13 +137,14 @@ def viewer(request: Request, s: Session = Depends(get_session)) -> Viewer:
     d = s.get(Device, device_id)
     if d is None:
         ua = request.headers.get("user-agent", "")
-        d = Device(
+        # The page asks for several things at once when it opens: whichever comes first makes it.
+        s.execute(insert(Device).values(
             id=device_id, claim_hash="", pairing_code="", status="approved", user_id=user.id,
             name=f"{user.display} · {browser_name(ua)}"[:100], priority=50,
             model="Web browser", app_version=browser_name(ua)[:30], approved_at=utcnow(),
-        )
-        s.add(d)
-        s.flush()
+        ).on_conflict_do_nothing())
+        s.commit()
+        d = s.get(Device, device_id)
     if d.status != "approved":
         raise HTTPException(403, {"reason": "revoked"})
     # The page asks often (heartbeats, segments): note it at most once a minute.
@@ -230,7 +232,8 @@ def page(request: Request):
     resp = templates.TemplateResponse(
         request, "watch.html",
         {"csrf": csrf_token(request), "me": user, "heartbeat_s": HEARTBEAT_S, "admin_link": admin_link,
-         "is_standby": standby.is_standby(), "other": other_server(request), "handoff": token},
+         "is_standby": standby.is_standby(), "other": other_server(request), "handoff": token,
+         "recordings": recordings.on()},
         headers={"Cache-Control": "no-store"},
     )
     if cookie != raw:
@@ -829,6 +832,170 @@ def stalls(lease_id: str, body: StallsIn, v: Viewer = Depends(viewer)):
         what = f"no stalls in its first {body.seconds}s"
     log.info("web stream for %s (%s): %s", v.device.name, lease.channel_name, what)
     return _json({"ok": True}, v)
+
+
+# ---- recordings ----------------------------------------------------------------------
+#
+# Booked and played here by anyone who gets the channel (app/recordings.py has the rules).
+# Playing one uses no provider's stream, so there's no lease (streams/recplay.py).
+
+
+class RecordIn(BaseModel):
+    channel_id: int
+    programme_start: int | None = None  # a programme from the guide...
+    minutes: int | None = Field(None, ge=1, le=recordings.MAX_HOURS * 60)  # ...or from now, for this long
+    # How many minutes before the programme it starts, and after it ends (None: the usual).
+    before_min: int | None = Field(None, ge=0, le=recordings.MAX_BEFORE_MIN)
+    after_min: int | None = Field(None, ge=0, le=recordings.MAX_AFTER_MIN)
+    anyway: bool = False  # said yes to recording more at once than the provider sends
+
+
+class TimesIn(BaseModel):
+    before_min: int = Field(ge=0, le=recordings.MAX_BEFORE_MIN)
+    after_min: int = Field(ge=0, le=recordings.MAX_AFTER_MIN)
+    anyway: bool = False
+
+
+@router.get("/api/recordings")
+def list_recordings(v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    if not recordings.on():
+        return _json({"on": False, "recording": [], "scheduled": [], "done": [], "failed": []}, v)
+    return _json({"on": True, **recordings.listing(s, v.user)}, v)
+
+
+@router.post("/api/recordings")
+def record(body: RecordIn, request: Request, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    _check_csrf(request)
+    ch = s.scalar(visible_channels_stmt(v.device.user_id).where(SourceChannel.id == body.channel_id)
+                  .options(selectinload(SourceChannel.source)))
+    if ch is None:
+        raise HTTPException(404, {"reason": "no_such_channel"})
+    try:
+        if body.programme_start is not None:
+            r = recordings.book_programme(s, v.user, ch, body.programme_start, body.anyway, body.before_min, body.after_min)
+        elif body.minutes is not None:
+            r = recordings.book_minutes(s, v.user, ch, body.minutes, body.anyway)
+        else:
+            raise recordings.CantBook("Say what to record")
+    except recordings.CantBook as e:
+        return _json({"reason": "cant", "message": str(e)}, v, 400)
+    except recordings.Clash as e:
+        return _json({"reason": "clash", "message": str(e)}, v, 409)
+    audit(s, v.user, f"Recording booked: {r.title} ({ch.name})")
+    return _json({"recording": recordings.info(r, v.user)}, v)
+
+
+def _recording(s: Session, v: Viewer, rec_id: int) -> Recording:
+    r = recordings.get(s, v.user, rec_id) if recordings.on() else None
+    if r is None:
+        raise HTTPException(404, {"reason": "no_such_recording", "message": "That recording isn't there any more."})
+    return r
+
+
+@router.post("/api/recordings/{rec_id}/times")
+def recording_times(rec_id: int, body: TimesIn, request: Request, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    """Start it more or less early, and end it more or less late."""
+    _check_csrf(request)
+    r = _recording(s, v, rec_id)
+    if not recordings.may_stop(v.user, r) and r.state in recordings.ACTIVE:
+        raise HTTPException(403, {"reason": "not_yours", "message": f"{r.asked_by or 'Someone else'} asked for this one."})
+    try:
+        recordings.change_times(s, v.user, r, body.before_min, body.after_min, body.anyway)
+    except recordings.CantBook as e:
+        return _json({"reason": "cant", "message": str(e)}, v, 400)
+    except recordings.Clash as e:
+        return _json({"reason": "clash", "message": str(e)}, v, 409)
+    audit(s, v.user, f"Recording's times changed: {r.title} ({r.channel_name})")
+    return _json({"recording": recordings.info(r, v.user)}, v)
+
+
+@router.post("/api/recordings/{rec_id}/stop")
+def stop_recording(rec_id: int, request: Request, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    """Cancel one that's coming up, or end one being made (what it has is kept)."""
+    _check_csrf(request)
+    r = _recording(s, v, rec_id)
+    if r.state not in recordings.ACTIVE:
+        return _json({"ok": True}, v)
+    if not recordings.may_stop(v.user, r):
+        raise HTTPException(403, {"reason": "not_yours", "message": f"{r.asked_by or 'Someone else'} asked for this one."})
+    audit(s, v.user, f"Recording {'cancelled' if r.state == 'scheduled' else 'stopped'}: {r.title} ({r.channel_name})")
+    s.commit()  # stop() has a session of its own
+    recorder.stop(rec_id, by=v.user.display)
+    return _json({"ok": True}, v)
+
+
+@router.post("/api/recordings/{rec_id}/delete")
+def delete_recording(rec_id: int, request: Request, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    _check_csrf(request)
+    r = _recording(s, v, rec_id)
+    if not recordings.may_delete(v.user, r):
+        raise HTTPException(403, {"reason": "no_permission", "message": "Your account can't delete recordings."})
+    what = f"Recording deleted: {r.title} ({r.channel_name})"
+    if not recordings.delete(s, r):
+        raise HTTPException(409, {"reason": "stuck", "message": "The server couldn't delete its file."})
+    audit(s, v.user, what)
+    return _json({"ok": True}, v)
+
+
+def _playing(s: Session, v: Viewer, rec_id: int) -> tuple[Path, list, recplay.Tracks, bool]:
+    """A recording's file, segments and tracks, and whether it's finished."""
+    r = _recording(s, v, rec_id)
+    try:
+        return recordings.opened(r, v.device.id)
+    except recordings.NotThere as e:
+        raise HTTPException(e.status, {"reason": "nothing_yet" if e.status == 404 else "nas_off", "message": str(e)}) from e
+
+
+def _m3u8(text: str) -> Response:
+    return Response(text, media_type=MPEGURL, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/api/recordings/{rec_id}/index.m3u8")
+def recording_playlist(rec_id: int, dolby: bool = False, native: bool = False, v: Viewer = Depends(viewer),
+                       s: Session = Depends(get_session)):
+    path, segs, tracks, finished = _playing(s, v, rec_id)
+    if tracks.video == "hevc" and native:
+        raise HTTPException(415, {"reason": "hevc", "message": (
+            "Safari can't show this channel's recordings. Chrome or Edge on a computer can.")})
+    # Safari plays Dolby. In its own player, sound beside the picture (rather than in it) clicks at each segment.
+    if recplay.converts(tracks, dolby=dolby or native):
+        return _m3u8(recplay.master(tracks))
+    return _m3u8(recplay.video_playlist(segs, finished))
+
+
+@router.get("/api/recordings/{rec_id}/video.m3u8")
+def recording_video(rec_id: int, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    _, segs, _, finished = _playing(s, v, rec_id)
+    return _m3u8(recplay.video_playlist(segs, finished))
+
+
+@router.get("/api/recordings/{rec_id}/sound.m3u8")
+def recording_sound(rec_id: int, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    _, segs, _, finished = _playing(s, v, rec_id)
+    return _m3u8(recplay.sound_playlist(segs, finished))
+
+
+@router.get("/api/recordings/{rec_id}/video.ts")
+async def recording_file(rec_id: int, request: Request, v: Viewer = Depends(viewer), s: Session = Depends(get_session)):
+    """The file itself: players ask for a segment's range of it."""
+    path, _, _, _ = await anyio.to_thread.run_sync(_playing, s, v, rec_id)
+    return await nas.video(path, request)
+
+
+@router.get("/api/recordings/{rec_id}/sound/{n}.aac")
+def recording_sound_segment(request: Request, rec_id: int, n: int, v: Viewer = Depends(viewer),
+                            s: Session = Depends(get_session)):
+    path, segs, _, finished = _playing(s, v, rec_id)
+    if not 0 <= n < len(recplay.ready(segs, finished)):
+        raise HTTPException(404, {"reason": "no_such_segment"})
+    try:
+        data = anyio.from_thread.run(recplay.sound, path, segs, n)
+    except nas.Unreachable as e:
+        raise HTTPException(503, {"reason": "nas_off", "message": str(e)}) from e
+    except recplay.CantConvert as e:
+        log.warning("recording %s: couldn't convert the sound of segment %s: %s", rec_id, n, e)
+        raise HTTPException(502, {"reason": "failed"}) from e
+    return ranged(request, data, "audio/aac", {"Cache-Control": "max-age=600", "Content-Encoding": "identity"})
 
 
 # ---- Send to TV ----------------------------------------------------------------------

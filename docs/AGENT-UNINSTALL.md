@@ -82,7 +82,7 @@ Tell them where it is, and that it holds their passwords: keep it somewhere priv
 Take the containers down, VPN ones included, with their volumes (the VPN's server list):
 
 ```bash
-COMPOSE_PROFILES=vpn,vpn2 docker compose down --volumes --remove-orphans
+COMPOSE_PROFILES=vpn,vpn2,nas docker compose down --volumes --remove-orphans
 ```
 
 Remove House Tuner's own image:

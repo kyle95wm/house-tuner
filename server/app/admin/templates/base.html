@@ -21,6 +21,7 @@
       {% if 'sources' in perms or 'lineup' in perms %}<a href="/admin/sources" class="{{ 'on' if nav.startswith('source') or nav in ('categories', 'channels', 'channel') }}">Sources</a>{% endif %}
       {% if 'lineup' in perms %}<a href="/admin/night-mode" class="{{ 'on' if nav == 'night' }}">Night Mode</a>{% endif %}
       {% if 'now_playing' in perms %}<a href="/admin/viewing" class="{{ 'on' if nav == 'viewing' }}">Viewing</a>{% endif %}
+      {% if recordings_on and ('watch' in perms or 'recordings' in perms) %}<a href="/admin/recordings" class="{{ 'on' if nav == 'recordings' }}">Recordings</a>{% endif %}
       {% if 'favourites' in perms or own_lists %}<a href="/admin/favourites" class="{{ 'on' if nav.startswith('favourite') }}">Favourites</a>{% endif %}
       {% if 'tvs' in perms %}<a href="/admin/devices" class="{{ 'on' if nav == 'devices' }}">Devices</a>{% endif %}
       {% if 'owner' in perms %}<a href="/admin/users" class="{{ 'on' if nav in ('users', 'user') }}">Accounts</a>

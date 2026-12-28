@@ -12,12 +12,13 @@ from sqlalchemy.orm import Session
 
 from ..lineup import visible_channels_stmt
 from ..models import Device, Source, SourceChannel
-from .slots import owner_device, slots
+from .slots import is_recording, owner_device, slots
 
 
 def others_watching(s: Session, device: Device) -> list[tuple[SourceChannel, list[str]]]:
     # This device's own pictures aren't someone else's (a browser's second picture included).
-    leases = [x for x in slots.active() if owner_device(x.device_id) != device.id and not x.catchup_title]
+    leases = [x for x in slots.active() if owner_device(x.device_id) != device.id and not x.catchup_title
+              and not is_recording(x.device_id)]
     if not leases:
         return []
     wanted = {i for x in leases for i in (x.channel_id, x.asked_channel_id) if i}

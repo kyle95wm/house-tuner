@@ -13,6 +13,7 @@
   <span class="brand">House Tuner</span>
   <button id="guide-btn" class="toggle" title="The programme guide (G)">Guide</button>
   <button id="sports-btn" class="toggle" title="Games on now and coming up (S)">Sports</button>
+  {% if recordings %}<button id="rec-btn" class="toggle" title="Recordings (R)">Recordings</button>{% endif %}
   <span class="who" title="This browser, as it appears on the Devices page">{{ me.display }}</span>
   {% if admin_link %}<a href="/admin" class="muted-link">Admin</a>
   {% else %}<a href="/admin/account" class="muted-link" title="Your name and password">Account</a>{% endif %}
@@ -48,6 +49,7 @@
       <div id="now-prog" class="now-prog"></div>
       <div class="controls">
         <button id="info" class="secondary" hidden title="About the programme on now (I)">ⓘ Info</button>
+        {% if recordings %}<button id="record" class="secondary" hidden></button>{% endif %}
         <button id="last" class="secondary" hidden>↩ Last channel</button>
         <button id="cc" class="toggle" title="Captions">CC</button>
         <select id="audio" hidden title="Audio track"></select>
@@ -87,6 +89,9 @@
     </div>
     <div id="s-list" class="s-list"></div>
   </section>
+  <section id="recs" class="guide recs" hidden aria-label="Recordings">
+    <div class="s-list" id="recs-list"></div>
+  </section>
   <div id="g-sheet" class="sheet" hidden>
     <div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="g-sheet-title">
       <div class="sheet-head"><h2 id="g-sheet-title"></h2><button id="g-sheet-close" class="sheet-x" aria-label="Close">✕</button></div>
@@ -114,6 +119,19 @@
   </div>
 </div>
 
+<div id="rec-ask" class="dialog" hidden>
+  <div class="dialog-box" role="dialog" aria-modal="true" aria-labelledby="rec-ask-title">
+    <h2 id="rec-ask-title"></h2>
+    <p id="rec-ask-text"></p>
+    <div id="rec-times" class="rec-times" hidden>
+      <label id="rec-before-row">Starts <select id="rec-before"></select></label>
+      <label>Ends <select id="rec-after"></select></label>
+    </div>
+    <div id="rec-ask-choices" class="rec-choices"></div>
+    <button id="rec-ask-close" class="secondary"></button>
+  </div>
+</div>
+
 <div id="tvs" class="dialog" hidden>
   <div class="dialog-box">
     <h2>Send to TV</h2>
@@ -125,7 +143,7 @@
 
 <script>
 window.HouseTuner = { csrf: "{{ csrf }}", heartbeatS: {{ heartbeat_s }}, isStandby: {{ "true" if is_standby else "false" }},
-  other: {{ other|tojson }}, handoff: {{ handoff|tojson }} };
+  recordings: {{ "true" if recordings else "false" }}, other: {{ other|tojson }}, handoff: {{ handoff|tojson }} };
 </script>
 <script src="/watch/static/hls.min.js?v={{ watch_v }}"></script>
 <script src="/watch/static/watch.js?v={{ watch_v }}"></script>

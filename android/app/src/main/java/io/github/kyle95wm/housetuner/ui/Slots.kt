@@ -31,7 +31,7 @@ import androidx.tv.material3.Text
 import kotlinx.coroutines.delay
 
 @Composable
-private fun Dialog(content: @Composable () -> Unit) {
+internal fun Dialog(content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize().background(Color(0x99000000)), contentAlignment = Alignment.Center) {
         Box(Modifier.widthIn(max = 720.dp).background(Tuner.PanelSolid, RoundedCornerShape(16.dp)).padding(36.dp)) {
             content()

@@ -76,6 +76,10 @@ class CantRecord(Exception):
     """Why this lease can't be recorded (shown to the TV as 409 cant_record)."""
 
 
+class NeverRecord(CantRecord):
+    """The channel's format can't be recorded: trying again won't help."""
+
+
 def _free_bytes(path: Path) -> int:
     return shutil.disk_usage(path).free
 
@@ -426,7 +430,7 @@ def best_variant(text: str, base: str) -> str | None:
             if uri and bw > best_bw:
                 best, best_bw, best_audio = urljoin(base, uri), bw, attrs.get("AUDIO", "")
     if best and best_audio in audio_groups:
-        raise CantRecord("This channel's sound comes separately from its picture, which can't be recorded yet")
+        raise NeverRecord("This channel's sound comes separately from its picture, which can't be recorded yet")
     return best
 
 
@@ -540,9 +544,9 @@ async def _start_hls(rec: Recording, rel: HlsRelay, since: float) -> None:
     except RelayError as e:
         raise CantRecord(f"The provider didn't answer: {e}") from e
     if media.key:
-        raise CantRecord("This channel is encrypted, so it can't be recorded")
+        raise NeverRecord("This channel is encrypted, so it can't be recorded")
     if media.fmp4:
-        raise CantRecord("This channel's format (fragmented MP4) can't be recorded yet")
+        raise NeverRecord("This channel's format (fragmented MP4) can't be recorded yet")
     if not media.entries:
         raise CantRecord("The channel's playlist is empty")
     rec.relay = rel

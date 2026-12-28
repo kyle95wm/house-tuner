@@ -76,6 +76,11 @@ class Prefs(context: Context) {
         get() = sp.getString("reminders", "").orEmpty()
         set(v) = sp.edit().putString("reminders", v).apply()
 
+    /** How far each recording was watched on this TV: {id: ms}, as JSON. */
+    var recordingPlaces: String
+        get() = sp.getString("recording_places", "").orEmpty()
+        set(v) = sp.edit().putString("recording_places", v).apply()
+
     /** The audio track last picked on this TV ("language|mime|label"), matched on every channel. */
     var audioPreference: String?
         get() = sp.getString("audio_preference", null)

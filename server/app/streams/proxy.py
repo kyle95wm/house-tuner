@@ -41,6 +41,8 @@ HLS_GONE_S = 15.0
 # How long to keep retrying a provider that refuses or drops us (it may still be counting
 # the connection we just closed).
 GRACE_S = 6.0
+# Drops in a row (each within a minute of connecting) before a channel is given up.
+MAX_DROPS = 5
 # Keep at most this much in the keyframe cache; longer GOPs just don't get cached.
 MAX_GOP = 12 * 1024 * 1024
 # A TV this far behind the live stream is dropped and reconnects.
@@ -758,7 +760,7 @@ class Upstream:
                 for v in list(self.viewers):
                     v.close("restart")
                     self.detach(v)
-                if self.reconnects > 5:
+                if self.reconnects > MAX_DROPS:
                     break
                 continue
             break
@@ -907,11 +909,13 @@ class ProxyHub:
     def drop_viewers(self, should_drop, reason: str = "ended") -> None:
         """Disconnect every TV for which should_drop(lease_id) is true (and stop its
         pause-buffer recording, which would otherwise keep its channel open)."""
-        from . import timeshift
+        from . import fill, recorder, timeshift
         from .slots import slots
 
         # Only once the lease has ended: a paused TV reconnecting its own stream keeps it.
         timeshift.drop(lambda lid: should_drop(lid) and not slots.is_active(lid))
+        recorder.drop(lambda lid: should_drop(lid) and not slots.is_active(lid))
+        fill.drop(lambda lid: should_drop(lid) and not slots.is_active(lid))
         for up in list(self.upstreams.values()):
             for v in list(up.viewers):
                 if should_drop(v.lease_id):

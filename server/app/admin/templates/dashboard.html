@@ -111,7 +111,7 @@
         <td class="small muted when">{{ x.started|for_how_long }}</td>
         <td class="actions">{% if 'stop_streams' in perms %}<form method="post" action="/admin/streams/{{ x.id }}/stop">
           <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="next" value="/admin">
-          {% if not x.device_id.startswith('app-') %}<input name="message" maxlength="120" placeholder="Message for the TV (optional)" class="stop-message">{% endif %}<button class="danger">Stop</button></form>{% endif %}</td>
+          {% if not x.device_id.startswith(('app-', 'rec-')) %}<input name="message" maxlength="120" placeholder="Message for the TV (optional)" class="stop-message">{% endif %}<button class="danger">Stop</button></form>{% endif %}</td>
       </tr>
       {% endfor %}
     </table>

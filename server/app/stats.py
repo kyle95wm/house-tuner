@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .db import session_scope
 from .models import ProviderFullEvent, ViewingSession
-from .streams.slots import slots
+from .streams.slots import is_recording, slots
 
 log = logging.getLogger("housetuner.stats")
 
@@ -26,7 +26,8 @@ FLUSH_EVERY_S = 30
 def flush() -> int:
     """Write finished streams to the database. Returns how many were kept."""
     done, full = slots.drain_stats()
-    kept = [x for x in done if x["ended"] - x["started"] >= MIN_SECONDS]
+    kept = [x for x in done if x["ended"] - x["started"] >= MIN_SECONDS
+            and not is_recording(x["device_id"])]  # nobody was watching
     if not kept and not full:
         return 0
     with session_scope() as s:

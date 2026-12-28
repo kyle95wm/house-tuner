@@ -324,6 +324,27 @@ class Api(private val client: OkHttpClient, private val prefs: Prefs) {
         )
     }
 
+    // ---- recordings (made and kept by the server)
+
+    suspend fun recordings(): Recordings =
+        json.decodeFromString(Recordings.serializer(), call("GET", "/api/v1/recordings"))
+
+    /** Throws ApiException 409 "clash" when that's more at once than the provider sends: ask,
+     *  then send it again with [RecordRequest.anyway]. */
+    suspend fun record(r: RecordRequest): Recording =
+        json.decodeFromString(RecordResponse.serializer(), call("POST", "/api/v1/recordings", json.encodeToString(RecordRequest.serializer(), r))).recording
+
+    /** Start one earlier or later, and end it earlier or later. Throws 409 "clash" as [record] does. */
+    suspend fun changeTimes(id: Int, r: TimesRequest): Recording =
+        json.decodeFromString(RecordResponse.serializer(), call("POST", "/api/v1/recordings/$id/times", json.encodeToString(TimesRequest.serializer(), r))).recording
+
+    /** Cancel one that's coming up, or end one being made (what it has is kept). */
+    suspend fun stopRecording(id: Int) { call("POST", "/api/v1/recordings/$id/stop") }
+
+    suspend fun deleteRecording(id: Int) { call("DELETE", "/api/v1/recordings/$id") }
+
+    fun recordingUrl(id: Int): String = "$base/api/v1/recordings/$id/index.m3u8"
+
     /** The sports hub: games on now and over the next two days, the best 3 channels of each. */
     suspend fun sports(): SportsResponse =
         json.decodeFromString(SportsResponse.serializer(), call("GET", "/api/v1/sports?airings=3&calendar=1"))

@@ -39,6 +39,19 @@ def owner_device(device_id: str) -> str:
     return device_id.removesuffix(SECOND_PICTURE)
 
 
+# A recording (recorder.py) holds a lease like a TV does, as "rec-<its id>".
+RECORDING = "rec-"
+
+
+# ...and so does filling a finished one's gaps from catch-up (fill.py), which gives its
+# stream up to anyone.
+FILLING = "rec-fill-"
+
+
+def is_recording(device_id: str) -> bool:
+    return device_id.startswith(RECORDING)
+
+
 @dataclass
 class Lease:
     id: str
@@ -244,6 +257,10 @@ class SlotManager:
             in_use = [x for x in self._active.values() if x.source_id == source_id and x.device_id != device_id]
             cap = self.capacity(source_id, max_streams)
             victim = None
+            if not takeover_lease_id and self.connections(in_use) >= cap:
+                filling = next((x for x in in_use if x.device_id.startswith(FILLING)), None)
+                if filling is not None and self.connections([x for x in in_use if x is not filling]) < cap:
+                    takeover_lease_id = filling.id  # nobody needs to be asked about that
             if self.connections(in_use) >= cap:
                 if not takeover_lease_id:
                     raise SourceFull(sorted(in_use, key=lambda x: x.started))

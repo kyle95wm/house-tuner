@@ -32,6 +32,8 @@ import java.util.Locale
 
 data class AudioTrack(val id: String, val label: String, val selected: Boolean)
 
+private const val NO_RECORDING = "Couldn't get the recording from the server"
+
 /** What audio-description tracks are called in the Audio menu and in a saved choice. */
 const val AUDIO_DESCRIPTION = "Audio description"
 
@@ -150,6 +152,7 @@ class PlayerController(
                 )
                 if (playbackState == Player.STATE_ENDED) {
                     when {
+                        recording -> onRecordingEnded?.invoke()
                         catchup -> onCatchupEnded?.invoke()
                         // The recording's playlist ended (ENDLIST): the server stopped it for good.
                         shifted -> onShiftEnded?.invoke()
@@ -233,6 +236,12 @@ class PlayerController(
     /** Catch-up reached the end of the programme. */
     var onCatchupEnded: (() -> Unit)? = null
 
+    /** Playing one of the server's recordings: a file, perhaps still growing. */
+    var recording = false
+        private set
+    /** A recording played to its end. */
+    var onRecordingEnded: (() -> Unit)? = null
+
     /** Playing this TV's own recording of a paused live channel (time-shift), not live. */
     var shifted = false
         private set
@@ -266,6 +275,7 @@ class PlayerController(
     ) {
         this.catchup = catchup
         shifted = false
+        recording = false
         shiftStartAtMs = null
         // Before the new stream: its sound is then decoded (or not) from the start.
         nightMode.set(night, restartAudio = false)
@@ -336,9 +346,30 @@ class PlayerController(
      */
     fun playShift(url: String, atMs: Long?, fromPositionMs: Long = 0, night: NightModeParams? = null, fromStart: Boolean = false) {
         catchup = false
+        recording = false
         shifted = true
         shiftStartAtMs = atMs
         shiftSeek = !fromStart
+        loadOurPlaylist(url, if (atMs != null) 0 else fromPositionMs, night)
+    }
+
+    /**
+     * One of the server's recordings ([url], with this TV's token), from [fromMs] into it.
+     * Made already, its playlist is complete; still being made, it grows, and is played the way
+     * a pause's recording is: from where we say, at exactly 1×.
+     */
+    fun playRecording(url: String, fromMs: Long, night: NightModeParams? = null) {
+        catchup = false
+        shifted = false
+        recording = true
+        shiftStartAtMs = null
+        loadOurPlaylist(url, fromMs, night)
+    }
+
+    /** Whether the recording playing is still being made, as its playlist says. */
+    val recordingGrows: Boolean get() = recording && player.isCurrentMediaItemDynamic
+
+    private fun loadOurPlaylist(url: String, fromMs: Long, night: NightModeParams?) {
         nightMode.set(night, restartAudio = false)
         endedAt.clear()
         serverDataSourceFactory.setDefaultRequestProperties(
@@ -354,7 +385,7 @@ class PlayerController(
                     .build()
             )
             .build()
-        load(serverMediaSourceFactory, item, startPositionMs = if (atMs != null) 0 else fromPositionMs.coerceAtLeast(0))
+        load(serverMediaSourceFactory, item, startPositionMs = fromMs.coerceAtLeast(0))
     }
 
     /** The recording's playlist has loaded (or grown): go to [shiftStartAtMs], once. */
@@ -416,6 +447,7 @@ class PlayerController(
     fun stop() {
         catchup = false
         shifted = false
+        recording = false
         shiftStartAtMs = null
         player.stop()
         player.clearMediaItems()
@@ -554,11 +586,11 @@ class PlayerController(
         .joinToString(" ← ") { t -> t.javaClass.simpleName + (t.message?.let { ": ${it.take(120)}" } ?: "") }
 
     private fun describe(e: PlaybackException): String = when (e.errorCode) {
-        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> "The provider refused the stream"
+        PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS -> if (recording) NO_RECORDING else "The provider refused the stream"
         PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "Couldn't reach the provider"
+        PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> if (recording) NO_RECORDING else "Couldn't reach the provider"
         PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
-        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> "The stream data is damaged"
+        PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED -> if (recording) "The recording is damaged here" else "The stream data is damaged"
         PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
         PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED -> "This TV can't decode this channel's video or audio"
         else -> "Playback failed (${e.errorCodeName})"

@@ -15,8 +15,17 @@ services:
       # App updates for the TVs: downloaded from this GitHub repository's releases.
       # Set APP_RELEASES_REPO= (empty) in .env to only use APKs you publish yourself.
       APP_RELEASES_REPO: ${APP_RELEASES_REPO-kyle95wm/house-tuner}
+      # Recordings: on once RECORDINGS_PATH is set in .env (see .env.example).
+      RECORDINGS_DIR: ${RECORDINGS_PATH:+/recordings}
+      RECORDINGS_KEEP_FREE_GB: ${RECORDINGS_KEEP_FREE_GB:-20}
+      # Finished ones move to a network share once .env has its login.
+      NAS_URL: ${NAS_USER:+http://nas:5572}
+      NAS_PATH: nas:${NAS_SHARE:-}/${NAS_FOLDER:-}
+      # For the recordings' file names.
+      TZ: ${TZ:-UTC}
     volumes:
       - ./data:/data
+      - ${RECORDINGS_PATH:-./data/recordings}:/recordings
       # gluetun's server list (read-only), for the VPN location picker.
       - vpn-data:/vpn:ro
 
@@ -75,6 +84,30 @@ services:
       HTTP_CONTROL_SERVER_ADDRESS: ":8000"
       HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE: '{"auth":"none"}'
       TZ: ${TZ:-UTC}
+
+  # Optional: moves finished recordings to a network share (SMB: most NASes, Windows and
+  # Macs), and reads them back to play. rclone, run by its remote control: only the server
+  # container uses it, and nothing is published to the LAN. It can only read the copies
+  # here; the server deletes them once they've arrived. On with COMPOSE_PROFILES=nas in .env.
+  nas:
+    image: rclone/rclone:1
+    container_name: housetuner-nas
+    profiles: ["nas"]
+    restart: unless-stopped
+    init: true
+    environment:
+      RCLONE_CONFIG_NAS_TYPE: smb
+      RCLONE_CONFIG_NAS_HOST: ${NAS_HOST:-}
+      RCLONE_CONFIG_NAS_USER: ${NAS_USER:-}
+      NAS_PASSWORD: ${NAS_PASSWORD:-}
+    volumes:
+      - ${RECORDINGS_PATH:-./data/recordings}:/recordings:ro
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        export RCLONE_CONFIG_NAS_PASS="$$(printf %s "$$NAS_PASSWORD" | rclone obscure -)"
+        unset NAS_PASSWORD
+        exec rclone rcd --rc-addr :5572 --rc-no-auth --rc-serve --contimeout 10s --timeout 60s --low-level-retries 3
 
 volumes:
   vpn-data:

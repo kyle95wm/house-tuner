@@ -63,6 +63,7 @@ def client(tmp_path, monkeypatch, provider):
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     get_settings.cache_clear()
     from app.main import create_app
+    from app.streams import recplay
     from app.streams.slots import slots
     from app.streams.tv_events import tv_events
 
@@ -70,6 +71,7 @@ def client(tmp_path, monkeypatch, provider):
 
     slots.reset()
     tv_events.reset()
+    recplay._watching.clear()
     restart.reset()
 
     with TestClient(create_app(run_scheduler=False), follow_redirects=False) as c:

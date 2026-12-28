@@ -5,7 +5,7 @@ The process shuts down cleanly (stats flushed, like any stop) and exits; Docker'
 main server and the backup, so each admin page restarts its own server.
 
 "When nobody is watching" waits, like deploy/deploy-server.sh, until no TV or browser is
-playing anything, and gives up after MAX_WAIT_S without restarting.
+playing anything (and nothing is recording, or about to), and gives up after MAX_WAIT_S without restarting.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ import os
 import time
 from typing import Callable
 
+from .streams import recorder, recplay
 from .streams.slots import slots
 
 log = logging.getLogger("housetuner.restart")
@@ -41,7 +42,7 @@ def supported() -> bool:
 
 
 def playing() -> int:
-    return len(slots.active())
+    return len(slots.active()) + recorder.due_soon() + recplay.watching()
 
 
 def status() -> dict:

@@ -1,0 +1,42 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import k %}
+<p class="lead">Record a programme from a TV, your phone or a computer, and watch it on any of them later. The server does the recording, so nothing else has to be on.</p>
+
+<h2>Recording something</h2>
+<ul>
+  <li><strong>On a TV, from the guide:</strong> press {{ k("OK") }} on a programme that's coming up and choose <strong>● Record</strong>. For one that's on now, hold {{ k("OK") }} on it and choose <strong>Record</strong> at the top.</li>
+  <li><strong>On a TV, while you watch:</strong> press {{ k("OK") }} and choose the red <strong>Record</strong> button, then the programme that's on, or how long. You can then change channel, or turn the TV off.</li>
+  <li><strong>On a phone or computer, from the guide:</strong> in <a href="/guides/watch">the player</a>, open <strong>Guide</strong>, tap the programme and then <strong>● Record</strong>. It works for programmes on now and for ones to come. A programme that will be recorded has a red dot in the guide.</li>
+  <li><strong>On a phone or computer, while you watch:</strong> tap <strong>● Record</strong> under the picture, and choose the programme that's on, or how long. You can then change channel, or close the page.</li>
+</ul>
+<p>If the guide moves the programme, the recording moves with it. One that's on already is recorded from the moment you ask.</p>
+
+<h2>Starting early and ending late</h2>
+<p>Programmes don't always keep to the guide's times. So when you choose <strong>Record</strong>, it asks how early to start and how late to end: on time and 2 minutes late, unless you change them. For a game, an hour late or more is safer.</p>
+<ul>
+  <li><strong>On a TV:</strong> press {{ k("▲") }} to reach <strong>Starts</strong> and <strong>Ends</strong>, and {{ k("◀") }} or {{ k("▶") }} to change them. Then go back down to <strong>● Record</strong>. To leave them as they are, just press {{ k("OK") }}.</li>
+  <li><strong>On a phone or computer:</strong> pick them from the two lists, then tap <strong>● Record</strong>.</li>
+  <li><strong>Changed your mind?</strong> In <strong>Recordings</strong>, choose the recording and then <strong>Change times</strong>. While it's recording you can still change when it ends, if a game goes to overtime.</li>
+</ul>
+
+<h2>Watching recordings</h2>
+<p><strong>On a TV,</strong> press {{ k("OK") }} and choose <strong>Recordings</strong>, or pick it from the groups ({{ k("◀") }} twice). {{ k("◀") }} and {{ k("▶") }} move between <strong>All</strong>, <strong>Recorded</strong>, <strong>Recording now</strong> and <strong>Coming up</strong>. {{ k("OK") }} on a recording lets you play it. While it plays, {{ k("◀") }} and {{ k("▶") }} skip back and forward, {{ k("OK") }} shows the controls, and {{ k("Back") }} returns to the list and to live TV.</p>
+<p><strong>On a phone or computer,</strong> tap <strong>Recordings</strong> at the top of the player (or press the R key). Use the player's bar to skip about.</p>
+<p>You can watch one while it's still recording. If you stop partway, that TV or browser remembers where you were.</p>
+<p>Watching a recording doesn't use one of the provider's streams.</p>
+
+<h2>If the channel drops out</h2>
+<p>The recording doesn't stop. It keeps trying, and switches to the same channel from another provider if there is one with a stream free. Anything it missed is listed with the recording, for example <em>2 min missing at 8:41 PM</em>, and the player skips straight past it.</p>
+<p>A few minutes after the recording ends, the server looks for the missing part in the provider's catch-up and puts it back in. Not every channel has catch-up, and the join can repeat or miss a few seconds.</p>
+
+<h2>Too many at once</h2>
+<p>A recording uses one of the provider's streams, like a TV does. If you ask for more at the same time than the provider allows, the page says what else is being recorded and lets you choose. A recording never takes a stream from a TV. A TV can take a recording's stream, but only after someone there has said yes (see <a href="/guides/busy">“All streams in use”</a>). What was recorded up to then is kept.</p>
+
+<h2>Stopping and deleting</h2>
+<ul>
+  <li>You can stop or cancel the recordings you asked for. Stopping keeps what there is so far.</li>
+  <li>Stopping someone else's, and deleting any recording, needs the <strong>Recordings</strong> permission. An owner can turn it on for your account.</li>
+  <li>On a TV, press {{ k("OK") }} on the recording. The household's TVs count as one, so any of them can stop what another asked for. Deleting has to be allowed for that TV by an owner, on the Devices page.</li>
+</ul>
+<div class="tip"><strong>Tip:</strong> everyone in the house sees the same recordings, so check nobody's waiting to watch one before you delete it.</div>
+{% endblock %}

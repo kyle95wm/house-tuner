@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from .. import releases
+from .. import recordings, releases
 from ..auth import current_device
 from ..db import bump_lineup_version, get_session, get_setting
 from ..lineup import (
@@ -47,7 +47,8 @@ def get_lineup_version(device: Device = Depends(current_device), s: Session = De
     update offer from the admin page, and what this server can do for the app."""
     # second_picture: tune accepts "second" (multi view). Older servers would have taken it
     # for a channel change and stopped the main picture, so apps only offer it when this says so.
-    return {**_version(s), "offer_update": releases.take_offer(device.id), "second_picture": True}
+    # recordings: this server records (api/recordings.py).
+    return {**_version(s), "offer_update": releases.take_offer(device.id), "second_picture": True, "recordings": recordings.on()}
 
 
 

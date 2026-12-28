@@ -10,6 +10,7 @@
 8. [Updating, backing up and moving the server](#8-updating-backing-up-and-moving-the-server)
 9. [Building your own app](#building-your-own-app)
 10. [Troubleshooting](#10-troubleshooting)
+11. [Recordings (optional)](#11-recordings-optional)
 
 ## 1. The server
 
@@ -90,6 +91,7 @@ The permissions are:
 | VPN | Change the VPN's country and city, and reconnect it |
 | Lineup | Show or hide categories and channels, pick channels' guides, and set Night Mode |
 | TVs | Approve pairing codes, rename TVs, set priority and updates, revoke |
+| Recordings | Delete recordings, and stop other people's ([section 11](#11-recordings-optional)) |
 | Sources | Add, edit, refresh and delete sources. The providers' addresses and logins stay hidden from everyone but owners |
 
 Each permission is checked by the server on every page and form, not just hidden from the menu.
@@ -358,7 +360,7 @@ To move to another computer, install House Tuner there, put your backup's `data/
 ### Uninstalling
 
 On the server, in the `server` folder: back up first if you might come back (see above), then
-`COMPOSE_PROFILES=vpn,vpn2 docker compose down --volumes`, `docker image rm housetuner-server:latest`,
+`COMPOSE_PROFILES=vpn,vpn2,nas docker compose down --volumes`, `docker image rm housetuner-server:latest`,
 and delete the `house-tuner` folder. On each TV, uninstall the House Tuner app (Settings → Apps).
 On each phone and computer, remove the *House Tuner Home* certificate. An AI agent can walk you
 through all of it: [AGENT-UNINSTALL.md](AGENT-UNINSTALL.md).
@@ -390,3 +392,49 @@ TVs that have the released app need it uninstalled before they can install yours
 | A channel won't play | Try proxy mode for that source, or another user agent preset. The server log has the details: `docker compose logs -f housetuner`. |
 | No guide for some channels | Open the source's channels and tick *Only shown channels with no guide*, then fix them by hand ([section 4](#4-the-programme-guide)). |
 | The install page has no app | The server downloads it from GitHub a minute after it starts. Check that it can reach github.com, and look in the log: `docker compose logs housetuner \| grep -i github`. |
+
+## 11. Recordings (optional)
+
+The server can record programmes, so the TVs can be off. If a channel drops out, the recording
+picks it up again and carries on. It's off until you give it a folder.
+
+1. In `server/.env`, set `RECORDINGS_PATH` to a folder with plenty of room: an hour takes 1 to
+   3.5 GB. Keep it outside the `house-tuner` folder. Set `TZ` to your time zone too, for the
+   files' names.
+2. Run `docker compose up -d` in the `server` folder.
+
+**Record** then appears in the guide and while you watch, on TVs (app 0.9.45 or newer) and in
+the browser, with a **Recordings** screen on each. The guides at `/guides` show how to use it.
+The admin page's **Recordings** page lists everything, with what each one missed.
+
+- A recording uses one of the provider's streams, like a TV. It never takes one from a TV.
+- It starts on time and ends 2 minutes late, unless you choose otherwise when you book it or later:
+  up to an hour early and 4 hours late.
+- It ends rather than leave less than 20 GB free on the disk (`RECORDINGS_KEEP_FREE_GB`).
+- Once one ends, the server looks for anything it missed in the provider's catch-up.
+- Channels that are encrypted, or send their sound separately from the picture, can't be recorded.
+- Leave the `.index` file next to each recording alone: it's needed to play it.
+- Recordings aren't part of the server's backup.
+
+### Moving them to a NAS
+
+Finished recordings can move to a network share (SMB, which nearly every NAS has), and play from
+there just the same. Make a folder on the share, then in `server/.env`:
+
+```
+COMPOSE_PROFILES=nas
+NAS_HOST=192.168.1.50
+NAS_USER=recordings
+NAS_PASSWORD='the password'
+NAS_SHARE=Media
+NAS_FOLDER=Recordings
+```
+
+The NAS user needs to be able to write to the folder. Keep the single quotes round the password.
+If you also use the VPN, list both: `COMPOSE_PROFILES=vpn,nas`. Then run `docker compose up -d`.
+
+- The server's copy is deleted only once all of it is on the NAS.
+- If the NAS is off or full, recordings wait on the server, and the admin's Recordings page says
+  why. Ones already moved can't be played until it's back.
+- Don't rename or move the files on the NAS: House Tuner finds them by name.
+- If nothing moves, look in the log: `docker compose logs nas`.

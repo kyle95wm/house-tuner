@@ -66,6 +66,7 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
     val catchup by vm.catchup.collectAsStateWithLifecycle()
     val livePaused by vm.livePaused.collectAsStateWithLifecycle()
     val shifted by vm.shifted.collectAsStateWithLifecycle()
+    val rec by vm.recPlaying.collectAsStateWithLifecycle()
     var tick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) { while (true) { tick = SystemClock.elapsedRealtime(); delay(500) } }
     val nowS = run { @Suppress("UNUSED_EXPRESSION") tick; System.currentTimeMillis() / 1000 }
@@ -75,9 +76,10 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
     LaunchedEffect(Unit) { delay(30); runCatching { seek.requestFocus() } }
 
     val cu = catchup
-    val paused = if (cu != null || shifted) run { @Suppress("UNUSED_EXPRESSION") tick; vm.player.paused } else livePaused
+    val r = rec
+    val paused = if (cu != null || shifted || r != null) run { @Suppress("UNUSED_EXPRESSION") tick; vm.player.paused } else livePaused
     val sp = if (shifted) run { @Suppress("UNUSED_EXPRESSION") tick; vm.player.shiftPosition() } else null
-    val canRewind = cu != null || shifted || (ch.catchupDays > 0 && on != null)
+    val canRewind = cu != null || shifted || r != null || (ch.catchupDays > 0 && on != null)
 
     fun down(ev: androidx.compose.ui.input.key.KeyEvent, k: Key) = ev.type == KeyEventType.KeyDown && ev.key == k
 
@@ -105,6 +107,11 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
                 .padding(horizontal = 10.dp, vertical = 6.dp),
         ) {
             val (fraction, left, right) = when {
+                r != null -> {
+                    val at = vm.player.positionMs
+                    val all = vm.player.durationMs
+                    Triple((at.toFloat() / all.coerceAtLeast(1)).coerceIn(0f, 1f), mmss(at), if (all > 0) mmss(all) else "")
+                }
                 // The recording of a pause: from where it starts to live (its newest part).
                 sp != null -> Triple(
                     (sp.positionMs.toFloat() / sp.durationMs.coerceAtLeast(1)).coerceIn(0f, 1f),
@@ -123,6 +130,7 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     when {
+                        r != null -> r.title
                         cu != null -> "⟲ ${cu.title}"
                         // What was on at the moment playing, not what's on now.
                         sp != null -> sp.atMs?.let { ms -> vm.programmeTitleAt(ch, ms / 1000) } ?: ch.name
@@ -136,10 +144,11 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
                     when {
                         sp != null -> (if (paused) "❚❚ Paused · " else "") + behindLive(sp.behindMs)
                         paused -> "❚❚ Paused"
+                        r != null -> if (vm.player.recordingGrows) "Still recording" else "Recording"
                         cu != null -> "Catch-up"
                         else -> "● LIVE"
                     },
-                    color = if (cu == null && !paused) Tuner.LiveBar else Tuner.Head,
+                    color = if (cu == null && r == null && !paused) Tuner.LiveBar else Tuner.Head,
                     fontSize = 13.sp, fontWeight = FontWeight.Bold,
                 )
             }
@@ -181,8 +190,8 @@ fun TransportControls(vm: AppViewModel, ch: Channel, onExit: () -> Unit) {
                 onClick = { vm.togglePause() },
                 modifier = Modifier.focusRequester(playPause),
             )
-            TransportButton(TransportIcon.Forward, enabled = cu != null || shifted, onClick = { vm.skip(30_000) })
-            TransportButton(TransportIcon.Live, enabled = cu != null || livePaused || shifted, onClick = { vm.backToLive() }, label = "Live")
+            TransportButton(TransportIcon.Forward, enabled = cu != null || shifted || r != null, onClick = { vm.skip(30_000) })
+            TransportButton(TransportIcon.Live, enabled = cu != null || livePaused || shifted || r != null, onClick = { vm.backToLive() }, label = "Live")
         }
     }
 }

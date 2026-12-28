@@ -61,6 +61,16 @@ def test_every_guide_opens_without_signing_in_and_its_pictures_exist(admin, prov
             assert admin.get(img).status_code == 200, (slug, img)
 
 
+def test_the_recordings_guide_shows_only_where_the_server_records(admin, tmp_path, monkeypatch):
+    from app.config import get_settings
+    assert admin.get("/guides/recordings").status_code == 404 and "/guides/recordings" not in admin.get("/guides").text
+    assert "/guides/recordings" not in admin.get("/guides/watch").text
+    monkeypatch.setenv("RECORDINGS_DIR", str(tmp_path))
+    get_settings.cache_clear()
+    assert "red dot" in admin.get("/guides/recordings").text and "/guides/recordings" in admin.get("/guides").text
+    assert "/guides/recordings" in admin.get("/guides/watch").text and "/guides/recordings" in admin.get("/guides/busy").text
+
+
 def test_only_listed_guides_are_served(admin):
     for path in ("/guides/nope", "/guides/_guide", "/guides/..%2Flanding", "/guides/_macros"):
         assert admin.get(path).status_code == 404, path

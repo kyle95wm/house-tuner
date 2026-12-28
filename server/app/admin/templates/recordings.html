@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}Recordings{% endblock %}
+{% macro name(r) %}
+<strong>{{ r.title }}</strong>{% if r.subtitle %}<br><span class="small">{{ r.subtitle }}</span>{% endif %}
+<br><span class="muted small">{{ r.channel }}{% if r.asked_by %} · asked for by {{ r.asked_by }}{% endif %}</span>
+{% endmacro %}
+{% macro missing(r) %}
+{% if r.missing %}<details id="missing-{{ r.id }}"><summary class="warn-text">{{ r.missing_s|length_of }} missing</summary>
+  <span class="small">{% for a, b in r.missing %}{{ (b - a)|length_of }} at {{ a|local_time }}{{ '<br>'|safe if not loop.last }}{% endfor %}</span></details>
+  {% if r.filling %}<span class="muted small">Looking for it in catch-up</span>{% endif %}
+{% endif %}
+{% endmacro %}
+{% macro act(r, what, label, ask, kind='secondary') %}
+<form method="post" action="/admin/recordings/{{ r.id }}/{{ what }}" onsubmit="return confirm(this.dataset.ask)" data-ask="{{ ask }}">
+  <input type="hidden" name="csrf" value="{{ csrf }}"><button class="{{ kind }}">{{ label }}</button></form>
+{% endmacro %}
+{% block content %}
+<h1>Recordings</h1>
+<p class="muted small">Recorded by the server, so TVs can be off. If a channel drops out, the recording picks it up again and carries on. To record something, open <a href="/watch">Watch</a> and pick a programme in the Guide, or press Record while a channel plays.{% if space %} There's room for about {{ (space.free / 3.5e9)|round|int }} more hours.{% endif %}{% if space and space.nas %} Finished recordings are moved to the NAS.{% endif %}</p>
+{% if space and space.nas and space.nas.problem %}<p class="small">{{ space.nas.problem }}, so finished recordings stay on the server for now, and ones already on the NAS can't be played. It tries again every minute.</p>
+{% elif space and space.nas and space.nas.moving %}<p class="muted small">Moving {{ space.nas.moving }} to the NAS ({{ (space.nas.share * 100)|int }}%).</p>{% endif %}
+<div id="live-recordings" data-live>
+
+{% if recs.recording %}
+<section class="card">
+  <h2>Recording now</h2>
+  <table class="stack">
+    <tr><th>Programme</th><th>Until</th><th>So far</th><th></th></tr>
+    {% for r in recs.recording %}
+    <tr>
+      <td data-label="Programme">{{ name(r) }}</td>
+      <td data-label="Until">{{ r.end|local_time }}</td>
+      <td data-label="So far">{{ r.seconds|hours }}{% if r.problem %}<br><span class="warn-text small">{{ r.problem }}. Still trying.</span>{% endif %}{{ missing(r) }}</td>
+      <td class="actions">{% if r.can_stop %}{{ act(r, 'stop', 'Stop', 'Stop recording ' ~ r.title ~ '? What it has so far is kept.') }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Coming up</h2>
+  {% if recs.scheduled %}
+  <table class="stack">
+    <tr><th>Programme</th><th>Starts</th><th>Ends</th><th></th></tr>
+    {% for r in recs.scheduled %}
+    <tr>
+      <td data-label="Programme">{{ name(r) }}</td>
+      <td data-label="Starts">{{ (r.programme_start or r.start)|local_time }}{% if r.programme_start and r.before_min %}<br><span class="muted small">recording {{ r.before_min }} min early</span>{% endif %}</td>
+      <td data-label="Ends">{{ (r.programme_stop or r.end)|local_time }}{% if r.programme_start and r.after_min %}<br><span class="muted small">recording {{ r.after_min }} min more</span>{% endif %}</td>
+      <td class="actions">{% if r.can_stop %}{{ act(r, 'stop', 'Cancel', 'Cancel recording ' ~ r.title ~ '?') }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  <p class="muted small">Recording starts on time and ends 2 minutes after the programme, unless you choose otherwise. To change it later, choose <b>Change times</b> under Recordings in Watch. If the guide moves a programme, its recording moves with it.</p>
+  {% else %}<p class="muted">Nothing booked.</p>{% endif %}
+</section>
+
+<section class="card">
+  <h2>Recorded</h2>
+  {% if recs.done %}
+  <table class="stack">
+    <tr><th>Programme</th><th>When</th><th>Length</th><th></th></tr>
+    {% for r in recs.done %}
+    <tr>
+      <td data-label="Programme">{{ name(r) }}</td>
+      <td data-label="When">{{ (r.programme_start or r.start)|local_time }}</td>
+      <td data-label="Length">{{ r.seconds|hours }} <span class="muted small">· {{ '%.1f'|format(r.size / 1e9) }} GB</span>
+        {% if r.late_s >= 60 %}<br><span class="muted small">Began {{ r.late_s|hours }} into the programme</span>{% endif %}
+        {% if r.cut_short %}<br><span class="warn-text small">Cut short: {{ r.message }}</span>{% endif %}{{ missing(r) }}</td>
+      <td class="actions">{% if 'watch' in perms %}<a class="button secondary" href="/watch?recording={{ r.id }}">Watch</a>{% endif %}
+        {% if r.can_delete %}{{ act(r, 'delete', 'Delete', 'Delete ' ~ r.title ~ '? This can\'t be undone.', 'danger') }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% else %}<p class="muted">Nothing recorded yet.</p>{% endif %}
+</section>
+
+{% if recs.failed %}
+<section class="card">
+  <h2>Didn't record</h2>
+  <table class="stack">
+    <tr><th>Programme</th><th>When</th><th>Why</th><th></th></tr>
+    {% for r in recs.failed %}
+    <tr>
+      <td data-label="Programme">{{ name(r) }}</td>
+      <td data-label="When">{{ (r.programme_start or r.start)|local_time }}</td>
+      <td data-label="Why">{{ r.message }}</td>
+      <td class="actions">{% if r.can_delete %}{{ act(r, 'delete', 'Remove', 'Remove ' ~ r.title ~ ' from this list?') }}{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </table>
+</section>
+{% endif %}
+</div>
+{% endblock %}

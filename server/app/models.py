@@ -272,6 +272,8 @@ class Device(Base):
     priority: Mapped[int] = mapped_column(Integer, default=50)
     # Install app updates by itself (where Shizuku allows), when nothing is playing.
     auto_update: Mapped[bool] = mapped_column(Boolean, default=False)
+    # May stop anyone's recording from this TV, and delete recordings.
+    manage_recordings: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # What the TV says it can do about updates (X-Silent-Update, app 0.9.7+): "silent",
     # "shizuku", "asks_once", "needs_permission", "shizuku_stopped", "shizuku_not_allowed",
     # "asks"; "" before 0.9.7.
@@ -338,6 +340,47 @@ class ChannelLink(Base):
     b_id: Mapped[int] = mapped_column(ForeignKey("source_channels.id", ondelete="CASCADE"), index=True)
     kind: Mapped[str] = mapped_column(String(10))  # "link" | "unlink"
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Recording(Base):
+    """A recording: booked, being made, or finished (streams/recorder.py). Names are kept as
+    they were, so it survives its channel being renamed or removed. Times are epoch seconds."""
+
+    __tablename__ = "recordings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    # scheduled | recording | done | failed (nothing was recorded) | cancelled
+    state: Mapped[str] = mapped_column(String(12), default="scheduled", index=True)
+    channel_id: Mapped[int | None] = mapped_column(ForeignKey("source_channels.id", ondelete="SET NULL"), index=True)
+    channel_name: Mapped[str] = mapped_column(String(300), default="")
+    # The source it was asked for on (it may be recorded from another): who may see it.
+    source_id: Mapped[int | None] = mapped_column(ForeignKey("sources.id", ondelete="SET NULL"), index=True)
+    title: Mapped[str] = mapped_column(String(300), default="")
+    subtitle: Mapped[str] = mapped_column(String(300), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    # The programme's own times in the guide; None when recording for a set time.
+    programme_start: Mapped[int | None] = mapped_column(Integer)
+    programme_stop: Mapped[int | None] = mapped_column(Integer)
+    # When recording starts and ends, padding included.
+    start: Mapped[int] = mapped_column(Integer, index=True)
+    end: Mapped[int] = mapped_column(Integer)
+    # That padding, in seconds: how long before the programme it starts, and after it ends.
+    pad_before: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    pad_after: Mapped[int] = mapped_column(Integer, default=120, server_default="120")
+    # Who asked: their account decides which providers it may use.
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
+    asked_by: Mapped[str] = mapped_column(String(100), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    file: Mapped[str] = mapped_column(String(300), default="")  # its name in RECORDINGS_DIR
+    # The video is on the NAS, not here any more (nas.py); its index still is.
+    on_nas: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    # Catch-up has been tried for what's missing, or there's nothing to try (streams/fill.py).
+    filled: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    seconds: Mapped[int] = mapped_column(Integer, default=0)
+    gaps: Mapped[list] = mapped_column(JSON, default=list)  # missing parts: [[from, to], ...]
+    cut_short: Mapped[bool] = mapped_column(Boolean, default=False)  # ended before its end time
+    message: Mapped[str] = mapped_column(Text, default="")  # why it failed or was cut short
 
 
 class ViewingSession(Base):

@@ -722,3 +722,23 @@ def test_the_page_reports_its_first_minutes_stalls(web, started, caplog):
     assert web.post(url, json={"seconds": 12, "count": 0, "ms": 0, "longest_ms": 0}, headers=h).status_code == 200
     assert web.post("/watch/api/streams/nope/stalls", json={"seconds": 1, "count": 0, "ms": 0, "longest_ms": 0},
                     headers=h).status_code == 404
+
+
+def test_a_new_browsers_first_requests_can_come_together(web):
+    """The page asks for several things as it opens, before this browser is known."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi.testclient import TestClient
+
+    from app.models import Device
+    from app.db import session_scope
+
+    cookies = {**dict(web.cookies), "housetuner_watch": "a-brand-new-browser-1"}
+
+    def ask(path):
+        return TestClient(web.app, cookies=cookies, raise_server_exceptions=False).get(path).status_code
+
+    with ThreadPoolExecutor(6) as pool:
+        assert set(pool.map(ask, ["/watch/api/lists", "/watch/api/recordings", "/watch/api/watching"] * 4)) == {200}
+    with session_scope() as s:
+        assert s.query(Device).filter(Device.id.like("%a-brand-new-browser-1")).count() == 1

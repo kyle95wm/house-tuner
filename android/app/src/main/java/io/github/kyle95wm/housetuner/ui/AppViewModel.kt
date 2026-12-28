@@ -3,6 +3,10 @@ package io.github.kyle95wm.housetuner.ui
 import android.app.Application
 import android.content.Intent
 import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.ImageLoader
@@ -42,6 +46,10 @@ import io.github.kyle95wm.housetuner.data.WATCHING_KEY
 import io.github.kyle95wm.housetuner.data.Net
 import io.github.kyle95wm.housetuner.data.Prefs
 import io.github.kyle95wm.housetuner.data.Programme
+import io.github.kyle95wm.housetuner.data.RecordRequest
+import io.github.kyle95wm.housetuner.data.TimesRequest
+import io.github.kyle95wm.housetuner.data.Recording
+import io.github.kyle95wm.housetuner.data.Recordings
 import io.github.kyle95wm.housetuner.data.Reminder
 import io.github.kyle95wm.housetuner.data.ServerClock
 import io.github.kyle95wm.housetuner.data.json
@@ -58,6 +66,34 @@ import io.github.kyle95wm.housetuner.update.Updater
 /** Every stream of a provider is in use: who has them, and who this TV may take over. */
 /** Why playback stopped, and an optional note sent from the admin page. */
 data class Stopped(val title: String, val note: String? = null)
+
+/** A question on screen with its answers; the first has the highlight. Back is "none of these".
+ *  [times]: also how early a recording starts and how late it ends, above the answers. */
+data class Ask(val title: String, val text: String? = null, val options: List<Option>, val times: Times? = null) {
+    class Option(val label: String, val run: () -> Unit = {})
+}
+
+/** How many minutes early a recording starts (null: it has begun) and how many late it ends. */
+class Times(before: Int?, after: Int) {
+    var before by mutableStateOf(before)
+        private set
+    var after by mutableIntStateOf(after)
+        private set
+
+    fun moveBefore(by: Int) { before = before?.let { step(BEFORE, it, by) } }
+    fun moveAfter(by: Int) { after = step(AFTER, after, by) }
+
+    /** The next choice up or down from [at], staying at the ends. */
+    private fun step(choices: List<Int>, at: Int, by: Int): Int =
+        (if (by > 0) choices.firstOrNull { it > at } else choices.lastOrNull { it < at }) ?: at
+
+    companion object {
+        const val USUAL_BEFORE = 0
+        const val USUAL_AFTER = 2
+        private val BEFORE = listOf(0, 2, 5, 10, 15, 30, 60)
+        private val AFTER = listOf(0, 2, 5, 10, 15, 30, 60, 90, 120, 180, 240)
+    }
+}
 
 data class TakeoverPrompt(val channel: Channel, val listKey: String?, val full: SourceFull)
 
@@ -181,6 +217,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _catchup = MutableStateFlow<Catchup?>(null)
     /** The past programme playing, or null when live. */
     val catchup: StateFlow<Catchup?> = _catchup.asStateFlow()
+    // ---- recordings (declared here, before init {} uses them; the rest is further down)
+    private val _recordingsOn = MutableStateFlow(false)
+    /** The server records. */
+    val recordingsOn: StateFlow<Boolean> = _recordingsOn.asStateFlow()
+    private val _recordings = MutableStateFlow<Recordings?>(null)
+    val recordings: StateFlow<Recordings?> = _recordings.asStateFlow()
+    private val _recPlaying = MutableStateFlow<Recording?>(null)
+    /** The recording playing, or null. The channel ([current]) is then the one to go back to. */
+    val recPlaying: StateFlow<Recording?> = _recPlaying.asStateFlow()
+    private val _ask = MutableStateFlow<Ask?>(null)
+    val ask: StateFlow<Ask?> = _ask.asStateFlow()
+    private var placeJob: Job? = null
+    /** The tab last open in the recordings list. */
+    var recordingsTab = 0
+    /** The recording played last: the list opens on it. */
+    var lastRecording: Int? = null
+        private set
+    private var stoppedRecording: Recording? = null // stopped (nobody watching): OK carries on with it
+    private val places: MutableMap<Int, Long> =
+        runCatching { json.decodeFromString<Map<Int, Long>>(prefs.recordingPlaces) }.getOrDefault(emptyMap()).toMutableMap()
+
     private var catchupResumeMs = 0L
     private var foregroundAt = SystemClock.elapsedRealtime()
     private var autoInstallWaiting = false // an automatic update waits for playback to stop
@@ -247,7 +304,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val keep = list.filter { it.start > now - 30 * 60 && it.stop > now }
         val due = keep.firstOrNull { it.start <= now + 60 }
         if (due != null && _dueReminder.value == null) {
-            if (_current.value?.id == due.channelId) {
+            if (_current.value?.id == due.channelId && _recPlaying.value == null) {
                 showMessage("${due.title} is starting")
             } else {
                 _dueReminder.value = due
@@ -292,11 +349,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init {
         player.setCaptions(prefs.captionsOn)
         player.onCatchupEnded = { catchupEnded() }
+        player.onRecordingEnded = { recordingEnded() }
         player.onShiftEnded = { shiftGone("The recording stopped: back to live", "the recording's playlist ended") }
         player.onShiftTrimmed = { _messages.tryEmit("Paused too long: the oldest part of the recording is gone (it keeps ${maxShiftText()})") }
         player.onFatalError = { e ->
             // Time-shift: the server no longer has the recording (it ended, or restarted).
-            if (_shifted.value && player.playlistRefused(e) == 404) shiftGone("The recording is gone: back to live", "the server didn't have the recording")
+            if (_recPlaying.value != null) {
+                if (player.playlistRefused(e) == 404) recordingGone() else scheduleRetry("a player error")
+            } else if (_shifted.value && player.playlistRefused(e) == 404) shiftGone("The recording is gone: back to live", "the server didn't have the recording")
             else if (gameTry?.started != true || !nextGameChannel("a player error"))
                 scheduleRetry(if (e.message == "stream ended") "the stream kept ending" else "a player error")
         }
@@ -353,6 +413,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         retryJob?.cancel()
         tuneJob?.cancel()
         pauseJob?.cancel()
+        leaveRecording()
+        _ask.value = null
         player.stop()
         releaseLease()
         closeSecond()
@@ -590,7 +652,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             _second.value?.let { player2.setNightMode(nightModeFor(it.id)) }
             // Channels can appear after start-up (e.g. the first source was just added).
-            if (foreground && _current.value == null) startupChannel()?.let { tune(it, null, countZap = false, why = "first channels arrived") }
+            if (foreground && _current.value == null && _recPlaying.value == null) startupChannel()?.let { tune(it, null, countZap = false, why = "first channels arrived") }
         } catch (e: ApiException) {
             if (e.code == 401) unpair() else _messages.tryEmit("Couldn't update the channel list (${e.message})")
         } catch (e: CancellationException) {
@@ -684,6 +746,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 first = false
                 runCatching { api.lineupVersion() }.onSuccess { v ->
                     _secondOffered.value = v.secondPicture
+                    _recordingsOn.value = v.recordings
+                    if (v.recordings) loadRecordings() else _recordings.value = null
                     if (v.version != _index.value?.lineup?.version) refreshLineup()
                     if (v.offerUpdate) checkForUpdate(offered = true)
                 }
@@ -707,6 +771,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         gridCache.clear()
         cache.clear()
         closeSecond()
+        leaveRecording()
+        _ask.value = null
+        _recordings.value = null
+        _recordingsOn.value = false
         player.stop()
         _current.value = null
         _index.value = null
@@ -873,6 +941,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Skip by [deltaMs]: within catch-up or the recording of a pause; on live, back means catch-up from that moment. */
     fun skip(deltaMs: Long) {
+        if (_recPlaying.value != null) { skipInRecording(deltaMs); return }
         if (_shifted.value) { skipInShift(deltaMs); return }
         val cu = _catchup.value
         if (cu != null) {
@@ -903,7 +972,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePause() {
         // Catch-up and the recording of a pause are files: they just pause (the server keeps
         // recording meanwhile).
-        if (_catchup.value != null || _shifted.value) { player.togglePause(); return }
+        if (_catchup.value != null || _shifted.value || _recPlaying.value != null) { player.togglePause(); return }
         val ch = _current.value ?: return
         val now = ServerClock.nowS()
         if (!_livePaused.value) {
@@ -1082,9 +1151,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Leave catch-up or the recording of a pause: back to the channel live. */
+    /** Leave catch-up, a recording or the recording of a pause: back to the channel live. */
     fun backToLive() {
-        val ch = _current.value ?: return
+        val ch = _current.value ?: run { if (_recPlaying.value != null) { leaveRecording(); player.stop() }; return }
         tune(ch, _listKey.value, why = "back to live")
     }
 
@@ -1116,6 +1185,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val beforeCatchup = _catchup.value
         val beforeLivePaused = _livePaused.value
         val beforeShifted = _shifted.value
+        val beforeRecording = _recPlaying.value
+        leaveRecording()
+        stoppedRecording = null
         // Paused stays paused across a quiet re-tune (a retry, a lost slot): live or catch-up.
         val pause = keepPause && (_livePaused.value || (_catchup.value != null && player.paused))
         _listKey.value = key
@@ -1148,6 +1220,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _livePaused.value = beforeLivePaused
             // The recording still plays where it was, on the old lease (which the server kept).
             _shifted.value = beforeShifted
+            _recPlaying.value = beforeRecording
+            if (beforeRecording != null) keepPlaces()
             player.showPlayingAudio()
         }
 
@@ -1319,6 +1393,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         retryJob?.cancel()
         heartbeatJob?.cancel()
         pauseJob?.cancel()
+        stoppedRecording = _recPlaying.value
+        leaveRecording()
         player.stop()
         if (release) releaseLease() else leaseId = null
         _shifted.value = false
@@ -1329,6 +1405,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** OK on the "stopped" screen: watch the same channel again. */
     fun resume() {
+        stoppedRecording?.let { playRecording(it); return }
         _current.value?.let { tune(it, _listKey.value, why = "OK on the stopped screen") }
     }
 
@@ -1342,7 +1419,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelTakeover() {
         val p = _takeover.value ?: return
         _takeover.value = null
-        if (leaseId == null) _stopped.value = Stopped("Every ${p.full.source} stream is in use")
+        if (leaseId == null && _recPlaying.value == null) _stopped.value = Stopped("Every ${p.full.source} stream is in use")
     }
 
     // ---- nobody watching? ------------------------------------------------------------
@@ -1699,7 +1776,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * for a while) comes back by itself. The network coming back retries at once.
      */
     private fun scheduleRetry(after: String) {
-        if (_current.value == null || !foreground) return
+        if ((_current.value == null && _recPlaying.value == null) || !foreground) return
         val wait = if (retries < 3) 1_000L shl retries else 30_000L
         if (retries == 3) EventLog.add("3 quick retries failed ($after): trying every 30 s")
         retries++
@@ -1715,6 +1792,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * For retries and a slot lost on the server, not for the viewer's own channel changes.
      */
     private fun retuneCurrent(why: String) {
+        _recPlaying.value?.let { reopenRecording(it, why); return }
         val ch = _current.value ?: return
         if (_shifted.value) {
             // The same lease still holds the recording: reopen it where it was.
@@ -1770,7 +1848,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val next = if (i < 0) list.channels.first() else list.channels[(i + delta).mod(list.channels.size)]
         // A one-channel list: Up/Down would only restart what's playing. From catch-up it
         // still goes back to live, and from the error or stopped screen it tries again.
-        if (next.id == cur.id && _catchup.value == null && !_shifted.value && !inError() && _stopped.value == null) return
+        if (next.id == cur.id && _catchup.value == null && !_shifted.value && _recPlaying.value == null && !inError() && _stopped.value == null) return
         tune(next, list.key)
     }
 
@@ -1803,6 +1881,328 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectAudio(id: String) = player.selectAudio(id)
+
+    // ---- recordings ------------------------------------------------------------
+    // The server records, so nothing here has to stay on. Who may do what is up to the server:
+    // each recording says what this TV may do with it.
+
+    suspend fun loadRecordings() {
+        try {
+            _recordings.value = api.recordings()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Keep what we had; the next look tries again.
+        }
+    }
+
+    /** The list opened from a menu: on All, from the top. */
+    fun openRecordings() {
+        recordingsTab = 0
+        lastRecording = null
+    }
+
+    fun dismissAsk() { _ask.value = null }
+
+    fun answer(o: Ask.Option) {
+        _ask.value = null
+        o.run()
+    }
+
+    /** OK on a programme still to come: record it or be reminded (only reminded, where the
+     *  server doesn't record). */
+    fun askAboutProgramme(ch: Channel, p: Programme) {
+        if (!_recordingsOn.value) { toggleReminder(ch, p); return }
+        val rec = _recordings.value?.of(ch.id, p)
+        _ask.value = Ask(
+            p.title,
+            listOfNotNull(
+                "${dayAndTime(p.start)} on ${ch.name}",
+                rec?.let { "It will be recorded" + if (it.askedBy.isNotBlank()) ", asked for by ${it.askedBy}." else "." },
+            ).joinToString("\n"),
+            buildList {
+                if (rec == null) add(Ask.Option("● Record") { record(ch, p) })
+                else {
+                    if (rec.canChange) add(Ask.Option("Change times") { askToChangeTimes(rec) })
+                    if (rec.canStop) add(Ask.Option("Cancel recording") { stopRecording(rec) })
+                }
+                add(Ask.Option(if (hasReminder(ch.id, p.start)) "Cancel the reminder" else "🔔 Remind me") { toggleReminder(ch, p) })
+                add(Ask.Option("Close"))
+            },
+        )
+    }
+
+    /** Record from the OK menu: what's on, or for how long; or stop it. */
+    fun askToRecord(ch: Channel) {
+        viewModelScope.launch {
+            withTimeoutOrNull(1_500) { loadRecordings() } // another TV may have asked for it
+            val now = ServerClock.nowS()
+            val rec = _recordings.value?.now(ch.id, now)
+            val on = nowNext.data.value[ch.id]?.firstOrNull { it.isOn(now) }
+            _ask.value = if (rec != null) Ask(
+                "Recording ${rec.title}",
+                "Until ${clock(rec.end)} on ${ch.name}" + if (rec.canStop) "" else "\n${askedFor(rec)}",
+                buildList {
+                    if (rec.canStop) add(Ask.Option("Stop recording") { stopRecording(rec) })
+                    if (rec.canChange) add(Ask.Option("Change when it ends") { askToChangeTimes(rec) })
+                    add(Ask.Option(if (rec.canStop) "Keep recording" else "Close"))
+                },
+            ) else Ask(
+                "Record ${ch.name}",
+                "You can change channel or turn the TV off: the server records it.",
+                buildList {
+                    if (on != null) add(Ask.Option("${on.title}, until ${clock(on.stop)}") { record(ch, on) })
+                    for ((label, minutes) in listOf("30 minutes" to 30, "1 hour" to 60, "2 hours" to 120, "3 hours" to 180)) {
+                        add(Ask.Option(label) { book(ch.name, RecordRequest(ch.id, minutes = minutes)) })
+                    }
+                    add(Ask.Option("Close"))
+                },
+            )
+        }
+    }
+
+    /** Record [p]: first how early and how late, with the usual already there. */
+    fun record(ch: Channel, p: Programme) {
+        val begun = p.start <= ServerClock.nowS()
+        val times = Times(if (begun) null else Times.USUAL_BEFORE, Times.USUAL_AFTER)
+        _ask.value = Ask(
+            "Record ${p.title}?",
+            (if (begun) "On now, until ${clock(p.stop)}" else "${dayAndTime(p.start)} – ${clock(p.stop)}") + " on ${ch.name}.\n" +
+                "Programmes don't always keep to the guide's times.",
+            listOf(
+                Ask.Option("● Record") {
+                    book(p.title, RecordRequest(ch.id, programmeStart = p.start, beforeMin = times.before, afterMin = times.after))
+                },
+                Ask.Option("Don't record"),
+            ),
+            times,
+        )
+    }
+
+    /** Start [r] more or less early and end it more or less late: only its end, once it has begun. */
+    private fun askToChangeTimes(r: Recording) {
+        val from = r.programmeStart ?: return
+        val times = Times(if (r.state == "scheduled") r.beforeMin else null, r.afterMin)
+        _ask.value = Ask(
+            "Change times", "${r.title}, ${dayAndTime(from)} – ${clock(r.programmeStop ?: r.end)}",
+            listOf(
+                Ask.Option("Save") { changeTimes(r, TimesRequest(times.before ?: r.beforeMin, times.after)) },
+                Ask.Option("Leave it as it is"),
+            ),
+            times,
+        )
+    }
+
+    private fun changeTimes(r: Recording, to: TimesRequest) {
+        viewModelScope.launch {
+            serverAction("Couldn't change it", onApi = { e ->
+                if (e.reason != "clash") false
+                else {
+                    _ask.value = Ask("Record for longer?", said(e), listOf(
+                        Ask.Option("Change it anyway") { changeTimes(r, to.copy(anyway = true)) }, Ask.Option("Leave it as it is"),
+                    ))
+                    true
+                }
+            }) {
+                val now = api.changeTimes(r.id, to)
+                _messages.tryEmit("${now.title} records from ${clock(now.start)} until ${clock(now.end)}")
+            }
+            loadRecordings()
+        }
+    }
+
+    private fun book(what: String, r: RecordRequest) {
+        viewModelScope.launch {
+            serverAction("Couldn't record $what", onApi = { e ->
+                if (e.reason != "clash") false
+                else {
+                    _ask.value = Ask("Record this too?", said(e), listOf(
+                        Ask.Option("Record anyway") { book(what, r.copy(anyway = true)) }, Ask.Option("Don't record"),
+                    ))
+                    true
+                }
+            }) {
+                val rec = api.record(r)
+                EventLog.add("Recording asked for: ${rec.title} on ${rec.channel}")
+                _messages.tryEmit(
+                    if (rec.start > ServerClock.nowS() + 30) "${rec.title} will be recorded"
+                    else "Recording ${rec.title} until ${clock(rec.end)}"
+                )
+            }
+            loadRecordings()
+        }
+    }
+
+    private fun stopRecording(r: Recording) {
+        viewModelScope.launch {
+            serverAction("Couldn't stop it") {
+                api.stopRecording(r.id)
+                _messages.tryEmit(if (r.state == "scheduled") "Recording cancelled: ${r.title}" else "Stopped recording ${r.title}")
+            }
+            loadRecordings()
+        }
+    }
+
+    private fun deleteRecording(r: Recording) {
+        viewModelScope.launch {
+            serverAction("Couldn't delete it") {
+                api.deleteRecording(r.id)
+                forgetPlace(r.id)
+                _messages.tryEmit("Deleted ${r.title}")
+            }
+            loadRecordings()
+        }
+    }
+
+    private fun said(e: ApiException) = e.detail?.get("message")?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+
+    /** Runs [block], saying what went wrong. [onApi]: true if it dealt with the server's answer. */
+    private suspend fun serverAction(failure: String, onApi: (ApiException) -> Boolean = { false }, block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ApiException) {
+            if (e.code == 401) unpair()
+            else if (!onApi(e)) _messages.tryEmit(said(e) ?: "$failure (${e.message})")
+        } catch (_: Exception) {
+            _messages.tryEmit("$failure: can't reach the House Tuner server")
+        }
+    }
+
+    private fun askedFor(r: Recording) =
+        "${r.askedBy.ifBlank { "Someone else" }} asked for this one, so it can't be stopped from this TV."
+
+    /** OK on a recording in the list: what can be done with it. */
+    fun askAboutRecording(r: Recording) {
+        val at = placeOf(r)
+        val live = r.state == "recording"
+        _ask.value = Ask(
+            r.title,
+            when {
+                r.active && !r.canStop -> askedFor(r)
+                live && !r.playable -> "It has only just begun."
+                else -> null
+            },
+            buildList {
+                if (r.playable) {
+                    if (at > 0) add(Ask.Option("▶ Continue from ${mmss(at)}") { playRecording(r) })
+                    add(Ask.Option(if (at > 0) "Play from the start" else "▶ Play") { playRecording(r, fromStart = true) })
+                }
+                if (r.canChange) add(Ask.Option(if (live) "Change when it ends" else "Change times") { askToChangeTimes(r) })
+                if (r.canStop) add(Ask.Option(if (live) "Stop recording" else "Cancel recording") {
+                    if (live) _ask.value = Ask("Stop recording ${r.title}?", "What it has so far is kept.", listOf(
+                        Ask.Option("Stop recording") { stopRecording(r) }, Ask.Option("Keep recording"),
+                    )) else stopRecording(r)
+                })
+                if (r.canDelete) add(Ask.Option(if (r.state == "failed") "Remove from the list" else "Delete") {
+                    if (r.state == "failed") deleteRecording(r)
+                    else _ask.value = Ask("Delete ${r.title}?", "It goes for everyone, and can't be brought back.", listOf(
+                        Ask.Option("Keep it"), Ask.Option("Delete") { deleteRecording(r) },
+                    ))
+                })
+                add(Ask.Option("Close"))
+            },
+        )
+    }
+
+    // -- playing one
+
+    /** Where [r] was left on this TV, in ms (0: at its start). */
+    fun placeOf(r: Recording): Long = places[r.id] ?: 0
+
+    /** Play [r] from where it was left. It uses no provider's stream, so this TV's is let go. */
+    fun playRecording(r: Recording, fromStart: Boolean = false) {
+        if (!foreground) return
+        endGameTry()
+        closeSecond()
+        leaveRecording()
+        if (fromStart) forgetPlace(r.id)
+        for (job in listOf(tuneJob, retryJob, heartbeatJob, pauseJob)) job?.cancel()
+        _catchup.value = null
+        catchupResumeMs = 0
+        _livePaused.value = false
+        _shifted.value = false
+        shiftLeaseId = null
+        shiftUrl = null
+        _tuneError.value = null
+        _serverUnreachable.value = false
+        _stopped.value = null
+        stoppedRecording = null
+        _takeover.value = null
+        retries = 0
+        EventLog.add("Playing the recording ${r.title} from ${mmss(placeOf(r))}")
+        _recPlaying.value = r
+        lastRecording = r.id
+        player.playRecording(api.recordingUrl(r.id), placeOf(r), night = r.channelId?.let { nightModeFor(it) })
+        releaseLease()
+        keepPlaces()
+        _showVideo.tryEmit(Unit)
+    }
+
+    /** Remember where it is every so often, in case the TV is switched off at the wall. */
+    private fun keepPlaces() {
+        placeJob?.cancel()
+        placeJob = viewModelScope.launch { while (true) { delay(10_000); keepPlace() } }
+    }
+
+    private fun keepPlace() {
+        val r = _recPlaying.value ?: return
+        if (!player.recording) return
+        val at = player.positionMs
+        val all = player.durationMs
+        // Barely begun, or as good as over: next time from the start.
+        if (at < 30_000 || (!player.recordingGrows && all > 0 && at > all - 60_000)) forgetPlace(r.id)
+        else { places[r.id] = at; savePlaces() }
+    }
+
+    private fun forgetPlace(id: Int) { if (places.remove(id) != null) savePlaces() }
+
+    private fun savePlaces() {
+        // Recordings come and go: only the newest 200 are worth remembering.
+        while (places.size > 200) places.remove(places.keys.min())
+        prefs.recordingPlaces = json.encodeToString(places.toMap())
+    }
+
+    /** Something else is about to play (or nothing): keep the place. */
+    private fun leaveRecording() {
+        keepPlace()
+        placeJob?.cancel()
+        _recPlaying.value = null
+    }
+
+    private fun recordingEnded() {
+        val r = _recPlaying.value ?: return
+        placeJob?.cancel()
+        forgetPlace(r.id)
+        _recPlaying.value = null
+        _messages.tryEmit("End of ${r.title}: back to live")
+        if (_current.value != null) backToLive() else player.stop()
+    }
+
+    private fun recordingGone() {
+        _messages.tryEmit(
+            if (api.onBackup) "The main server isn't answering, so recordings can't play: back to live"
+            else "That recording isn't there any more: back to live"
+        )
+        backToLive()
+    }
+
+    /** After a player error or the network coming back: where it was. */
+    private fun reopenRecording(r: Recording, why: String) {
+        EventLog.add("Reopening the recording: $why")
+        val at = player.positionMs
+        val paused = player.paused
+        player.playRecording(api.recordingUrl(r.id), at, night = r.channelId?.let { nightModeFor(it) })
+        if (paused) player.setPaused(true)
+    }
+
+    private fun skipInRecording(deltaMs: Long) {
+        val all = player.durationMs
+        if (deltaMs > 0 && player.recordingGrows && all > 0 && player.positionMs + deltaMs > all - 10_000) {
+            _messages.tryEmit("That's all there is so far: it's still recording")
+        } else player.seekBy(deltaMs)
+    }
 
     // ---- favourites ------------------------------------------------------------
 

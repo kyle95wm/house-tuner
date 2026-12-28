@@ -20,5 +20,10 @@
 <h2>“Another app or device is using this account”</h2>
 <p>Something outside House Tuner is using the provider (another app, or someone away from home). Try again later, or ask whoever looks after House Tuner.</p>
 
+{% if recordings_on %}
+<h2>When it's a recording</h2>
+<p>A recording uses a stream too, and shows in the list as <em>Recording: …</em>. If you take over its stream, it carries on from another provider when one has a stream free. If not, it ends there and keeps what it has so far. See <a href="/guides/recordings">Recording programmes</a>.</p>
+{% endif %}
+
 <div class="tip"><strong>Be kind:</strong> before you take over, check who's watching. It might be the big match in the living room.</div>
 {% endblock %}

@@ -29,7 +29,7 @@ from ..streams.tv_events import tv_events
 from ..epg import ingest as epg_ingest
 from ..epg import store as epg_store
 from ..streams.proxy import hub
-from .. import links, nightmode, sports, stats
+from .. import links, nightmode, recordings, sports, stats
 from ..expiry import account_warning
 from .. import users as accounts
 from ..auth import (
@@ -82,8 +82,8 @@ from ..models import (
 )
 from ..sources import plex, pluto
 from ..sources.refresh import refresh_source
-from ..streams import reconcile, timeshift
-from ..streams.slots import slots
+from ..streams import reconcile, recorder, timeshift
+from ..streams.slots import FILLING, is_recording, slots
 from ..sources.xtream import normalise_base_url
 from ..useragents import PRESETS
 
@@ -153,6 +153,8 @@ def _hours(seconds: float) -> str:
 
 
 templates.env.filters["hours"] = _hours
+# How much of a recording is missing: '40 s', '2 min'.
+templates.env.filters["length_of"] = lambda seconds: f"{int(seconds)} s" if seconds < 90 else _hours(seconds + 30)
 # For '25 min left': part of a minute counts as one, so it never says 0.
 templates.env.filters["minutes_up"] = lambda seconds: _hours(seconds + 59)
 
@@ -209,6 +211,7 @@ def render(request: Request, name: str, **ctx) -> HTMLResponse:
             ctx["own_lists"] = has_own_lists(s, me.id)
     ctx["csrf"] = csrf_token(request)
     ctx["vpn_configured"] = vpn.configured()
+    ctx["recordings_on"] = recordings.on()
     ctx["vpn2_configured"] = vpn.configured(2)
     ctx["flashes"] = request.session.pop("flash", [])
     ctx["nav"] = name.split(".")[0].split("_")[0]
@@ -500,6 +503,9 @@ async def vpn_reconnect(request: Request):
 async def stream_stop(request: Request, lease_id: str):
     form = await form_data(request)
     lease = next((x for x in slots.active() if x.id == lease_id), None)
+    if lease is not None and is_recording(lease.device_id) and not lease.device_id.startswith(FILLING):  # someone's recording: the Recordings page's rules
+        rec_id = int(lease.device_id.removeprefix(recorder.RECORDING))
+        return _stop_recording(request, rec_id, "/admin")
     if slots.stop(lease_id, message=str(form.get("message", ""))):
         what = f"Stopped {lease.device_name}'s stream ({lease.channel_name})" if lease else "Stream stopped"
         if lease and lease.device_id.startswith("app-"):  # another app (other_apps.py)
@@ -1080,6 +1086,56 @@ def viewing(request: Request, days: int = 30):
     return render(request, "viewing.html", st=data, playing=slots.active())
 
 
+# ---- recordings --------------------------------------------------------------
+
+
+@router.get("/recordings", dependencies=needs("watch", "recordings"))
+def recordings_page(request: Request):
+    if not recordings.on():
+        return back("/admin")
+    with session_scope() as s:
+        recs = recordings.listing(s, current_user(request))
+    return render(request, "recordings.html", recs=recs, space=recordings.space())
+
+
+def _stop_recording(request: Request, rec_id: int, then: str) -> RedirectResponse:
+    me = current_user(request)
+    with session_scope() as s:
+        r = recordings.get(s, me, rec_id)
+        ok = r is not None and recordings.may_stop(me, r)
+        title, booked = (r.title, r.state == "scheduled") if r is not None else ("", False)
+        gone = r is None or r.state not in recordings.ACTIVE
+    if gone:
+        flash(request, "That recording had already ended.", "error")
+    elif not ok:
+        flash(request, "Only whoever asked for that recording can stop it, or someone with the Recordings permission.", "error")
+    else:
+        recorder.stop(rec_id, by=me.display)
+        flash(request, f"{title} won't be recorded." if booked else f"Stopped recording {title}. What it has so far is kept.")
+    return back(then)
+
+
+@router.post("/recordings/{rec_id}/stop", dependencies=needs("watch", "recordings"))
+async def recording_stop(request: Request, rec_id: int):
+    await form_data(request)
+    return _stop_recording(request, rec_id, "/admin/recordings")
+
+
+@router.post("/recordings/{rec_id}/delete", dependencies=needs("recordings"))
+async def recording_delete(request: Request, rec_id: int):
+    await form_data(request)
+    me = current_user(request)
+    with session_scope() as s:
+        r = recordings.get(s, me, rec_id)
+        title = r.title if r is not None else ""
+        done = r is not None and recordings.may_delete(me, r) and recordings.delete(s, r)
+    if done:
+        flash(request, f"Deleted {title}.")
+    else:
+        flash(request, "That recording couldn't be deleted.", "error")
+    return back("/admin/recordings")
+
+
 # ---- favourites --------------------------------------------------------------
 
 
@@ -1410,6 +1466,9 @@ async def device_update(request: Request, device_id: str):
             d.name = name or d.name
             d.priority = max(0, min(100, as_int(form.get("priority"), d.priority)))
             d.auto_update = as_bool(form.get("auto_update"))
+            # Only from a page that showed the box, and by someone who may delete them too.
+            if "recordings_box" in form and accounts.can(current_user(request), "recordings"):
+                d.manage_recordings = as_bool(form.get("manage_recordings"))
             note = ""
             if "user_id" in form and d.model != WEB_BROWSER:  # a browser follows its signed-in account
                 uid = as_int(form.get("user_id")) or None

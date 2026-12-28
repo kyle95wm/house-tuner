@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     app_releases_repo: str = ""
     # TheSportsDB's key, for the sports calendar (see fixtures.py). Empty: never contacted.
     sportsdb_key: str = ""
+    # Where recordings go (streams/recorder.py). Empty: this server doesn't record.
+    recordings_dir: str = ""
+    # Gigabytes always left free on that disk: a recording ends rather than go below it.
+    recordings_keep_free_gb: int = 100
+    # Where finished ones are moved to: rclone's remote control, and the folder as rclone
+    # names it (see nas.py). Empty: they stay in recordings_dir.
+    nas_url: str = ""
+    nas_path: str = ""
     # The demo (demo/start.sh): made-up channels and TVs. The admin pages say so, and the
     # sign-in page gives the demo's logins.
     demo: bool = False

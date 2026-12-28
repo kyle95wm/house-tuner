@@ -36,7 +36,7 @@ import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
 
-enum class HudIcon { Guide, Search, Sports, Captions, Audio, Favourite, Previous, TwoPictures, Info, Update }
+enum class HudIcon { Guide, Search, Sports, Captions, Audio, Favourite, Previous, TwoPictures, Record, Recordings, Info, Update }
 
 /**
  * A round icon button for the player HUD. Its name (with any state, like "Captions on")
@@ -173,6 +173,19 @@ private fun DrawScope.drawHudIcon(icon: HudIcon, c: Color, active: Boolean) {
             drawRoundRect(c, Offset(sw / 2, h * 0.28f), sz, CornerRadius(w * 0.06f), style = line)
             if (active) drawRoundRect(c, Offset(w * 0.56f - sw / 2, h * 0.28f), sz, CornerRadius(w * 0.06f))
             else drawRoundRect(c, Offset(w * 0.56f - sw / 2, h * 0.28f), sz, CornerRadius(w * 0.06f), style = line)
+        }
+        HudIcon.Record -> {
+            // The red dot in a ring; filled right up while it's recording.
+            val dot = if (c == Tuner.Navy) c else Tuner.LiveBar
+            drawCircle(c, radius = w * 0.42f, style = line)
+            drawCircle(dot, radius = w * if (active) 0.42f else 0.22f)
+        }
+        HudIcon.Recordings -> {
+            // A shelf of recordings: a play triangle with lines beside it.
+            drawPath(Path().apply { moveTo(w * 0.06f, h * 0.2f); lineTo(w * 0.44f, h * 0.44f); lineTo(w * 0.06f, h * 0.68f); close() }, c)
+            drawLine(c, Offset(w * 0.56f, h * 0.28f), Offset(w * 0.94f, h * 0.28f), sw, StrokeCap.Round)
+            drawLine(c, Offset(w * 0.56f, h * 0.56f), Offset(w * 0.94f, h * 0.56f), sw, StrokeCap.Round)
+            drawLine(c, Offset(w * 0.08f, h * 0.84f), Offset(w * 0.94f, h * 0.84f), sw, StrokeCap.Round)
         }
         HudIcon.Info -> {
             drawCircle(c, radius = w * 0.44f, style = line)

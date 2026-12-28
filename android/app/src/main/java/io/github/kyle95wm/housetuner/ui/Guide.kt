@@ -91,6 +91,7 @@ private data class FolderRow(val folderId: Int, val title: String, val lists: In
 private data class ListItemRow(val i: Int, val inFolder: Boolean, override val key: String) : PickerRow
 private data class FilterRow(val label: String, val spaced: Boolean, override val key: String = "provider-filter") : PickerRow
 private data object SportsRow : PickerRow { override val key = "sports" }
+private data object RecordingsRow : PickerRow { override val key = "recordings" }
 
 @Composable
 internal fun GroupList(
@@ -103,6 +104,8 @@ internal fun GroupList(
     onFocusList: (String) -> Unit = {},
     /** A Sports row at the top, opening the sports hub. */
     onSports: (() -> Unit)? = null,
+    /** ...and one for the recordings (null: the server doesn't record). */
+    onRecordings: (() -> Unit)? = null,
     onSelect: (String) -> Unit,
 ) {
     // With more than one provider, a row at the top picks which provider's lists show.
@@ -126,9 +129,10 @@ internal fun GroupList(
     var open by remember(index.lineup) {
         mutableStateOf(setOfNotNull(lists.firstOrNull { it.key == selectedKey }?.folder?.id))
     }
-    val rows: List<PickerRow> = remember(lists, open) {
+    val rows: List<PickerRow> = remember(lists, open, onRecordings != null) {
         buildList {
             if (onSports != null) add(SportsRow)
+            if (onRecordings != null) add(RecordingsRow)
             // The provider filter sits just before the first provider's lists.
             val firstProviderList = lists.indexOfFirst { it.favGroup == null && (it.key.startsWith("all:") || it.key.startsWith("cat:")) }
             lists.forEachIndexed { i, l ->
@@ -213,6 +217,12 @@ internal fun GroupList(
                         OneLine("Sports: games on now and coming up", scroll = LocalContentColor.current == Tuner.Navy,
                             fontSize = 17.sp, modifier = Modifier.weight(1f))
                     }
+                    is RecordingsRow -> ListRow(
+                        onClick = { onRecordings?.invoke() },
+                        height = rowHeight,
+                        modifier = (if (row.key == jumpKey) Modifier.focusRequester(jumpFocus) else Modifier)
+                            .onFocusChanged { if (it.isFocused) focusedKey = row.key },
+                    ) { Text("Recordings", fontSize = 17.sp) }
                     is FilterRow -> ListRow(
                         // OK steps through the providers.
                         onClick = { vm.nextProviderFilter() },
@@ -420,6 +430,7 @@ fun ChannelDrawer(
     /** OK held: choose lists for these channels (the one held, or the ones ticked). */
     onLists: (List<Channel>) -> Unit,
     onSports: () -> Unit,
+    onRecordings: (() -> Unit)?,
     onClose: () -> Unit,
     /** Several channels being picked, by id (null: not picking). OK then ticks a channel. */
     picked: Set<Int>? = null,
@@ -469,7 +480,7 @@ fun ChannelDrawer(
                     PanelHeading("Groups", if (inChannels) "◀ Groups" else "▶ channels · ◀ top of provider")
                     GroupList(
                         vm, index, key, rowHeight = 50, leftJumps = true, refocus = refocusGroups,
-                        onFocusList = { focusedGroup = it }, onSports = onSports,
+                        onFocusList = { focusedGroup = it }, onSports = onSports, onRecordings = onRecordings,
                     ) { focusedGroup = it; enterChannels() }
                 }
                 Spacer(Modifier.width(20.dp))

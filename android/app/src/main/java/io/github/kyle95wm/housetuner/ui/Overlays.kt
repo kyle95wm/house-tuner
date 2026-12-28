@@ -167,11 +167,18 @@ fun HudButtons(
     secondOpen: Boolean? = null,
     onSecond: () -> Unit = {},
     onShowRecent: (Boolean) -> Unit,
+    /** The server records: record this channel (or stop), and the list of recordings. */
+    onRecord: () -> Unit = {},
+    onRecordings: () -> Unit = {},
     showTransport: Boolean = false,
     onShowTransport: (Boolean) -> Unit = {},
 ) {
     BackHandler(onBack = onClose)
     val current by vm.current.collectAsStateWithLifecycle()
+    // While a recording plays, the buttons about the channel would be about something not on screen.
+    val playingRecording = vm.recPlaying.collectAsStateWithLifecycle().value != null
+    val canRecord by vm.recordingsOn.collectAsStateWithLifecycle()
+    val recordings by vm.recordings.collectAsStateWithLifecycle()
     val first = remember { FocusRequester() }
     val firstRecent = remember { FocusRequester() }
     // Recent channels stay hidden until Down; then they're all the HUD shows (the banner
@@ -221,7 +228,12 @@ fun HudButtons(
             )
             // Only when this channel actually carries more than one audio track.
             if (audioTrackCount > 1) HudIconButton(HudIcon.Audio, "Audio ($audioTrackCount tracks)", onAudio)
-            HudIconButton(
+            if (canRecord && !playingRecording) {
+                val rec = current?.let { recordings?.now(it.id, nowS) }
+                HudIconButton(HudIcon.Record, if (rec != null) "Recording until ${clock(rec.end)} · OK to stop" else "Record", onRecord, active = rec != null)
+            }
+            if (canRecord) HudIconButton(HudIcon.Recordings, "Recordings", onRecordings)
+            if (!playingRecording) HudIconButton(
                 HudIcon.Favourite,
                 when {
                     favouriteIn.isEmpty() -> "Add to favourites · hold OK for groups"
@@ -232,14 +244,14 @@ fun HudButtons(
                 active = favouriteIn.isNotEmpty(),
                 onLongClick = onFavouriteGroups,
             )
-            HudIconButton(HudIcon.Previous, "Previous channel", onPrevious)
+            if (!playingRecording) HudIconButton(HudIcon.Previous, "Previous channel", onPrevious)
             if (secondOpen != null) HudIconButton(
                 HudIcon.TwoPictures,
                 if (secondOpen) "Close the second picture" else "Second picture: two channels at once",
                 onSecond,
                 active = secondOpen,
             )
-            HudIconButton(HudIcon.Info, "Info", onInfo)
+            if (!playingRecording) HudIconButton(HudIcon.Info, "Info", onInfo)
             if (updateAvailable) HudIconButton(HudIcon.Update, "Update available", onUpdate, badge = true)
             if (recent.isNotEmpty()) Text("▼ Recent", color = Tuner.Muted, fontSize = 14.sp, modifier = Modifier.padding(start = 6.dp))
         }
@@ -744,6 +756,8 @@ fun FavouritesOverlay(
     onManage: () -> Unit,
     onBack: () -> Unit,
     onDone: () -> Unit,
+    /** Record the programme highlighted in the guide: what the row says, and doing it. */
+    record: Pair<String, () -> Unit>? = null,
 ) {
     BackHandler(onBack = onBack)
     val groups = index.favGroupsFor(channels)
@@ -756,9 +770,19 @@ fun FavouritesOverlay(
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { delay(30); runCatching { first.requestFocus() } }
     // Up from the first row goes round to Done, and Down from Done to the first row.
-    val firstRow = Modifier.focusRequester(first).wrapUp { runCatching { done.requestFocus() } }
+    // (Up from it goes to the Record row instead, when there is one, and round from there.)
+    val goRound = Modifier.wrapUp { runCatching { done.requestFocus() } }
+    val firstRow = if (record == null) Modifier.focusRequester(first).then(goRound) else Modifier.focusRequester(first)
     SidePanel(640) {
         Column(Modifier.fillMaxSize().padding(40.dp)) {
+            if (record != null) {
+                ListRow(onClick = record.second, modifier = goRound) {
+                    RecordDot(if (LocalContentColor.current == Tuner.Navy) Tuner.Navy else Tuner.LiveBar, 14)
+                    Spacer(Modifier.width(22.dp))
+                    OneLine(record.first, scroll = LocalContentColor.current == Tuner.Navy, fontSize = 18.sp)
+                }
+                Spacer(Modifier.height(14.dp))
+            }
             Title("Favourites")
             Spacer(Modifier.height(6.dp))
             Text(channels.singleOrNull()?.name ?: "${channelCount(channels.size)}: ${channels.joinToString(", ") { it.name }}",

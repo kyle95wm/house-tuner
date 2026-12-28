@@ -64,6 +64,7 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import io.github.kyle95wm.housetuner.data.Channel
 import io.github.kyle95wm.housetuner.data.FavGroup
+import io.github.kyle95wm.housetuner.data.Programme
 
 /** What is drawn over the video. The video itself never stops for these. */
 sealed interface Overlay {
@@ -73,13 +74,14 @@ sealed interface Overlay {
     data object Hud : Overlay
     data object Search : Overlay
     data object Sports : Overlay
+    data object Recordings : Overlay
     data object Audio : Overlay
     data object CaptionStyle : Overlay
     data object Info : Overlay
 
     /** The favourites windows. They open over a guide, which stays as it was underneath. */
     sealed interface Window : Overlay
-    data class Favourites(val channels: List<Channel>) : Window
+    data class Favourites(val channels: List<Channel>, /** Highlighted in the guide. */ val programme: Programme? = null) : Window
     data class NewGroup(val channels: List<Channel>) : Window
     data class ManageGroups(val from: Favourites) : Window
     data class GroupChannels(val groupId: Int, val from: ManageGroups) : Window
@@ -106,6 +108,10 @@ fun MainScreen(vm: AppViewModel) {
     val recentIds by vm.recent.collectAsStateWithLifecycle()
     val catchup by vm.catchup.collectAsStateWithLifecycle()
     val shifted by vm.shifted.collectAsStateWithLifecycle() // playing the recording of a pause
+    val rec by vm.recPlaying.collectAsStateWithLifecycle() // one of the server's recordings
+    val ask by vm.ask.collectAsStateWithLifecycle()
+    val recordingsOn by vm.recordingsOn.collectAsStateWithLifecycle()
+    val playingBack = catchup != null || shifted || rec != null
     val second by vm.second.collectAsStateWithLifecycle() // multi view: the right-hand picture
     val soundRight by vm.soundRight.collectAsStateWithLifecycle()
     val secondOffered by vm.secondOffered.collectAsStateWithLifecycle()
@@ -150,13 +156,13 @@ fun MainScreen(vm: AppViewModel) {
     LaunchedEffect(Unit) { vm.messages.collect { message = it } }
     LaunchedEffect(Unit) { vm.launch.collect { runCatching { activity?.startActivity(it) } } }
     LaunchedEffect(message) { if (message != null) { delay(3_000); message = null } }
-    LaunchedEffect(current?.id) { if (current != null) { bannerVisible = true; delay(4_000); bannerVisible = false } }
+    LaunchedEffect(current?.id, rec?.id) { if (current != null) { bannerVisible = true; delay(4_000); bannerVisible = false } }
     LaunchedEffect(overlay) {
         if (overlay == Overlay.None) runCatching { rootFocus.requestFocus() }
     }
 
     fun close() { overlay = Overlay.None; recentOpen = false; transportOpen = false; pickingSecond = false }
-    fun openLists(channels: List<Channel>) { under = overlay; overlay = Overlay.Favourites(channels) }
+    fun openLists(channels: List<Channel>, p: Programme? = null) { under = overlay; overlay = Overlay.Favourites(channels, p) }
     LaunchedEffect(Unit) { vm.showVideo.collect { close() } }
     LaunchedEffect(overlay) {
         if (overlay != Overlay.Hud) { recentOpen = false; transportOpen = false }
@@ -175,6 +181,7 @@ fun MainScreen(vm: AppViewModel) {
         when {
             // Two pictures: back to one, the one with the sound.
             second != null -> vm.closeSecond(keepRight = soundRight)
+            rec != null -> { vm.backToLive(); overlay = Overlay.Recordings }
             catchup != null || shifted -> vm.backToLive()
             current != null && index != null -> { bannerVisible = false; overlay = Overlay.Grid }
             else -> backToExit()
@@ -183,7 +190,7 @@ fun MainScreen(vm: AppViewModel) {
 
     // Back held with the guide or anything else open: straight to full screen.
     fun backHeld() {
-        if (backHoldDone || overlay == Overlay.None || takeover != null || updateDialog) return
+        if (backHoldDone || overlay == Overlay.None || takeover != null || updateDialog || ask != null) return
         backHoldDone = true
         close()
     }
@@ -218,7 +225,7 @@ fun MainScreen(vm: AppViewModel) {
                     ) {
                         okHoldDone = true
                         close()
-                        if (catchup != null || shifted || vm.livePaused.value) vm.backToLive()
+                        if (playingBack || vm.livePaused.value) vm.backToLive()
                         else vm.showMessage("You're watching live")
                     }
                     return@onPreviewKeyEvent true
@@ -262,28 +269,32 @@ fun MainScreen(vm: AppViewModel) {
                 }
                 // Media keys (the Shield remote's ⏪ ⏯ ⏩) on live TV and catch-up, also with the
                 // OK menu open. The guide grid uses ⏪ ⏩ for days, so it keeps them.
-                if (ev.type == KeyEventType.KeyDown && current != null && takeover == null && !updateDialog &&
+                if (ev.type == KeyEventType.KeyDown && current != null && takeover == null && !updateDialog && ask == null &&
                     (overlay == Overlay.None || overlay == Overlay.Hud)
                 ) {
                     val held = ev.nativeKeyEvent.repeatCount > 3
-                    val paused = if (catchup != null || shifted) vm.player.paused else vm.livePaused.value
+                    val paused = if (playingBack) vm.player.paused else vm.livePaused.value
                     val handled = when (ev.nativeKeyEvent.keyCode) {
                         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { vm.togglePause(); true }
                         KeyEvent.KEYCODE_MEDIA_PLAY -> { if (paused) vm.togglePause(); true }
                         KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (!paused) vm.togglePause(); true }
                         KeyEvent.KEYCODE_MEDIA_REWIND -> { vm.skip(if (held) -60_000 else -10_000); true }
                         KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                            if (catchup == null && !shifted) { if (!held) vm.showMessage("You're watching live") }
+                            if (!playingBack) { if (!held) vm.showMessage("You're watching live") }
                             else vm.skip(if (held) 120_000 else 30_000)
+                            true
+                        }
+                        KeyEvent.KEYCODE_MEDIA_RECORD -> {
+                            if (recordingsOn && !held && rec == null) current?.let { close(); vm.askToRecord(it) }
                             true
                         }
                         else -> false
                     }
-                    if (handled) { if (catchup != null || shifted) seekShownAt = SystemClock.elapsedRealtime(); return@onPreviewKeyEvent true }
+                    if (handled) { if (playingBack) seekShownAt = SystemClock.elapsedRealtime(); return@onPreviewKeyEvent true }
                 }
                 // Two pictures: OK makes the one with the sound large and the other small (or
                 // back to side by side); held, it opens the OK menu instead.
-                if (second != null && overlay == Overlay.None && takeover == null && !updateDialog &&
+                if (second != null && overlay == Overlay.None && takeover == null && !updateDialog && ask == null &&
                     ev.nativeKeyEvent.keyCode in OK_KEYS
                 ) {
                     val e = ev.nativeKeyEvent
@@ -297,8 +308,8 @@ fun MainScreen(vm: AppViewModel) {
                     }
                     return@onPreviewKeyEvent true
                 }
-                if (overlay != Overlay.None || takeover != null || updateDialog || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                if (catchup != null || shifted) {
+                if (overlay != Overlay.None || takeover != null || updateDialog || ask != null || ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (playingBack) {
                     // Catch-up, and the recording of a pause: Left/Right skip back 10 s / ahead 30 s (held: faster). OK opens the HUD with
                     // its playback controls showing (OK there pauses; Down reaches the other buttons),
                     // so remotes without Menu or Info keys still reach captions, audio and the rest.
@@ -356,7 +367,7 @@ fun MainScreen(vm: AppViewModel) {
         Pictures(vm, current, second, soundRight, secondBig, handover, inGuide = shown == Overlay.Grid)
         // The banner (and with it the clock) is up.
         val bannerUp = current != null && (bannerVisible || overlay == Overlay.Hud) &&
-            shown !in listOf(Overlay.Drawer, Overlay.Grid, Overlay.Search, Overlay.Sports, Overlay.Info)
+            shown !in listOf(Overlay.Drawer, Overlay.Grid, Overlay.Search, Overlay.Sports, Overlay.Recordings, Overlay.Info)
 
         val err = tuneError ?: playback.error
         if (stopped != null) {
@@ -416,12 +427,16 @@ fun MainScreen(vm: AppViewModel) {
             current?.let { ShiftBar(vm, it, seekShownAt, Modifier.align(Alignment.BottomCenter)) }
         }
 
+        rec?.let { if (overlay == Overlay.None) RecordingBar(vm, it, seekShownAt, Modifier.align(Alignment.BottomCenter)) }
+
         val cur = current
-        if (cur != null && bannerUp) {
+        // (A recording starting shows its bar instead.)
+        if (cur != null && bannerUp && (rec == null || overlay == Overlay.Hud)) {
             HudClock(Modifier.align(Alignment.TopEnd))
             Banner(
                 vm, cur, listKey, captionsOn, playback.hasCaptions, playback.audioChannels,
                 Modifier.align(Alignment.BottomStart),
+                recording = rec,
                 collapsed = overlay == Overlay.Hud && recentOpen,
                 buttons = if (overlay == Overlay.Hud) {
                     {
@@ -450,8 +465,10 @@ fun MainScreen(vm: AppViewModel) {
                             onShowRecent = { recentOpen = it },
                             showTransport = transportOpen,
                             onShowTransport = { transportOpen = it },
+                            onRecord = { close(); vm.askToRecord(cur) },
+                            onRecordings = { vm.openRecordings(); overlay = Overlay.Recordings },
                             // Not during catch-up or a pause's recording: Left/Right skip there.
-                            secondOpen = if (secondOffered && catchup == null && !shifted) second != null else null,
+                            secondOpen = if (secondOffered && !playingBack) second != null else null,
                             onSecond = {
                                 if (second != null) { vm.closeSecond(); close() }
                                 else { overlay = Overlay.Drawer; pickingSecond = true }
@@ -480,8 +497,9 @@ fun MainScreen(vm: AppViewModel) {
                 ChannelDrawer(
                     vm = vm, index = idx, current = current, listKey = listKey,
                     onPick = { ch, key -> if (pickingSecond) vm.tuneSecond(ch, key) else vm.tune(ch, key); close() },
-                    onLists = ::openLists,
+                    onLists = { openLists(it) },
                     onSports = { overlay = Overlay.Sports },
+                    onRecordings = if (recordingsOn && !pickingSecond) ({ vm.openRecordings(); overlay = Overlay.Recordings }) else null,
                     onClose = ::close,
                     picked = picked, onPicked = { picked = it },
                     covered = overlay is Overlay.Window,
@@ -489,16 +507,16 @@ fun MainScreen(vm: AppViewModel) {
             }
             Overlay.Grid -> index?.let { idx ->
                 GridOverlay(
-                    vm = vm, index = idx, current = current, listKey = listKey,
+                    vm = vm, index = idx, current = current, playingId = current?.id.takeIf { rec == null }, listKey = listKey,
                     // OK on what's on now goes full screen on it (tuning it first if it isn't playing).
-                    onTune = { ch, key -> if (ch.id != current?.id) vm.tune(ch, key); close() },
+                    onTune = { ch, key -> if (ch.id != current?.id || rec != null) vm.tune(ch, key); close() },
                     onCatchup = { ch, p, key -> vm.playCatchup(ch, p, key); close() },
                     onMessage = vm::showMessage,
                     onClose = ::close,
                     onBack = ::backToExit,
-                    onLists = ::openLists,
+                    onLists = { chs, p -> openLists(chs, p) },
                     picked = picked, onPicked = { picked = it },
-                    covered = overlay is Overlay.Window,
+                    covered = overlay is Overlay.Window || ask != null,
                 )
             }
             Overlay.Hud -> Unit // drawn inside the banner above
@@ -515,7 +533,7 @@ fun MainScreen(vm: AppViewModel) {
                         when {
                             p.isOn(now) -> { vm.tune(ch, idx.categoryFor(ch)?.key, why = "search"); close() }
                             hit.catchup -> { vm.playCatchup(ch, p, listKey = idx.categoryFor(ch)?.key); close() }
-                            else -> vm.toggleReminder(ch, p)
+                            else -> vm.askAboutProgramme(ch, p)
                         }
                     },
                     onClose = ::close,
@@ -530,6 +548,7 @@ fun MainScreen(vm: AppViewModel) {
                     onClose = ::close,
                 )
             }
+            Overlay.Recordings -> RecordingsOverlay(vm, onClose = ::close, covered = ask != null || takeover != null)
             Overlay.CaptionStyle -> CaptionStyleOverlay(vm, onClose = ::close)
             Overlay.Audio -> AudioOverlay(playback.audioTracks, onPick = { vm.selectAudio(it); close() }, onClose = ::close)
             Overlay.Info -> InfoOverlay(vm, current, onClose = ::close, modifier = Modifier.align(Alignment.BottomStart))
@@ -560,8 +579,9 @@ fun MainScreen(vm: AppViewModel) {
         }
 
         takeover?.let { TakeoverDialog(it, onTakeOver = vm::takeOver, onCancel = vm::cancelTakeover) }
+        ask?.let { if (takeover == null) AskDialog(it, onAnswer = vm::answer, onDismiss = vm::dismissAsk) }
         val due = dueReminder
-        if (due != null && takeover == null) {
+        if (due != null && takeover == null && ask == null) {
             ReminderDialog(
                 due,
                 onWatch = {
@@ -573,7 +593,7 @@ fun MainScreen(vm: AppViewModel) {
                 onDismiss = vm::dismissReminder,
             )
         }
-        if (updateDialog && takeover == null) {
+        if (updateDialog && takeover == null && ask == null) {
             UpdateDialog(update, onInstall = vm::installUpdate, onLater = vm::dismissUpdate)
         }
         idleWarning?.let { IdleWarning(it) } // over everything: any button answers it (MainActivity)
@@ -745,6 +765,7 @@ private fun Banner(
     hasCaptions: Boolean,
     audioChannels: Int?,
     modifier: Modifier,
+    recording: io.github.kyle95wm.housetuner.data.Recording? = null, // playing instead of the channel
     collapsed: Boolean = false, // only the buttons' own content (recent channels) shows
     buttons: (@Composable () -> Unit)? = null,
 ) {
@@ -759,6 +780,13 @@ private fun Banner(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(18.dp),
     ) {
+        if (recording != null) {
+            Column(Modifier.weight(1f, fill = false)) {
+                OneLine(recording.title, scroll = true, color = Tuner.Text, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                Text("Recorded from ${recording.channel} · ${dayAndTime(recording.programmeStart ?: recording.start)}",
+                    color = Tuner.Muted, fontSize = 15.sp, maxLines = 1)
+            }
+        } else {
         if (ch.logo.isNotBlank()) {
             AsyncImage(model = ch.logo, imageLoader = vm.imageLoader, contentDescription = null, modifier = Modifier.size(72.dp, 48.dp))
         }
@@ -788,6 +816,7 @@ private fun Banner(
                 }
                 if (next != null) OneLine("Next ${clock(next.start)} · ${next.title}", scroll = true, color = Tuner.Muted, fontSize = 14.sp)
             }
+        }
         }
         Spacer(Modifier.width(8.dp))
         val night by vm.player.nightStatus.collectAsStateWithLifecycle()
@@ -934,14 +963,21 @@ private fun ShiftBar(vm: AppViewModel, ch: Channel, shownAt: Long, modifier: Mod
     }
 }
 
-private fun mmss(ms: Long): String {
-    val s = ms / 1000
-    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
-}
-
 /** How long OK is held, in full screen, to go back to live. */
 internal const val OK_HOLD_MS = 800L
 internal val OK_KEYS = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
+
+/** The Record row over the lists: for the programme highlighted in the guide, or what's on. */
+@Composable
+private fun recordRow(vm: AppViewModel, window: Overlay.Favourites, onDone: () -> Unit): Pair<String, () -> Unit>? {
+    val on by vm.recordingsOn.collectAsStateWithLifecycle()
+    val recordings by vm.recordings.collectAsStateWithLifecycle()
+    val ch = window.channels.singleOrNull()
+    val nowS = rememberNowS()
+    val p = window.programme ?: nowNextOf(vm, ch, nowS).first
+    if (!on || ch == null || p == null || p.stop <= nowS || recordings?.of(ch.id, p) != null) return null
+    return "Record ${p.title}, ${if (p.isOn(nowS)) "until ${clock(p.stop)}" else dayAndTime(p.start)}" to { onDone(); vm.record(ch, p) }
+}
 
 /** The favourites windows: choose lists, name a new one, and manage them. Back goes one step back. */
 @Composable
@@ -962,6 +998,7 @@ private fun FavouritesWindow(
             channels = window.channels,
             onSet = { g, chs, on -> vm.setFavourites(g, chs, on) },
             onPickMore = onPickMore,
+            record = recordRow(vm, window, onDone),
             onNewGroup = { onOpen(Overlay.NewGroup(window.channels)) },
             onManage = { onOpen(Overlay.ManageGroups(window)) },
             onBack = onBack,

@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.templating import Jinja2Templates
 
-from .. import standby
+from .. import recordings, standby
 from ..admin.routes import STATIC_VERSION
 from ..config import get_settings
 
@@ -36,6 +36,7 @@ TV_GUIDES = [
 ]
 PHONE_GUIDES = [
     ("watch", "Watching on a phone or computer", "Live TV and catch-up in a browser, at home or away, and setting up a device the first time."),
+    ("recordings", "Recording programmes", "Record from the guide or while you watch, and play it back on a phone or computer."),
     ("signing-in", "Signing in and your password", "Using the admin page from your phone, and changing your password."),
     ("approve-tv", "Approving a new TV", "Letting a TV in when it shows a pairing code."),
     ("whats-playing", "What's playing and what's been watched", "See which TVs are watching what, stop a stream, and look back."),
@@ -44,6 +45,11 @@ GUIDES = {slug: (title, summary) for slug, title, summary in TV_GUIDES + PHONE_G
 ORDER = [g[0] for g in TV_GUIDES + PHONE_GUIDES]
 
 router = APIRouter(include_in_schema=False)
+
+
+def _hidden(slug: str) -> bool:
+    """A guide to something this server doesn't do."""
+    return slug == "recordings" and not recordings.on()
 
 
 def _setup_urls(host: str) -> tuple[str, str]:
@@ -62,7 +68,8 @@ def _render(request: Request, name: str, **ctx):
     return templates.TemplateResponse(
         request, name,
         {"install_url": f"http://{host}:8788/install", "watch_setup_url": main_setup,
-         "backup_setup_url": backup_setup, "tv_guides": TV_GUIDES, "phone_guides": PHONE_GUIDES, **ctx},
+         "backup_setup_url": backup_setup, "tv_guides": TV_GUIDES, "phone_guides": [g for g in PHONE_GUIDES if not _hidden(g[0])],
+         "recordings_on": recordings.on(), **ctx},
         headers={"Cache-Control": "no-cache"},
     )
 
@@ -79,10 +86,10 @@ def guide_index(request: Request):
 
 @router.get("/guides/{slug}")
 def guide(request: Request, slug: str):
-    if slug not in GUIDES:  # only the guides listed above; never a path from the address
+    if slug not in GUIDES or _hidden(slug):  # only the guides listed above; never a path from the address
         raise HTTPException(404)
     i = ORDER.index(slug)
-    nxt = ORDER[i + 1] if i + 1 < len(ORDER) else None
+    nxt = next((x for x in ORDER[i + 1:] if not _hidden(x)), None)
     return _render(
         request, f"guides/{slug}.html", slug=slug, title=GUIDES[slug][0],
         next_guide=(nxt, GUIDES[nxt][0]) if nxt else None,

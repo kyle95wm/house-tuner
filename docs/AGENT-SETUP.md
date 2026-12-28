@@ -139,6 +139,9 @@ Only if they ask:
 - **More accounts** for the household: Accounts → Add someone, on the admin page.
 - **Away from home:** Tailscale with a subnet router, or WireGuard on the router. Never port
   forwarding.
+- **Recordings:** [SETUP.md → Recordings](SETUP.md#11-recordings-optional). Ask which folder has
+  room, set `RECORDINGS_PATH` and `TZ` in `.env`, and run `docker compose up -d`. To move them to
+  a NAS, they type its login into `.env` themselves.
 - **Backups:** `server/data/`, `server/.env` and `server/vpn*.env` are everything
   ([SETUP.md → Backing up](SETUP.md#backing-up)). Suggest they set one up.
 

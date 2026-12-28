@@ -146,6 +146,25 @@ body.guide-open .channels { display: none; }
 .s-more { align-self: center; }
 .s-team { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .s-team button { margin: 0; }
+/* Recordings: the list in the guide's place, and the marks and questions elsewhere. */
+.rec-dot { color: var(--live, #ff5a5f); }
+#record[hidden] { display: none; }
+#record.recording { border-color: var(--live, #ff5a5f); }
+.r-card { cursor: default; display: flex; flex-direction: column; }
+.r-note { font-size: 13px; margin-top: 3px; }
+.r-warn { color: var(--attn); }
+.r-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 10px; }
+.r-buttons button { font-size: 14px; }
+.r-booked { display: inline-block; margin: 12px 8px 0 0; font-weight: 600; }
+/* Questions about a recording can be asked from the sheet below: over it. */
+#rec-ask { z-index: 30; }
+.rec-times { display: flex; flex-direction: column; gap: 10px; margin: 14px 0; }
+.rec-times[hidden], .rec-times label[hidden] { display: none; }
+.rec-times label { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.rec-choices { display: flex; flex-direction: column; gap: 8px; margin: 14px 0; }
+.rec-choices button { text-align: left; }
+.rec-choices:empty { display: none; }
+.dialog-box p[hidden] { display: none; }
 /* A channel's programmes, from the one picked on: a sheet from the bottom on a phone, a
    panel in the middle on a computer. */
 .sheet { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, 0.55); display: flex; align-items: center; justify-content: center; }
@@ -202,6 +221,9 @@ body.guide-open .channels { display: none; }
 
 /* Phones: the picture on top, the channels underneath. */
 @media (max-width: 860px) {
+  header.top { gap: 5px; padding: 0 8px; }
+  header.top button { padding: 5px 7px; font-size: 12px; }
+  .brand { font-size: 15px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .layout { display: block; height: auto; }
   .player { padding: 0; gap: 0; position: sticky; top: 0; z-index: 2; background: var(--bg); overflow: visible; }
   .screen { border-radius: 0; }

@@ -93,6 +93,8 @@ fun GridOverlay(
     vm: AppViewModel,
     index: LineupIndex,
     current: Channel?,
+    /** The channel playing: [current], unless a recording is. */
+    playingId: Int?,
     listKey: String?,
     onTune: (Channel, String) -> Unit,
     onCatchup: (Channel, Programme, String) -> Unit,
@@ -100,8 +102,9 @@ fun GridOverlay(
     onClose: () -> Unit,
     /** Back: by default closes the grid (MainScreen makes it "Back twice to exit"). */
     onBack: () -> Unit = onClose,
-    /** OK held: choose lists for these channels (the highlighted one, or the ones ticked). */
-    onLists: (List<Channel>) -> Unit = {},
+    /** OK held: choose lists for these channels (the highlighted one, or the ones ticked), or
+     *  record the highlighted programme. */
+    onLists: (List<Channel>, Programme?) -> Unit = { _, _ -> },
     /** Several channels being picked, by id (null: not picking). OK then ticks a channel. */
     picked: Set<Int>? = null,
     onPicked: (Set<Int>?) -> Unit = {},
@@ -140,6 +143,10 @@ fun GridOverlay(
         focusStart = null
         state.scrollToItem((row - 3).coerceAtLeast(0))
     }
+
+    // What will be recorded has a red dot.
+    val canRecord by vm.recordingsOn.collectAsStateWithLifecycle()
+    LaunchedEffect(canRecord) { while (canRecord) { vm.loadRecordings(); delay(60_000) } }
 
     val winEnd = winStart + GridLayout.WINDOW_S
     // Load the rows on screen and a screenful either side, a little beyond the window.
@@ -256,7 +263,7 @@ fun GridOverlay(
             ch == null -> Unit
             picked != null -> onPicked(if (ch.id in picked) picked - ch.id else picked + ch.id)
             p == null || p.isOn(now) -> list?.let { onTune(ch, it.key) }
-            p.start > now -> vm.toggleReminder(ch, p)
+            p.start > now -> vm.askAboutProgramme(ch, p)
             ch.catchupDays > 0 && p.start >= now - ch.catchupDays * 86_400L -> list?.let { onCatchup(ch, p, it.key) }
             ch.catchupDays > 0 -> onMessage("${ch.name} keeps only ${ch.catchupDays} days")
             else -> onMessage("${ch.name} doesn't keep past programmes")
@@ -286,7 +293,7 @@ fun GridOverlay(
                         e.repeatCount == 0 -> okDown = true
                         okDown && (e.isLongPress || e.eventTime - e.downTime >= OK_HOLD_MS) -> {
                             okDown = false
-                            channels.getOrNull(row)?.let { onLists(index.pickedOr(picked, it)) }
+                            channels.getOrNull(row)?.let { onLists(index.pickedOr(picked, it), focused()?.programme) }
                         }
                     }
                     return@onPreviewKeyEvent true
@@ -308,6 +315,15 @@ fun GridOverlay(
                 when (ev.key.nativeKeyCode) {
                     KeyEvent.KEYCODE_DPAD_UP -> { moveRow(if (held) -5 else -1, fresh); true }
                     KeyEvent.KEYCODE_DPAD_DOWN -> { moveRow(if (held) 5 else 1, fresh); true }
+                    // A remote with a Record button.
+                    KeyEvent.KEYCODE_MEDIA_RECORD -> {
+                        val ch = channels.getOrNull(row)
+                        val p = focused()?.programme
+                        if (fresh && canRecord && ch != null && p != null && p.stop > System.currentTimeMillis() / 1000) {
+                            if (p.start > System.currentTimeMillis() / 1000) vm.askAboutProgramme(ch, p) else vm.record(ch, p)
+                        }
+                        true
+                    }
                     KeyEvent.KEYCODE_MEDIA_REWIND -> { moveDay(false); true }
                     KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { moveDay(true); true }
                     KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> { moveRow(-8, fresh); true }
@@ -325,7 +341,7 @@ fun GridOverlay(
                     if (current == null) Text("Nothing playing", color = Tuner.Muted, fontSize = 16.sp)
                 }
                 Spacer(Modifier.width(32.dp))
-                GridDetails(vm, index, fch, fc?.programme, current, nowS, picked, Modifier.weight(1f).fillMaxHeight())
+                GridDetails(vm, index, fch, fc?.programme, playingId, canRecord, nowS, picked, Modifier.weight(1f).fillMaxHeight())
             }
             Spacer(Modifier.height(12.dp))
             TimeHeader(list, winStart, nowS)
@@ -337,7 +353,7 @@ fun GridOverlay(
                         GridRow(
                             vm, ch, cells(ch, winStart, winEnd), winStart, nowS,
                             focusedStart = if (i == row) fc?.start else null,
-                            playing = ch.id == current?.id,
+                            playing = ch.id == playingId,
                             ticked = picked?.contains(ch.id),
                         )
                     }
@@ -400,6 +416,7 @@ private fun GridRow(
 ) {
     val winEnd = winStart + GridLayout.WINDOW_S
     val reminders by vm.reminders.collectAsStateWithLifecycle()
+    val recordings by vm.recordings.collectAsStateWithLifecycle()
     val reminded = remember(reminders) { reminders.map { it.channelId to it.start }.toSet() }
     Row(Modifier.fillMaxWidth().height(GridLayout.rowH)) {
         Row(
@@ -451,11 +468,18 @@ private fun GridRow(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     Column {
-                        Text(
-                            (if (c.start < winStart) "‹ " else "") + (if (p != null && p.start > nowS && reminded.contains(ch.id to p.start)) "🔔 " else "") + (p?.title ?: if (ch.epgId.isBlank()) "No guide for this channel" else "No information"),
-                            color = fg, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
+                        val rec = p?.let { recordings?.of(ch.id, it) ?: if (on) recordings?.now(ch.id, nowS) else null }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (rec != null) {
+                                RecordDot(if (isFocused) Tuner.Navy else Tuner.LiveBar, 8)
+                                Spacer(Modifier.width(5.dp))
+                            }
+                            Text(
+                                (if (c.start < winStart) "‹ " else "") + (if (p != null && p.start > nowS && reminded.contains(ch.id to p.start)) "🔔 " else "") + (p?.title ?: if (ch.epgId.isBlank()) "No guide for this channel" else "No information"),
+                                color = fg, fontSize = 12.sp, lineHeight = 14.sp, fontWeight = if (isFocused) FontWeight.Bold else FontWeight.Normal,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         if (p != null && w > 120.dp) {
                             Text(
                                 (if (past && ch.catchupDays > 0) "⟲ " else "") + clock(p.start),
@@ -470,12 +494,12 @@ private fun GridRow(
 }
 
 @Composable
-private fun GridDetails(vm: AppViewModel, index: LineupIndex, ch: Channel?, p: Programme?, current: Channel?, nowS: Long, picked: Set<Int>?, modifier: Modifier) {
+private fun GridDetails(vm: AppViewModel, index: LineupIndex, ch: Channel?, p: Programme?, playingId: Int?, canRecord: Boolean, nowS: Long, picked: Set<Int>?, modifier: Modifier) {
     Column(modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(if (picked != null) "${picked.size} picked" else "TV Guide",
                 color = Tuner.Head, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1, modifier = Modifier.weight(1f))
-            Text(if (picked != null) "Hold OK to add" else "Hold OK: lists",
+            Text(if (picked != null) "Hold OK to add" else if (canRecord) "Hold OK: record, lists" else "Hold OK: lists",
                 color = Tuner.Muted, fontSize = 13.sp, maxLines = 1, modifier = Modifier.padding(end = 14.dp))
             Text(clock(nowS), color = Tuner.Text, fontSize = 20.sp, maxLines = 1, softWrap = false)
         }
@@ -484,7 +508,7 @@ private fun GridDetails(vm: AppViewModel, index: LineupIndex, ch: Channel?, p: P
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OneLine(ch.name, scroll = true, color = Tuner.Muted, fontSize = 15.sp, modifier = Modifier.weight(1f, fill = false))
             Text(index.providerName(ch), color = Tuner.Muted, fontSize = 13.sp)
-            if (ch.id == current?.id) Badge("▶ Playing")
+            if (ch.id == playingId) Badge("▶ Playing")
         }
         Spacer(Modifier.height(8.dp))
         if (p == null) {
@@ -507,8 +531,17 @@ private fun GridDetails(vm: AppViewModel, index: LineupIndex, ch: Channel?, p: P
         if (p.start > nowS) {
             val reminders by vm.reminders.collectAsStateWithLifecycle()
             val set = reminders.any { it.channelId == ch.id && it.start == p.start }
+            val recordings by vm.recordings.collectAsStateWithLifecycle()
+            val booked = canRecord && recordings?.of(ch.id, p) != null
             Text(
-                if (set) "🔔 Reminder set · OK cancels it" else "OK: remind me when it starts",
+                when {
+                    booked && set -> "● Will be recorded · 🔔 Reminder set"
+                    booked -> "● Will be recorded · OK to change"
+                    set && canRecord -> "🔔 Reminder set · OK to change"
+                    set -> "🔔 Reminder set · OK cancels it"
+                    canRecord -> "OK: record it, or remind me"
+                    else -> "OK: remind me when it starts"
+                },
                 color = Tuner.Head, fontSize = 14.sp, maxLines = 1, modifier = Modifier.padding(top = 2.dp),
             )
         }

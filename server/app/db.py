@@ -16,7 +16,7 @@ from .models import Base, FavGroup, Setting
 log = logging.getLogger(__name__)
 
 # Bump when the schema changes, and add a step to _migrate().
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 21
 
 DEFAULT_SETTINGS = {
     "lineup_version": "1",
@@ -179,6 +179,20 @@ def _migrate(conn, from_version: int) -> None:
         for name in ("home_badge", "away_badge"):
             if name not in cols:
                 conn.exec_driver_sql(f"ALTER TABLE fixtures ADD COLUMN {name} VARCHAR(300) DEFAULT ''")
+    if from_version < 19:  # TVs that may delete recordings
+        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(devices)")}
+        if "manage_recordings" not in cols:
+            conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN manage_recordings BOOLEAN NOT NULL DEFAULT 0")
+    if from_version < 20:  # finished recordings: gaps filled from catch-up, then moved to the NAS
+        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(recordings)")}
+        for name in ("on_nas", "filled"):
+            if cols and name not in cols:
+                conn.exec_driver_sql(f"ALTER TABLE recordings ADD COLUMN {name} BOOLEAN NOT NULL DEFAULT 0")
+    if from_version < 21:  # how early each recording starts and how late it ends: 2 and 10 min until then
+        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(recordings)")}
+        for name, was in (("pad_before", 120), ("pad_after", 600)):
+            if cols and name not in cols:
+                conn.exec_driver_sql(f"ALTER TABLE recordings ADD COLUMN {name} INTEGER NOT NULL DEFAULT {was}")
 
 
 def _forget_reused_ids(db) -> None:

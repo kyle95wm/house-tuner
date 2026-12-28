@@ -15,6 +15,7 @@
   const dolby = nativeHls && !isIos && (!!video.canPlayType('audio/mp4; codecs="ac-3"') || !!video.canPlayType('audio/mp4; codecs="ec-3"'));
 
   let lists = null, channels = [], guide = {}, current = null, lease = null, hls = null;
+  let recPlaying = null;  // the recording playing (no channel, and no stream of a provider's), or null
   let catchup = null;  // the past programme playing ({title, start, end}), or null for live
   let watching = [], watchingSeen = "[]";  // "On other TVs": live channels others are watching
   // Phones: the list picker and search stay just under the picture while the list scrolls.
@@ -221,6 +222,7 @@
   }
 
   function showNow() {
+    if (recPlaying) { showRecNow(); return; }
     if (!current) return;
     $("info").hidden = false;
     if (catchup) {
@@ -242,12 +244,14 @@
   // plays at once; anything else shows its details first.
   const guideEl = $("guide"), gridEl = $("g-grid"), guideBtn = $("guide-btn"), pickersEl = document.querySelector(".pickers");
   const HALF_H = 1800;
+  let recsOpen = false;  // the recordings list, in the guide's place
   let guideOpen = false, gStart = 0, gData = {}, gToken = 0;
   const gSpan = () => (window.matchMedia("(max-width: 860px)").matches ? 2 : 3) * 3600;
   const floorHalf = (t) => t - (t % HALF_H);
 
   function openGuide(open) {
     if (open && sportsOpen) openSports(false);
+    if (open && recsOpen) openRecs(false);
     guideOpen = open;
     document.body.classList.toggle("guide-open", open);
     guideBtn.classList.toggle("on", open);
@@ -267,10 +271,10 @@
   const lastBtn = $("last");
   let previous = JSON.parse(store.getItem("housetuner.previous") || "null");
   function showLast() {
-    lastBtn.hidden = !previous || !current || previous.id === current.id;
+    lastBtn.hidden = !previous || (!recPlaying && (!current || previous.id === current.id));
     if (!lastBtn.hidden) lastBtn.title = `Back to ${previous.name} (L)`;
   }
-  function goLast() { if (previous && current && previous.id !== current.id) tune(previous); }
+  function goLast() { if (previous && (recPlaying || (current && previous.id !== current.id))) tune(previous); }
   lastBtn.addEventListener("click", goLast);
 
   guideBtn.addEventListener("click", () => openGuide(!guideOpen));
@@ -278,11 +282,14 @@
     if (e.target.matches("input, select, textarea")) return;
     if (e.key === "g" || e.key === "G") openGuide(!guideOpen);
     else if ((e.key === "s" || e.key === "S") && sheetEl.hidden) openSports(!sportsOpen);
+    else if ((e.key === "r" || e.key === "R") && HouseTuner.recordings && !e.metaKey && !e.ctrlKey && sheetEl.hidden) openRecs(!recsOpen);
+    else if (e.key === "Escape" && !recAsk.hidden) closeRecAsk();
     else if ((e.key === "i" || e.key === "I") && sheetEl.hidden) showInfo();
     else if ((e.key === "l" || e.key === "L") && sheetEl.hidden) goLast();
     else if (e.key === "Escape" && !sheetEl.hidden) closeSheet();
     else if (e.key === "Escape" && guideOpen) openGuide(false);
     else if (e.key === "Escape" && sportsOpen) openSports(false);
+    else if (e.key === "Escape" && recsOpen) openRecs(false);
   });
   $("g-earlier").addEventListener("click", () => moveGuide(-3600));
   $("g-later").addEventListener("click", () => moveGuide(3600));
@@ -440,7 +447,8 @@
       btn.style.width = `calc(${((b - a) / span) * 100}% - 2px)`;
       btn.title = `${p.title} · ${hm(p.start)} – ${hm(p.stop)}`;
       const back = p.stop <= now && canCatchUp(channels.find((c) => c.id === id), p) ? "⟲ " : "";
-      btn.innerHTML = `<small>${back}${hm(p.start)}</small><b>${esc(p.title)}</b>`;  // the full times are in the tooltip and details
+      const dot = recFor(id, p) ? '<span class="rec-dot" title="Recording">●</span> ' : "";
+      btn.innerHTML = `<small>${dot}${back}${hm(p.start)}</small><b>${esc(p.title)}</b>`;  // the full times are in the tooltip and details
       if (p.start <= now && p.stop > now) btn.style.setProperty("--done", `${((now - a) / (b - a)) * 100}%`);
       btn.addEventListener("click", () => pickProgramme(id, p));
       line.append(btn);
@@ -517,7 +525,10 @@
         (ep ? `<div class="p-ep">${esc(ep)}</div>` : "") +
         (x.description ? `<div class="p-desc">${esc(x.description)}</div>` : "") +
         (on && !playing ? `<button class="primary" data-do="live">▶ Watch</button> ` : "") +
-        (canCatchUp(ch, x) ? `<button class="${past ? "primary" : ""}" data-do="past">⟲ Watch from the start</button>` : "");
+        (canCatchUp(ch, x) ? `<button class="${past ? "primary" : ""}" data-do="past">⟲ Watch from the start</button> ` : "") +
+        (HouseTuner.recordings && !past ? '<span class="rec-slot"></span>' : "");
+      const slot = card.querySelector(".rec-slot");
+      if (slot) recButton(slot, ch, x);
       const img = card.querySelector(".p-art img");
       if (img) img.onerror = () => {  // no picture after all: the progress bar on its own
         img.parentElement.remove();
@@ -568,6 +579,7 @@
   let scoresOn = store.getItem("housetuner.scores") === "1", sScores = {}, sScoresAt = 0, sScoresTimer = null;
 
   function openSports(open) {
+    if (open && recsOpen) openRecs(false);
     if (open && guideOpen) openGuide(false);
     sportsOpen = open;
     document.body.classList.toggle("guide-open", open);  // the guide's layout
@@ -911,6 +923,7 @@
     // [past]: a programme to play from the start ({title, start, end}); null for live.
     if (!forGame) endGameTry(); // picked something else
     stopPlayer();
+    recPlaying = null;
     catchup = past;
     // Another channel (not a retry or a takeover of this one): the one before is "last".
     if (current && current.id !== ch.id) {
@@ -920,6 +933,7 @@
     current = ch;
     pic2Btn.hidden = !!p2.ch;
     if (p2.ch) setSound(p2.sound);
+    paintRecord();
     document.body.classList.add("tuned");  // a phone turned sideways fills the screen (watch.css)
     showLast();
     tunedAt = performance.now();
@@ -968,12 +982,13 @@
     loadInfo(lease);
   }
 
-  function play(url) {
+  function play(url, from = null) {  // [from]: seconds into a recording
     if (nativeHls) {
       video.src = url;
     } else if (window.Hls && Hls.isSupported()) {
       hls = new Hls({ liveSyncDurationCount: 2, manifestLoadingMaxRetry: 2, manifestLoadingTimeOut: 30000,
-                      levelLoadingTimeOut: 30000, fragLoadingMaxRetry: 6, backBufferLength: 30 });
+                      levelLoadingTimeOut: 30000, fragLoadingMaxRetry: 6, backBufferLength: 30,
+                      ...(from !== null ? { startPosition: from, maxBufferLength: 40 } : {}) });
       hls.on(Hls.Events.ERROR, (_e, d) => {
         if (!d.fatal) return;
         if (d.type === Hls.ErrorTypes.MEDIA_ERROR) { hls.recoverMediaError(); return; }
@@ -1029,10 +1044,11 @@
     api(`/watch/api/streams/${s.lease}/stalls`, { method: "POST", body: JSON.stringify(body) }).catch(() => {});
   }
   // Safari plays the stream itself: say so when it gives up, instead of spinning forever.
-  video.addEventListener("error", () => { if (nativeHls && lease && video.getAttribute("src")) explainFailure(); });
+  video.addEventListener("error", () => { if (nativeHls && (lease || recPlaying) && video.getAttribute("src")) explainFailure(); });
 
   let playedLease = null, askedAgain = { id: null, at: 0 };
   async function explainFailure() {
+    if (recPlaying) { recFailed(); return; }
     const mine = lease, ch = current, past = catchup;
     let message = "";
     try {
@@ -1054,11 +1070,11 @@
   }
   let stallTimer = null, coverTimer = null;
   video.addEventListener("waiting", () => {
-    if (!lease) return;
+    if (!lease && !recPlaying) return;
     if (stalls && stalls.lease === lease && stalls.at === null && !video.seeking) { stalls.at = performance.now(); stalls.count++; }
     // Most hiccups are over in a moment: no cover for those.
     clearTimeout(coverTimer);
-    coverTimer = setTimeout(() => { if (lease && !video.paused && video.readyState < 3) loading("Loading…"); }, 500);
+    coverTimer = setTimeout(() => { if ((lease || recPlaying) && !video.paused && video.readyState < 3) loading("Loading…"); }, 500);
     clearTimeout(stallTimer);
     stallTimer = setTimeout(checkFailover, 6000); // stuck: is the server still there?
   });
@@ -1190,6 +1206,326 @@
     await api(`/watch/api/streams/${keep}/audio`, { method: "POST", body: JSON.stringify({ pid, dolby, native: nativeHls }) });
     if (keep === lease) play(`/watch/api/streams/${keep}/index.m3u8?t=${Date.now()}`);
   });
+
+  // ---- recordings -----------------------------------------------------------------
+  // Made by the server (app/recordings.py). The list takes the guide's place; Record is on
+  // the programmes in the guide and under the picture. Playing one uses no provider's stream.
+  const recBtn = $("rec-btn"), recordBtn = $("record"), recsEl = $("recs"), recsList = $("recs-list");
+  const recAsk = $("rec-ask");
+  let recs = null;  // {recording, scheduled, done, failed}, as the server lists them
+
+  const recUrl = (r, what) => `/watch/api/recordings/${r.id}/${what}`;
+  const mins = (s) => (s < 90 ? `${Math.round(s)} s` : s < 3600 ? `${Math.floor(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`);
+  const at = (s) => `${dayWord(s)}, ${hm(s)}`;
+
+  async function loadRecs() {
+    if (!HouseTuner.recordings) return;
+    try {
+      const { status: code, data } = await api("/watch/api/recordings");
+      if (code !== 200 || !data.on) return;
+      const seen = JSON.stringify(recs);
+      recs = data;
+      if (JSON.stringify(recs) === seen) return;
+    } catch (_) { return; }
+    if (recPlaying) {  // the one playing may have finished recording since
+      const r = [...recs.recording, ...recs.done].find((x) => x.id === recPlaying.id);
+      if (r) { recPlaying = r; showRecNow(); }
+    }
+    paintRecord();
+    if (recsOpen) renderRecs();
+    if (guideOpen) for (const id of Object.keys(gData)) fillRow(Number(id), gStart, gStart + gSpan());
+  }
+  const recsActive = () => (recs ? [...recs.recording, ...recs.scheduled] : []);
+  // The booking for a programme in the guide, if there is one.
+  function recFor(id, p) {
+    return recsActive().find((r) => r.channel_id === id && r.programme_start === p.start) || null;
+  }
+
+  function openRecs(open) {
+    if (open && sportsOpen) openSports(false);
+    if (open && guideOpen) openGuide(false);
+    recsOpen = open;
+    document.body.classList.toggle("guide-open", open);
+    recBtn.classList.toggle("on", open);
+    recsEl.hidden = !open;
+    if (!open) return;
+    window.scrollTo(0, 0);
+    if (recs) renderRecs(); else recsList.innerHTML = '<div class="sheet-empty">Loading…</div>';
+    loadRecs();
+  }
+
+  function recCard(r) {
+    const card = document.createElement("div");
+    card.className = "s-card r-card" + (recPlaying && recPlaying.id === r.id ? " mine" : "");
+    const from = r.programme_start || r.start, to = r.programme_stop || r.end;
+    const notes = [];
+    if (r.state === "recording") {
+      notes.push(`<span class="s-live">● Recording</span> until ${hm(r.end)}`);
+      if (r.problem) notes.push(`<span class="r-warn">${esc(r.problem)}. Still trying.</span>`);
+    } else notes.push(`${at(from)}${r.state === "done" ? ` · ${mins(r.seconds)}` : ` – ${hm(to)}`}`);
+    if (r.state === "scheduled" && r.programme_start) notes.push(`Records ${hm(r.start)} – ${hm(r.end)}`);
+    if (r.late_s >= 60 && r.state !== "failed") notes.push(`Begins ${mins(r.late_s)} into the programme`);
+    if (r.state === "failed") notes.push(`<span class="r-warn">${esc(r.message)}</span>`);
+    if (r.cut_short && r.state === "done") notes.push(`<span class="r-warn">Cut short: ${esc(r.message)}</span>`);
+    if (r.missing_s) notes.push(`<span class="r-warn" title="${esc(r.missing.map(([a, b]) => `${mins(b - a)} at ${hm(a)}`).join(", "))}">${mins(r.missing_s)} missing${r.missing.length === 1 ? ` at ${hm(r.missing[0][0])}` : ` in ${r.missing.length} places`}</span>`);
+    const kept = place(r);
+    card.innerHTML = `<h3>${esc(r.title)}</h3>` + (r.subtitle ? `<div class="s-head">${esc(r.subtitle)}</div>` : "") +
+      `<div class="s-head">${esc(r.channel)}</div>` + notes.map((n) => `<div class="r-note">${n}</div>`).join("") +
+      '<div class="r-buttons">' +
+      (r.playable ? `<button class="primary" data-do="play">▶ ${kept ? `Continue from ${clock(kept)}` : "Watch"}</button>` : "") +
+      (r.playable && kept ? '<button data-do="start">From the start</button>' : "") +
+      (r.can_change ? '<button data-do="times">Change times</button>' : "") +
+      (r.can_stop ? `<button data-do="stop">${r.state === "recording" ? "Stop" : "Cancel"}</button>` : "") +
+      (r.can_delete ? `<button data-do="delete">${r.state === "failed" ? "Remove" : "Delete"}</button>` : "") + "</div>";
+    const on = (what, f) => card.querySelector(`[data-do="${what}"]`)?.addEventListener("click", f);
+    on("play", () => { openRecs(false); playRec(r); });
+    on("start", () => { openRecs(false); keepPlace(r, 0); playRec(r); });
+    on("times", () => askChange(r));
+    on("stop", () => askStop(r));
+    on("delete", () => (r.state === "failed" ? change(r, "delete") : ask("Delete this recording?", `${r.title}, ${at(from)}. It goes for everyone, and can't be brought back.`,
+      [["Delete", () => change(r, "delete")]], "Keep it")));
+    return card;
+  }
+
+  function renderRecs() {
+    recsList.innerHTML = "";
+    const part = (name, items) => {
+      if (!items.length) return;
+      const g = document.createElement("div");
+      g.className = "s-group";
+      g.innerHTML = `<h2>${name}</h2><div class="s-cards"></div>`;
+      for (const r of items) g.lastChild.append(recCard(r));
+      recsList.append(g);
+    };
+    part("Recording now", recs.recording);
+    part("Coming up", recs.scheduled);
+    part("Recorded", recs.done);
+    part("Didn't record", recs.failed);
+    if (!recsList.children.length) {
+      recsList.innerHTML = '<div class="sheet-empty">Nothing recorded yet. Tap a programme in the Guide and choose Record, or press Record under the picture while you watch.</div>';
+    }
+  }
+
+  // A question with a few answers: [[label, what to do], ...], and [no] to leave things be.
+  function ask(title, text, answers, no = "Cancel") {
+    $("rec-ask-title").textContent = title;
+    $("rec-ask-text").textContent = text;
+    $("rec-ask-text").hidden = !text;
+    $("rec-times").hidden = true;
+    const box = $("rec-ask-choices");
+    box.innerHTML = "";
+    for (const [label, f] of answers) {
+      const b = document.createElement("button");
+      b.className = box.children.length ? "" : "primary"; b.textContent = label;
+      b.addEventListener("click", () => { closeRecAsk(); f(); });
+      box.append(b);
+    }
+    $("rec-ask-close").textContent = no;
+    recAsk.hidden = false;
+    $("rec-ask-close").focus();
+  }
+  function closeRecAsk() { recAsk.hidden = true; }
+  $("rec-ask-close").addEventListener("click", closeRecAsk);
+  recAsk.addEventListener("click", (e) => { if (e.target === recAsk) closeRecAsk(); });
+
+  // How early a recording starts and how late it ends, in minutes: the usual, and the choices.
+  const BEFORE = 0, AFTER = 2;
+  const BEFORES = [0, 2, 5, 10, 15, 30, 60], AFTERS = [0, 2, 5, 10, 15, 30, 60, 90, 120, 180, 240];
+  const span = (m) => (m < 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
+  // Ask for both, then [f] with {before_min, after_min}. [begun]: too late to start earlier.
+  function askTimes(title, text, begun, before, after, yes, f, no = "Cancel") {
+    ask(title, text, [[yes, () => f({ before_min: +$("rec-before").value, after_min: +$("rec-after").value })]], no);
+    const fill = (id, list, value, word) => {
+      $(id).innerHTML = [...new Set([...list, value])].sort((a, b) => a - b)
+        .map((m) => `<option value="${m}"${m === value ? " selected" : ""}>${m ? `${span(m)} ${word}` : "on time"}</option>`).join("");
+    };
+    fill("rec-before", BEFORES, before, "early");
+    fill("rec-after", AFTERS, after, "late");
+    $("rec-before-row").hidden = begun;
+    $("rec-times").hidden = false;
+  }
+  const askProgramme = (ch, p, done = null) => {
+    const begun = p.start <= Date.now() / 1000;
+    askTimes(`Record ${p.title}?`, `${begun ? `On now, until ${hm(p.stop)}` : `${at(p.start)} – ${hm(p.stop)}`}. Programmes don't always keep to the guide's times.`,
+      begun, BEFORE, AFTER, "● Record", (times) => book(ch, { programme_start: p.start, ...times }, done));
+  };
+  function askChange(r, done = null) {
+    askTimes("Change times", `${r.title}, ${at(r.programme_start)} – ${hm(r.programme_stop)}.`, r.state === "recording",
+      r.before_min, r.after_min, "Save", (times) => retime(r, times, done));
+  }
+  async function retime(r, times, done, anyway = false) {
+    let code = 0, data = {};
+    try {
+      ({ status: code, data } = await api(recUrl(r, "times"), { method: "POST", body: JSON.stringify({ ...times, anyway }) }));
+    } catch (_) { /* said below */ }
+    if (code === 409 && data.reason === "clash") {
+      ask("Record for longer?", data.message, [["Change it anyway", () => retime(r, times, done, true)]]);
+      return;
+    }
+    if (code !== 200) { ask("That didn't work", data.message || "The server isn't answering.", [], "OK"); return; }
+    status(`${r.title} records from ${hm(data.recording.start)} until ${hm(data.recording.end)}.`);
+    await loadRecs();
+    if (done) done();
+  }
+
+  async function change(r, what, done = null) {
+    let code = 0, data = {};
+    try { ({ status: code, data } = await api(recUrl(r, what), { method: "POST" })); } catch (_) { /* said below */ }
+    if (code !== 200) { ask("That didn't work", data.message || "The server isn't answering.", [], "OK"); return; }
+    if (what === "delete") {
+      keepPlace(r, 0);
+      if (recPlaying && recPlaying.id === r.id) { stopRec(); show("That recording was deleted."); }
+    }
+    if (what === "stop") status(r.state === "recording" ? `Stopped recording ${r.title}. What it has is kept.` : `${r.title} won't be recorded.`);
+    await loadRecs();
+    if (done) done();
+  }
+  function askStop(r, done = null) {
+    if (r.state === "recording") ask("Stop recording?", `${r.title}. What it has so far is kept.`, [["Stop recording", () => change(r, "stop", done)]], "Keep recording");
+    else ask("Cancel this recording?", `${r.title}, ${at(r.programme_start || r.start)}.`, [["Cancel recording", () => change(r, "stop", done)]], "Keep it");
+  }
+
+  async function book(ch, what, done = null, anyway = false) {
+    let code = 0, data = {};
+    try {
+      ({ status: code, data } = await api("/watch/api/recordings", { method: "POST", body: JSON.stringify({ channel_id: ch.id, ...what, anyway }) }));
+    } catch (_) { /* said below */ }
+    if (code === 409 && data.reason === "clash") {
+      ask("Record this too?", data.message, [["Record anyway", () => book(ch, what, done, true)]]);
+      return;
+    }
+    if (code !== 200) { ask("It can't be recorded", data.message || "The server isn't answering.", [], "OK"); return; }
+    const r = data.recording;
+    status(r.start <= Date.now() / 1000 + 5 ? `Recording ${r.title} until ${hm(r.end)}.` : `${r.title} will be recorded.`);
+    await loadRecs();
+    if (done) done();
+  }
+
+  // Record, on a programme in the guide's details: or, once it's booked, a way out of that.
+  function recButton(slot, ch, p) {
+    const again = () => { if (slot.isConnected) recButton(slot, ch, p); };
+    const r = recFor(ch.id, p);
+    slot.innerHTML = !r ? '<button data-do="go">● Record</button>'
+      : `<span class="r-booked"><span class="rec-dot">●</span> ${r.state === "recording" ? "Recording" : "Will be recorded"}</span>` +
+        (r.can_change ? ' <button data-do="times">Change times</button>' : "") +
+        (r.can_stop ? ` <button data-do="go">${r.state === "recording" ? "Stop recording" : "Cancel recording"}</button>` : "");
+    slot.querySelector('[data-do="go"]')?.addEventListener("click", () => (r ? askStop(r, again) : askProgramme(ch, p, again)));
+    slot.querySelector('[data-do="times"]')?.addEventListener("click", () => askChange(r, again));
+  }
+
+  // ...and under the picture, for the channel being watched.
+  function recNow() {
+    const now = Date.now() / 1000;
+    return current ? recsActive().find((r) => r.channel_id === current.id && r.start <= now && r.end > now) || null : null;
+  }
+  function paintRecord() {
+    if (!recordBtn) return;
+    const r = recNow();
+    recordBtn.hidden = !current || !!catchup || !!recPlaying || !recs;
+    recordBtn.classList.toggle("recording", !!r);
+    recordBtn.innerHTML = r ? '<span class="rec-dot">●</span> Recording' : "● Record";
+    recordBtn.title = r ? `${r.title}, until ${hm(r.end)}` : "Record this channel";
+  }
+  async function pressRecord() {
+    const ch = current, r = recNow();
+    if (!ch) return;
+    if (r) {
+      if (r.can_stop) askStop(r);
+      else ask("Being recorded", `${r.title}, until ${hm(r.end)}. ${r.asked_by || "Someone else"} asked for it.`, [], "OK");
+      return;
+    }
+    if (!guide[ch.id]) { try { await fetchGuide([ch.id]); } catch (_) { /* no guide, then */ } }
+    const p = nowOf(ch.id), now = Date.now() / 1000;
+    const answers = p ? [[`${p.title} (until ${hm(p.stop)}, and a little more)`, () => askProgramme(ch, p)]] : [];
+    for (const h of [0.5, 1, 2, 3]) {
+      answers.push([`${h < 1 ? "30 minutes" : h === 1 ? "1 hour" : `${h} hours`} (until ${hm(now + h * 3600)})`, () => book(ch, { minutes: h * 60 })]);
+    }
+    ask(`Record ${ch.name}`, "It's recorded from now on. You can change channel, or turn everything off.", answers);
+  }
+
+  // -- playing one
+  const PLACES = "housetuner.places";  // how far each was watched, in this browser: {id: seconds}
+  const places = () => { try { return JSON.parse(store.getItem(PLACES) || "{}"); } catch (_) { return {}; } };
+  const place = (r) => places()[r.id] || 0;
+  function keepPlace(r, seconds) {
+    const all = places();
+    // Barely begun, or as good as over: next time from the start.
+    if (seconds < 30 || (r.state === "done" && seconds > r.seconds - 60)) delete all[r.id];
+    else all[r.id] = Math.floor(seconds);
+    store.setItem(PLACES, JSON.stringify(all));
+  }
+  const clock = (s) => `${s >= 3600 ? `${Math.floor(s / 3600)}:` : ""}${String(Math.floor((s % 3600) / 60)).padStart(s >= 3600 ? 2 : 1, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+  function showRecNow() {
+    const r = recPlaying, from = r.programme_start || r.start;
+    $("now-prog").innerHTML = `<b>${esc(r.channel)}</b>${r.subtitle ? " · " + esc(r.subtitle) : ""} <span>${at(from)} · ${r.state === "recording" ? "still recording" : "recorded"}</span>`;
+  }
+
+  function playRec(r) {
+    endGameTry();
+    stopPlayer();
+    if (current) { previous = current; store.setItem("housetuner.previous", JSON.stringify(previous)); }
+    current = null; catchup = null; recPlaying = r;
+    document.body.classList.add("tuned");
+    $("now-channel").textContent = r.title;
+    document.title = `${r.title} · House Tuner`;
+    for (const li of chanlist.querySelectorAll("li.playing")) li.classList.remove("playing");
+    for (const b of ["info", "star", "pic2"]) $(b).hidden = true;
+    showLast();
+    paintRecord();
+    showRecNow();
+    status("");
+    loading("Starting…");
+    const from = place(r);
+    recFrom = nativeHls ? from : null;
+    play(`${recUrl(r, "index.m3u8")}?dolby=${dolby}&native=${nativeHls}`, from);
+  }
+  // Safari's own player opens a recording that's still being made near its end, whatever its
+  // playlist says: it's moved to where it should start (the beginning, or where we were).
+  let recFrom = null;
+  video.addEventListener("loadedmetadata", () => {
+    if (!recPlaying || recFrom === null) return;
+    if (recFrom > 0 || recPlaying.state === "recording") video.currentTime = recFrom;
+    recFrom = null;
+  });
+  let recKept = 0;
+  video.addEventListener("timeupdate", () => {
+    if (!recPlaying || video.seeking || recFrom !== null || performance.now() - recKept < 5000 || !video.currentTime) return;
+    recKept = performance.now();
+    keepPlace(recPlaying, video.currentTime);
+  });
+  video.addEventListener("ended", () => {
+    if (!recPlaying) return;
+    keepPlace(recPlaying, 0);
+    show('<div>That\'s the end of the recording.<br><button class="primary" id="rec-list">Recordings</button></div>');
+    $("rec-list").onclick = () => openRecs(true);
+  });
+  function stopRec() {
+    stopPlayer();
+    recPlaying = null;
+    $("now-channel").textContent = "Pick a channel";
+    $("now-prog").textContent = "";
+    document.title = "House Tuner";
+  }
+  async function recFailed() {
+    const r = recPlaying;
+    let message = "";
+    try {
+      const { status: code, data } = await api(`${recUrl(r, "index.m3u8")}?dolby=${dolby}&native=${nativeHls}`);
+      if (code !== 200) message = data.message || "";
+    } catch (_) { message = "The server isn't answering."; }
+    if (recPlaying !== r) return;
+    if (hls) { hls.destroy(); hls = null; }
+    show(`<div>${esc(message || "The recording stopped playing.")}<br><button class="primary" id="retry">Try again</button></div>`);
+    $("retry").onclick = () => playRec(r);
+  }
+
+  if (HouseTuner.recordings) {
+    recBtn.addEventListener("click", () => openRecs(!recsOpen));
+    recordBtn.addEventListener("click", pressRecord);
+    setInterval(() => { if (!document.hidden) loadRecs(); }, 20000);
+    setInterval(paintRecord, 5000);
+  }
 
   // ---- captions -------------------------------------------------------------------
   function applyCaptions() {
@@ -1657,6 +1993,7 @@
 
   async function checkFailover() {
     if (HouseTuner.isStandby || !HouseTuner.other || !handoffToken || switching || checking) return;
+    if (recPlaying) return;  // the backup has no recordings: wait for the main server
     checking = true;
     try {
       for (let i = 0; i < 2; i++) {
@@ -1695,11 +2032,18 @@
 
   applyCaptions();
   const arrived = new URLSearchParams(location.search);
-  if (arrived.has("play") || arrived.has("why")) history.replaceState(null, "", "/watch");
+  if (arrived.has("play") || arrived.has("why") || arrived.has("recording")) history.replaceState(null, "", "/watch");
+  const recsLoaded = loadRecs();
   loadLists().then(async () => {
     const why = arrived.get("why"), play = parseInt(arrived.get("play") || "", 10);
     if (why === "failover") status("The main server isn't answering: playing from the backup.");
     if (why === "back") status("Back on the main server.");
+    if (arrived.get("recording")) {  // from the admin page's Recordings
+      await recsLoaded;
+      const r = recs && [...recs.recording, ...recs.done].find((x) => String(x.id) === arrived.get("recording"));
+      if (r && r.playable) { playRec(r); return; }
+      status("That recording isn't there any more.");
+    }
     if (play) {
       const { status: code, data } = await api(`/watch/api/channel/${play}`);
       if (code === 200) { tune(data); return; }

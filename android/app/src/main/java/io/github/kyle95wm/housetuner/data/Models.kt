@@ -227,6 +227,8 @@ data class VersionResponse(
     @SerialName("offer_update") val offerUpdate: Boolean = false,
     /** The server can play a second picture (multi view). Older ones would stop the main one. */
     @SerialName("second_picture") val secondPicture: Boolean = false,
+    /** The server records (see [Recording]). */
+    val recordings: Boolean = false,
 )
 
 @Serializable

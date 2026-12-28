@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import __version__, badges, fixtures, github_releases, scores, standby, stats, tls, users, vpn
+from . import __version__, badges, fixtures, github_releases, nas, scores, standby, stats, tls, users, vpn
 from .epg import ingest as epg_ingest
 from .web.pages import router as pages_router
 from .web.watch import router as watch_router
@@ -24,9 +24,10 @@ from .admin.routes import router as admin_router
 from .api.devices import router as devices_router
 from .api.epg import router as epg_router
 from .api.lineup import router as lineup_router
+from .api.recordings import router as recordings_router
 from .api.sports import router as sports_router
 from .api.app_updates import router as app_updates_router
-from .streams import reconcile, timeshift
+from .streams import fill, reconcile, recorder, recplay, timeshift
 from .streams.proxy import hub
 from .streams.slots import slots
 from .api.streams import router as streams_router
@@ -70,6 +71,9 @@ async def lifespan(app: FastAPI):
             tasks.append(asyncio.create_task(refresh.scheduler()))
             tasks.append(asyncio.create_task(reconcile.run()))
             tasks.append(asyncio.create_task(epg_ingest.scheduler()))
+            tasks.append(asyncio.create_task(recorder.run()))
+            tasks.append(asyncio.create_task(fill.run()))
+            tasks.append(asyncio.create_task(nas.run()))
             if fixtures.key():
                 tasks.append(asyncio.create_task(fixtures.run()))
                 tasks.append(asyncio.create_task(badges.run()))
@@ -87,6 +91,7 @@ async def lifespan(app: FastAPI):
         stats.flush()  # don't lose the last half minute of viewing on a restart
     except Exception:  # noqa: BLE001
         log.exception("Writing viewing stats at shutdown failed")
+    await recorder.shutdown()  # keeps what it has; carries on at the next start
     await hub.aclose()
 
 
@@ -117,6 +122,7 @@ def create_app(run_scheduler: bool = True) -> FastAPI:
     app.include_router(app_updates_router)
     app.include_router(epg_router)
     app.include_router(sports_router)
+    app.include_router(recordings_router)
     # Small static files the TVs or sources can fetch (e.g. a test playlist), from DATA_DIR/files.
     files_dir = get_settings().data_dir / "files"
     files_dir.mkdir(parents=True, exist_ok=True)
@@ -180,6 +186,8 @@ def create_app(run_scheduler: bool = True) -> FastAPI:
             "admin_password_set": bool(get_settings().admin_password),
             "role": "standby" if standby.is_standby() else "primary",
             "streams": len(slots.active()),
+            # A deploy waits for these too: recordings about to start, and people watching one.
+            "recordings_soon": recorder.due_soon() + recplay.watching(),
             **({"synced_at": standby.sync_status().get("synced_at")} if standby.is_standby() else {}),
         }
 
