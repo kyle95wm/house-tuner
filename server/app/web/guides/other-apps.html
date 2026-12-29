@@ -1,0 +1,32 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">Do you already like TiviMate, UHF or another TV app? It can play the same channels, with the guide, your favourites and catch-up.</p>
+
+<h2>Make a login</h2>
+<p>This is on the admin page, for accounts with the <strong>Devices</strong> permission. If you don't have it, ask whoever looks after House Tuner to make you one.</p>
+<ol class="steps">
+  <li>Open <strong>Devices</strong>, then <strong>Other apps</strong>.</li>
+  <li>Type a name that says where it is, like <em>TiviMate in the den</em>, and tap <strong>Make a login</strong>.</li>
+  <li>It shows a server address, a username and a password. The password is only shown for 10 minutes, so do the next part straight away. If you miss it, <strong>New password</strong> makes another.</li>
+</ol>
+{{ shot("phone-other-apps", "A new login, ready to type into the app.", phone=True) }}
+
+<h2>Add it to the app</h2>
+<ol class="steps">
+  <li>In the app, add a playlist or account, and choose <strong>Xtream Codes</strong> as the kind.</li>
+  <li>Type in the server address, username and password exactly as shown, with the <code>http://</code> and the numbers at the end.</li>
+  <li>Wait for the channels and guide to load. The first time can take a few minutes.</li>
+</ol>
+<p>If your app only takes a playlist address, open <strong>The app only takes a playlist (M3U) address?</strong> under the new login.</p>
+
+<h2>Good to know</h2>
+<ul>
+  <li><strong>One login plays one stream at a time.</strong> Make one for each TV or phone, or they'll stop each other.</li>
+  <li><strong>For your own favourites,</strong> choose your name under <strong>Whose</strong>, next to the login.</li>
+  <li><strong>If a channel shows a short silent message instead,</strong> read it: it says why, for example that every stream is in use. These apps can't ask someone to give up a stream, as House Tuner can.</li>
+  <li><strong>Reminders, Night Mode and the rest of House Tuner's extras</strong> are only in House Tuner itself.</li>
+  <li><strong>There are no films or series,</strong> only live channels and catch-up.</li>
+  <li><strong>At home only.</strong> The address works on the home network, or through its VPN when you're away.</li>
+</ul>
+<div class="tip"><strong>Finished with an app?</strong> <strong>Revoke</strong> its login on the same page, and it stops working.</div>
+{% endblock %}

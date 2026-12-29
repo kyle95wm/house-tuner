@@ -1,0 +1,24 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">Quiet speech comes up and loud bangs come down, so nobody has to reach for the remote at night.</p>
+
+<h2>Is it on?</h2>
+<p>Press {{ k("OK") }} while watching and look at the bar along the bottom. A moon with <strong>Night</strong> means it's on for this channel. There's nothing to press: it's set for each channel, and works on every TV by itself.</p>
+{{ shot("tv-night", "The moon on the bar: Night Mode is on for this channel.") }}
+<p>A grey <strong>Night –</strong> means it's on for the channel, but this TV can't change the sound.</p>
+
+<h2>Choosing the channels</h2>
+<p>This is on the admin page, for accounts with the <strong>Lineup</strong> permission. If you don't have it, ask whoever looks after House Tuner.</p>
+<ul>
+  <li><strong>Everything from a provider, or a category:</strong> open <strong>Sources</strong>, then the provider's <strong>Categories</strong>. Tick <strong>Night Mode for every channel</strong> at the top, or set a category to On or Off.</li>
+  <li><strong>One channel:</strong> open the provider's <strong>Channels</strong> page and set the channel to On or Off.</li>
+</ul>
+<p>The closest setting wins: a channel's own, then its category's, then its provider's. A TV that's playing the channel changes within a minute, and says <em>"Night Mode on"</em> or <em>"Night Mode off"</em>.</p>
+
+<h2>Making it stronger or gentler</h2>
+<p>Open <strong>Night Mode</strong> on the admin page. The settings that come with it suit most channels. If you change some and don't like it, <strong>Back to defaults</strong> undoes everything.</p>
+{{ shot("phone-night-mode", "The Night Mode page on a phone.", phone=True) }}
+
+<div class="tip"><strong>Surround sound:</strong> with Night Mode on, the TV works on the sound itself instead of passing Dolby to a receiver. For a channel you want in full surround, turn it off.</div>
+<p>Night Mode is only for the TVs, not for the player on phones and computers.</p>
+{% endblock %}

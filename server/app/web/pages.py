@@ -26,17 +26,20 @@ TV_GUIDES = [
     ("basics", "Watching TV: the basics", "Changing channel, the OK menu, the channel list and recent channels."),
     ("tv-guide", "Finding what's on", "The TV guide: what's on now, later today and the next few days."),
     ("catch-up", "Catch-up, pausing and rewinding", "Watch a programme you missed, or pause live TV and carry on later."),
+    ("recordings", "Recording programmes", "Record from the guide or while you watch, and play it back on any TV, phone or computer."),
     ("reminders", "Reminders", "Get a nudge on any TV when a programme is about to start."),
     ("search", "Searching", "Find a programme or channel by typing or by voice."),
     ("sports", "Sports", "Games on now and coming up, and following your teams."),
+    ("two-channels", "Watching two channels at once", "Two games side by side, with the sound from the one you choose."),
     ("favourites", "Favourites", "Keep the channels the house watches most at the top of the list."),
     ("captions-audio", "Captions and audio language", "Turn subtitles on or off, or switch to another language."),
+    ("night-mode", "Night Mode", "Clearer speech and fewer loud bangs, on the channels you choose."),
     ("busy", "“All streams in use”", "Why a channel sometimes asks before it plays, and what to choose."),
     ("new-tv", "Setting up a new TV", "Installing House Tuner on another TV in the house."),
 ]
 PHONE_GUIDES = [
     ("watch", "Watching on a phone or computer", "Live TV and catch-up in a browser, at home or away, and setting up a device the first time."),
-    ("recordings", "Recording programmes", "Record from the guide or while you watch, and play it back on a phone or computer."),
+    ("other-apps", "Using TiviMate, UHF and other apps", "Watch the same channels in an app you already like."),
     ("signing-in", "Signing in and your password", "Using the admin page from your phone, and changing your password."),
     ("approve-tv", "Approving a new TV", "Letting a TV in when it shows a pairing code."),
     ("whats-playing", "What's playing and what's been watched", "See which TVs are watching what, stop a stream, and look back."),
@@ -68,7 +71,8 @@ def _render(request: Request, name: str, **ctx):
     return templates.TemplateResponse(
         request, name,
         {"install_url": f"http://{host}:8788/install", "watch_setup_url": main_setup,
-         "backup_setup_url": backup_setup, "tv_guides": TV_GUIDES, "phone_guides": [g for g in PHONE_GUIDES if not _hidden(g[0])],
+         "backup_setup_url": backup_setup, "tv_guides": [g for g in TV_GUIDES if not _hidden(g[0])],
+         "phone_guides": [g for g in PHONE_GUIDES if not _hidden(g[0])],
          "recordings_on": recordings.on(), **ctx},
         headers={"Cache-Control": "no-cache"},
     )

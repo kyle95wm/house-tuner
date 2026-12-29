@@ -41,7 +41,7 @@ def test_install_port_links_to_the_guide():
 
 GUIDE_SLUGS = [
     "basics", "tv-guide", "catch-up", "reminders", "search", "favourites", "captions-audio", "busy",
-    "new-tv", "signing-in", "approve-tv", "whats-playing",
+    "new-tv", "signing-in", "approve-tv", "whats-playing", "sports", "watch", "two-channels", "night-mode", "other-apps",
 ]
 
 

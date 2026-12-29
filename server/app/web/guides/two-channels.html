@@ -1,0 +1,28 @@
+{% extends "guides/_guide.html" %}
+{% block guide %}{% from "guides/_macros.html" import shot, k %}
+<p class="lead">Two games on at the same time? Watch both, side by side, and move the sound between them.</p>
+
+<h2>Starting it</h2>
+<ol class="steps">
+  <li>While you watch the first channel, press {{ k("OK") }} and choose <strong>Second picture</strong>, the button with two little screens.</li>
+  <li>Pick the second channel from the list. It plays on the right, beside the first one.</li>
+</ol>
+{{ shot("tv-two", "Two channels side by side. The one with the coloured frame has the sound.") }}
+
+<h2>While both are on</h2>
+<ul>
+  <li><strong>Move the sound:</strong> press {{ k("◀") }} or {{ k("▶") }}. The picture with the sound has the coloured frame and the 🔈.</li>
+  <li><strong>Change channel:</strong> {{ k("▲") }} and {{ k("▼") }} change the picture you're listening to, through the list you picked it from.</li>
+  <li><strong>Make one bigger:</strong> {{ k("OK") }} makes the picture you're listening to large and the other one small. {{ k("OK") }} again puts them side by side. Moving the sound swaps them round.</li>
+  <li><strong>Open the OK menu:</strong> hold {{ k("OK") }}. The channel list and Info are in there too, because {{ k("◀") }} and {{ k("▶") }} move the sound for now.</li>
+</ul>
+{{ shot("tv-two_big", "OK makes the picture you're listening to the large one.") }}
+
+<h2>Going back to one</h2>
+<p>Press {{ k("Back") }}. The picture you're listening to stays.</p>
+
+<h2>If it says there's no stream free</h2>
+<p>The second picture uses a stream of its own, and only a free one. If they're all in use, the TV says so instead of taking one from another TV. A channel from another provider may still work.</p>
+<div class="tip"><strong>Good to know:</strong> this is for live TV. Starting catch-up closes the second picture.</div>
+<p>It works on a phone or computer too: see <a href="/guides/watch">Watching on a phone or computer</a>.</p>
+{% endblock %}

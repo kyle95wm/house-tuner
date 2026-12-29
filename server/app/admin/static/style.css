@@ -60,6 +60,10 @@ td.code { font: 600 18px ui-monospace, Menlo, monospace; letter-spacing: 1px; co
 dl.login { display: grid; grid-template-columns: max-content 1fr; gap: 8px 18px; margin: 12px 0; align-items: baseline; }
 dl.login dt { color: var(--muted); }
 dl.login dd { margin: 0; font: 600 18px ui-monospace, Menlo, monospace; color: var(--head, var(--gold)); overflow-wrap: anywhere; user-select: all; }
+@media (max-width: 480px) { /* the address on one line: a break in it is easy to mistype */
+  dl.login { grid-template-columns: 1fr; gap: 2px; }
+  dl.login dd { margin-bottom: 8px; }
+}
 img.logo { height: 28px; max-width: 60px; object-fit: contain; display: block; }
 .small { font-size: 13px; } .muted { color: var(--muted); }
 .ok-text { color: var(--ok); } .error-text { color: var(--err); } .warn { color: var(--err); } .warn-text { color: var(--attn); }
