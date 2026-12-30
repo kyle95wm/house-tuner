@@ -4,7 +4,8 @@ app/recordings.py, the same as in a browser.
     GET    /api/v1/recordings                    {on, recording, scheduled, done, failed}
     POST   /api/v1/recordings                    {channel_id, programme_start | minutes, anyway}
                                                  409 {reason: clash, message}: ask, then send anyway
-                                                 (with programme_start: before_min, after_min too)
+                                                 (with programme_start: before_min, after_min and
+                                                 from_start too)
     POST   /api/v1/recordings/{id}/times         {before_min, after_min, anyway}: start earlier, end later
     POST   /api/v1/recordings/{id}/stop          cancel one coming up, or end one being made
     DELETE /api/v1/recordings/{id}
@@ -38,6 +39,8 @@ class RecordIn(BaseModel):
     # How many minutes before the programme it starts, and after it ends (None: the usual).
     before_min: int | None = Field(None, ge=0, le=recordings.MAX_BEFORE_MIN)
     after_min: int | None = Field(None, ge=0, le=recordings.MAX_AFTER_MIN)
+    # A programme that has begun: its start too, from catch-up once the recording is over.
+    from_start: bool = False
     anyway: bool = False  # said yes to recording more at once than the provider sends
 
 
@@ -68,7 +71,8 @@ def record(body: RecordIn, device: Device = Depends(current_device), s: Session 
         raise HTTPException(404, {"reason": "no_such_channel", "message": "That channel isn't there any more"})
     try:
         if body.programme_start is not None:
-            r = recordings.book_programme(s, device, ch, body.programme_start, body.anyway, body.before_min, body.after_min)
+            r = recordings.book_programme(s, device, ch, body.programme_start, body.anyway, body.before_min, body.after_min,
+                                          body.from_start)
         elif body.minutes is not None:
             r = recordings.book_minutes(s, device, ch, body.minutes, body.anyway)
         else:

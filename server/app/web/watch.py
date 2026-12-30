@@ -847,6 +847,8 @@ class RecordIn(BaseModel):
     # How many minutes before the programme it starts, and after it ends (None: the usual).
     before_min: int | None = Field(None, ge=0, le=recordings.MAX_BEFORE_MIN)
     after_min: int | None = Field(None, ge=0, le=recordings.MAX_AFTER_MIN)
+    # A programme that has begun: its start too, from catch-up once the recording is over.
+    from_start: bool = False
     anyway: bool = False  # said yes to recording more at once than the provider sends
 
 
@@ -872,7 +874,8 @@ def record(body: RecordIn, request: Request, v: Viewer = Depends(viewer), s: Ses
         raise HTTPException(404, {"reason": "no_such_channel"})
     try:
         if body.programme_start is not None:
-            r = recordings.book_programme(s, v.user, ch, body.programme_start, body.anyway, body.before_min, body.after_min)
+            r = recordings.book_programme(s, v.user, ch, body.programme_start, body.anyway, body.before_min, body.after_min,
+                                          body.from_start)
         elif body.minutes is not None:
             r = recordings.book_minutes(s, v.user, ch, body.minutes, body.anyway)
         else:

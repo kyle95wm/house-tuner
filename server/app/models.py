@@ -367,6 +367,9 @@ class Recording(Base):
     # That padding, in seconds: how long before the programme it starts, and after it ends.
     pad_before: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     pad_after: Mapped[int] = mapped_column(Integer, default=120, server_default="120")
+    # Asked for once the programme had begun, but wanted from its start: [start] is then
+    # before it was asked for, and what had gone by comes from catch-up (streams/fill.py).
+    from_start: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
     # Who asked: their account decides which providers it may use.
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), index=True)
     asked_by: Mapped[str] = mapped_column(String(100), default="")

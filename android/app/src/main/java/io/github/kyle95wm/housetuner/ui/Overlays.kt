@@ -178,6 +178,7 @@ fun HudButtons(
     // While a recording plays, the buttons about the channel would be about something not on screen.
     val playingRecording = vm.recPlaying.collectAsStateWithLifecycle().value != null
     val canRecord by vm.recordingsOn.collectAsStateWithLifecycle()
+    val catchup by vm.catchup.collectAsStateWithLifecycle()
     val recordings by vm.recordings.collectAsStateWithLifecycle()
     val first = remember { FocusRequester() }
     val firstRecent = remember { FocusRequester() }
@@ -228,7 +229,8 @@ fun HudButtons(
             )
             // Only when this channel actually carries more than one audio track.
             if (audioTrackCount > 1) HudIconButton(HudIcon.Audio, "Audio ($audioTrackCount tracks)", onAudio)
-            if (canRecord && !playingRecording) {
+            // In catch-up, only while that programme is still on: a finished one can't be recorded.
+            if (canRecord && !playingRecording && catchup?.let { it.stop <= nowS } != true) {
                 val rec = current?.let { recordings?.now(it.id, nowS) }
                 HudIconButton(HudIcon.Record, if (rec != null) "Recording until ${clock(rec.end)} · OK to stop" else "Record", onRecord, active = rec != null)
             }

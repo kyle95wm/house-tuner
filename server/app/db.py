@@ -16,7 +16,7 @@ from .models import Base, FavGroup, Setting
 log = logging.getLogger(__name__)
 
 # Bump when the schema changes, and add a step to _migrate().
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 22
 
 DEFAULT_SETTINGS = {
     "lineup_version": "1",
@@ -193,6 +193,10 @@ def _migrate(conn, from_version: int) -> None:
         for name, was in (("pad_before", 120), ("pad_after", 600)):
             if cols and name not in cols:
                 conn.exec_driver_sql(f"ALTER TABLE recordings ADD COLUMN {name} INTEGER NOT NULL DEFAULT {was}")
+    if from_version < 22:  # recordings of a programme that had begun, wanted from its start
+        cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(recordings)")}
+        if cols and "from_start" not in cols:
+            conn.exec_driver_sql("ALTER TABLE recordings ADD COLUMN from_start BOOLEAN NOT NULL DEFAULT 0")
 
 
 def _forget_reused_ids(db) -> None:

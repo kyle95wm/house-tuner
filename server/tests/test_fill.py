@@ -19,6 +19,7 @@ from app.streams.slots import slots
 from .test_links import ch, tune
 from .test_proxy import PAT, PMT
 from .test_recorder import check_file, lines, rec  # noqa: F401 (fixtures)
+from .test_recordings import guide, listed, web
 from .test_slots import pair
 from .test_timeshift import _frame, _wait
 
@@ -36,6 +37,7 @@ class Archive:
         self.slow = 0.0
         self.open = 0
         self.html = False
+        self.breaks = False  # the connection drops there, rather than ending
 
     def __call__(self, request):
         who = request.url.host.split(".")[0]
@@ -61,6 +63,8 @@ class _Past(httpx.AsyncByteStream):
         for i in range(int(self.seconds * 10)):
             yield _frame(ARCHIVE_PTS + i * 9000, True) + _frame(ARCHIVE_PTS + i * 9000 + 4500, False) * 12
             await asyncio.sleep(self.archive.slow)
+        if self.archive.breaks:
+            raise httpx.ReadError("dropped")
 
     async def aclose(self):
         self.archive.open -= 1
@@ -283,3 +287,101 @@ def test_the_page_says_its_being_looked_for(admin, rec, archive):  # noqa: F811
     assert "Looking for it in catch-up" in admin.get("/admin/recordings").text
     go(admin)
     assert "Looking for it in catch-up" not in admin.get("/admin/recordings").text
+
+
+def test_a_programme_recorded_from_its_start(admin, rec, archive):  # noqa: F811
+    """Asked for partway through: recorded from then on, and the rest comes from catch-up."""
+    now = int(time.time())
+    start = now - 130
+    guide("Main", "101", (start, now + 1800, "The Game"))
+    me = web(admin)
+    d = me(channel_id=ch("Main", "101"), programme_start=start, from_start=True).json()["recording"]
+    assert d["start"] == start and d["late_s"] == 0 and d["end"] == now + 1800 + 120
+    # Changing when it ends leaves its start alone, even before the recorder has taken it on.
+    d = me(f"/{d['id']}/times", before_min=0, after_min=5).json()["recording"]
+    assert (d["start"], d["end"]) == (start, now + 1800 + 300)
+    rec.check()
+    rec.wait_for(d["id"], 2)
+    [d] = listed(admin)["recording"]
+    # Still to come, not missing.
+    assert 110 <= d["start_to_come_s"] <= 140 and d["lead_s"] == d["start_to_come_s"]
+    assert d["missing"] == [] and d["missing_s"] == 0 and d["playable"]
+    assert "comes from catch-up once it ends" in admin.get("/admin/recordings").text
+    row = rec.finish(d["id"])
+    assert row.gaps[0][0] == start and not row.filled
+    [d] = listed(admin)["done"]
+    assert d["start_to_come_s"] > 0 and d["missing"] == [] and d["filling"]
+    before = d["seconds"]
+    with session_scope() as s:
+        s.get(Recording, row.id).end -= fill.SETTLE_S  # a few minutes later
+    go(admin)
+    assert archive.asked[0][:2] == ("main", start // 60 * 60)
+    row = rec.row(row.id)
+    assert row.filled and row.seconds >= before + 105
+    # All there, but for up to half a segment at the join (less than counts as a gap outside these tests).
+    assert sum(b - a for a, b in row.gaps) <= 1
+    assert abs(check_file(row)[0].at_ms / 1000 - start) <= 3
+    [d] = listed(admin)["done"]
+    assert d["lead_s"] == d["start_to_come_s"] == 0 and d["missing_s"] <= 1
+
+
+def test_a_start_that_cant_be_had_is_missing(admin, rec, archive, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(fill, "TRIES", 1)
+    archive.status.update(main=404, backup=404)
+    start = began()
+    rid = recording([(0, 60)], start)
+    with session_scope() as s:
+        s.get(Recording, rid).from_start = True
+    assert listed(admin)["done"][0]["start_to_come_s"] == 60
+    go(admin)
+    [d] = listed(admin)["done"]
+    assert d["start_to_come_s"] == 0 and d["lead_s"] == 60 and d["missing"] == [[start, start + 60]]
+
+
+def test_from_the_start_needs_catch_up(admin, rec, archive):  # noqa: F811
+    now = int(time.time())
+    guide("Main", "101", (now - 600, now + 1800, "The Game"), (now + 7200, now + 9000, "The Final"))
+    with session_scope() as s:
+        for c in s.query(SourceChannel):
+            c.catchup_days = 0
+    me = web(admin)
+    body = dict(channel_id=ch("Main", "101"), programme_start=now - 600)
+    r = me(**body, from_start=True)
+    assert r.status_code == 400 and "from now on" in r.json()["message"]
+    assert me(**body).json()["recording"]["late_s"] >= 600
+    # One still to come has its start anyway.
+    d = me(channel_id=ch("Main", "101"), programme_start=now + 7200, from_start=True).json()["recording"]
+    assert d["start"] == now + 7200 and not rec.row(d["id"]).from_start
+
+
+def test_recordings_from_before_werent_wanted_from_their_start(admin, rec, archive):  # noqa: F811
+    from sqlalchemy import text
+
+    from app import db
+    rid = recording([], began())
+    with db.get_engine().begin() as c:
+        c.execute(text("ALTER TABLE recordings DROP COLUMN from_start"))
+        db._migrate(c, 21)
+    assert rec.row(rid).from_start is False
+
+
+@pytest.mark.parametrize("breaks", [False, True])
+def test_an_archive_that_stops_early_is_asked_for_the_rest(admin, rec, archive, monkeypatch, breaks):  # noqa: F811
+    """As a programme's start may, being long: what came is kept, and only the rest asked for."""
+    monkeypatch.setattr(fill, "RETRY_S", 0.0)
+    archive.lasts, archive.breaks = 90.0, breaks
+    start = began()  # (20 s past the minute)
+    rid = recording([(0, 400)], start, length=420)
+    seen = []
+    for _ in range(20):
+        go(admin)
+        row = rec.row(rid)
+        seen.append(row.seconds)
+        if row.filled:
+            break
+    assert row.filled and sum(b - a for a, b in row.gaps) <= 3
+    assert len(seen) > 1 and seen == sorted(seen)  # more each time
+    segs = check_file(row)
+    assert abs(row.seconds - 420) <= 6  # nothing twice
+    assert all(b.at_ms - a.end_ms > -1500 for a, b in zip(segs, segs[1:]))
+    assert leftovers() == [] and slots.active() == [] and archive.open == 0

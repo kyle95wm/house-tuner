@@ -1265,6 +1265,7 @@
     } else notes.push(`${at(from)}${r.state === "done" ? ` · ${mins(r.seconds)}` : ` – ${hm(to)}`}`);
     if (r.state === "scheduled" && r.programme_start) notes.push(`Records ${hm(r.start)} – ${hm(r.end)}`);
     if (r.late_s >= 60 && r.state !== "failed") notes.push(`Begins ${mins(r.late_s)} into the programme`);
+    if (r.start_to_come_s) notes.push(`The first ${mins(r.start_to_come_s)} comes from catch-up ${r.state === "recording" ? "once it ends" : "soon"}`);
     if (r.state === "failed") notes.push(`<span class="r-warn">${esc(r.message)}</span>`);
     if (r.cut_short && r.state === "done") notes.push(`<span class="r-warn">Cut short: ${esc(r.message)}</span>`);
     if (r.missing_s) notes.push(`<span class="r-warn" title="${esc(r.missing.map(([a, b]) => `${mins(b - a)} at ${hm(a)}`).join(", "))}">${mins(r.missing_s)} missing${r.missing.length === 1 ? ` at ${hm(r.missing[0][0])}` : ` in ${r.missing.length} places`}</span>`);
@@ -1333,8 +1334,10 @@
   const BEFORES = [0, 2, 5, 10, 15, 30, 60], AFTERS = [0, 2, 5, 10, 15, 30, 60, 90, 120, 180, 240];
   const span = (m) => (m < 60 ? `${m} minutes` : m === 60 ? "1 hour" : `${m / 60} hours`);
   // Ask for both, then [f] with {before_min, after_min}. [begun]: too late to start earlier.
+  // [yes]: the button, or several, each with what it adds: [[label, {...}], ...].
   function askTimes(title, text, begun, before, after, yes, f, no = "Cancel") {
-    ask(title, text, [[yes, () => f({ before_min: +$("rec-before").value, after_min: +$("rec-after").value })]], no);
+    ask(title, text, (Array.isArray(yes) ? yes : [[yes, {}]]).map(([label, more]) =>
+      [label, () => f({ before_min: +$("rec-before").value, after_min: +$("rec-after").value, ...more })]), no);
     const fill = (id, list, value, word) => {
       $(id).innerHTML = [...new Set([...list, value])].sort((a, b) => a - b)
         .map((m) => `<option value="${m}"${m === value ? " selected" : ""}>${m ? `${span(m)} ${word}` : "on time"}</option>`).join("");
@@ -1346,8 +1349,10 @@
   }
   const askProgramme = (ch, p, done = null) => {
     const begun = p.start <= Date.now() / 1000;
-    askTimes(`Record ${p.title}?`, `${begun ? `On now, until ${hm(p.stop)}` : `${at(p.start)} – ${hm(p.stop)}`}. Programmes don't always keep to the guide's times.`,
-      begun, BEFORE, AFTER, "● Record", (times) => book(ch, { programme_start: p.start, ...times }, done));
+    // Its start is in catch-up: the server adds it once the recording is over.
+    const whole = begun && canCatchUp(ch, p);
+    askTimes(`Record ${p.title}?`, `${begun ? `On now, until ${hm(p.stop)}` : `${at(p.start)} – ${hm(p.stop)}`}. Programmes don't always keep to the guide's times.${whole ? " From the start: what you've missed is added from catch-up after it ends." : ""}`,
+      begun, BEFORE, AFTER, whole ? [["● Record from the start", { from_start: true }], ["● Record from now", {}]] : "● Record", (times) => book(ch, { programme_start: p.start, ...times }, done));
   };
   function askChange(r, done = null) {
     askTimes("Change times", `${r.title}, ${at(r.programme_start)} – ${hm(r.programme_stop)}.`, r.state === "recording",
@@ -1396,7 +1401,7 @@
     }
     if (code !== 200) { ask("It can't be recorded", data.message || "The server isn't answering.", [], "OK"); return; }
     const r = data.recording;
-    status(r.start <= Date.now() / 1000 + 5 ? `Recording ${r.title} until ${hm(r.end)}.` : `${r.title} will be recorded.`);
+    status(r.start <= Date.now() / 1000 + 5 ? `Recording ${r.title} until ${hm(r.end)}.${what.from_start ? " Its start is added after that." : ""}` : `${r.title} will be recorded.`);
     await loadRecs();
     if (done) done();
   }
@@ -1421,7 +1426,8 @@
   function paintRecord() {
     if (!recordBtn) return;
     const r = recNow();
-    recordBtn.hidden = !current || !!catchup || !!recPlaying || !recs;
+    // In catch-up, only while that programme is still on: a finished one can't be recorded.
+    recordBtn.hidden = !current || (!!catchup && catchup.end <= Date.now() / 1000) || !!recPlaying || !recs;
     recordBtn.classList.toggle("recording", !!r);
     recordBtn.innerHTML = r ? '<span class="rec-dot">●</span> Recording' : "● Record";
     recordBtn.title = r ? `${r.title}, until ${hm(r.end)}` : "Record this channel";
@@ -1435,7 +1441,14 @@
       return;
     }
     if (!guide[ch.id]) { try { await fetchGuide([ch.id]); } catch (_) { /* no guide, then */ } }
-    const p = nowOf(ch.id), now = Date.now() / 1000;
+    if (current !== ch) return;
+    const p = nowOf(ch.id);
+    if (catchup) {  // the programme being watched, not whatever else is on
+      if (p && p.start === catchup.start) askProgramme(ch, p);
+      else ask("It can't be recorded", `${catchup.title} ${catchup.end <= Date.now() / 1000 ? "has finished" : "isn't in the guide any more"}.`, [], "OK");
+      return;
+    }
+    const now = Date.now() / 1000;
     const answers = p ? [[`${p.title} (until ${hm(p.stop)}, and a little more)`, () => askProgramme(ch, p)]] : [];
     for (const h of [0.5, 1, 2, 3]) {
       answers.push([`${h < 1 ? "30 minutes" : h === 1 ? "1 hour" : `${h} hours`} (until ${hm(now + h * 3600)})`, () => book(ch, { minutes: h * 60 })]);
@@ -1444,14 +1457,16 @@
   }
 
   // -- playing one
-  const PLACES = "housetuner.places";  // how far each was watched, in this browser: {id: seconds}
+  // How far each was watched, in this browser: {id: seconds}. Counted from when it should
+  // begin, so a place stays right when its start is added from catch-up (r.lead_s: what isn't there).
+  const PLACES = "housetuner.places";
   const places = () => { try { return JSON.parse(store.getItem(PLACES) || "{}"); } catch (_) { return {}; } };
-  const place = (r) => places()[r.id] || 0;
+  const place = (r) => Math.max(0, (places()[r.id] || 0) - (r.lead_s || 0));
   function keepPlace(r, seconds) {
     const all = places();
     // Barely begun, or as good as over: next time from the start.
     if (seconds < 30 || (r.state === "done" && seconds > r.seconds - 60)) delete all[r.id];
-    else all[r.id] = Math.floor(seconds);
+    else all[r.id] = Math.floor(seconds) + (r.lead_s || 0);
     store.setItem(PLACES, JSON.stringify(all));
   }
   const clock = (s) => `${s >= 3600 ? `${Math.floor(s / 3600)}:` : ""}${String(Math.floor((s % 3600) / 60)).padStart(s >= 3600 ? 2 : 1, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;

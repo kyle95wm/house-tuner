@@ -322,6 +322,10 @@ private fun RecordingDetails(r: Recording, modifier: Modifier) {
         )
         if (r.problem.isNotBlank()) Text("${r.problem}. Still trying.", color = Tuner.Error, fontSize = 14.sp)
         if (r.lateS >= 60) Text("The first ${howLong(r.lateS)} had gone when it was asked for.", color = Tuner.Muted, fontSize = 14.sp)
+        if (r.startToComeS > 0) Text(
+            "The first ${howLong(r.startToComeS)} comes from catch-up ${if (r.state == "recording") "once it ends" else "soon"}.",
+            color = Tuner.Muted, fontSize = 14.sp,
+        )
         missingText(r)?.let { Text(it, color = Tuner.Text, fontSize = 14.sp) }
         if (r.message.isNotBlank()) Text((if (r.cutShort) "Cut short: " else "") + r.message, color = Tuner.Text, fontSize = 14.sp,
             maxLines = 3, overflow = TextOverflow.Ellipsis)

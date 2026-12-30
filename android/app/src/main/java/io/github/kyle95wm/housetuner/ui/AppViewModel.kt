@@ -1932,13 +1932,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** Record from the OK menu: what's on, or for how long; or stop it. */
+    /** Record from the OK menu: what's on, or for how long; or stop it. In catch-up, only the
+     *  programme being watched, while it's still on. */
     fun askToRecord(ch: Channel) {
         viewModelScope.launch {
             withTimeoutOrNull(1_500) { loadRecordings() } // another TV may have asked for it
             val now = ServerClock.nowS()
             val rec = _recordings.value?.now(ch.id, now)
             val on = nowNext.data.value[ch.id]?.firstOrNull { it.isOn(now) }
+            val cu = _catchup.value
+            if (rec == null && cu != null) {
+                if (on != null && on.start == cu.programmeStart) record(ch, on)
+                else _messages.tryEmit(
+                    if (cu.stop <= now) "${cu.title} has finished, so it can't be recorded"
+                    else "${cu.title} isn't in the guide any more, so it can't be recorded"
+                )
+                return@launch
+            }
             _ask.value = if (rec != null) Ask(
                 "Recording ${rec.title}",
                 "Until ${clock(rec.end)} on ${ch.name}" + if (rec.canStop) "" else "\n${askedFor(rec)}",
@@ -1964,17 +1974,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Record [p]: first how early and how late, with the usual already there. */
     fun record(ch: Channel, p: Programme) {
         val begun = p.start <= ServerClock.nowS()
+        // Its start is in catch-up: the server adds it once the recording is over.
+        val whole = begun && ch.catchupDays > 0 && p.start >= ServerClock.nowS() - ch.catchupDays * 86_400L
         val times = Times(if (begun) null else Times.USUAL_BEFORE, Times.USUAL_AFTER)
         _ask.value = Ask(
             "Record ${p.title}?",
             (if (begun) "On now, until ${clock(p.stop)}" else "${dayAndTime(p.start)} – ${clock(p.stop)}") + " on ${ch.name}.\n" +
-                "Programmes don't always keep to the guide's times.",
-            listOf(
-                Ask.Option("● Record") {
-                    book(p.title, RecordRequest(ch.id, programmeStart = p.start, beforeMin = times.before, afterMin = times.after))
-                },
-                Ask.Option("Don't record"),
-            ),
+                "Programmes don't always keep to the guide's times." +
+                if (whole) "\nFrom the start: what you've missed is added from catch-up after it ends." else "",
+            buildList {
+                fun go(fromStart: Boolean) = book(
+                    p.title,
+                    RecordRequest(ch.id, programmeStart = p.start, beforeMin = times.before, afterMin = times.after, fromStart = fromStart),
+                )
+                if (whole) add(Ask.Option("● Record from the start") { go(true) })
+                add(Ask.Option(if (whole) "● Record from now" else "● Record") { go(false) })
+                add(Ask.Option("Don't record"))
+            },
             times,
         )
     }
@@ -2026,7 +2042,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 EventLog.add("Recording asked for: ${rec.title} on ${rec.channel}")
                 _messages.tryEmit(
                     if (rec.start > ServerClock.nowS() + 30) "${rec.title} will be recorded"
-                    else "Recording ${rec.title} until ${clock(rec.end)}"
+                    else "Recording ${rec.title} until ${clock(rec.end)}" + if (r.fromStart) ". Its start is added after that" else ""
                 )
             }
             loadRecordings()
@@ -2108,8 +2124,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // -- playing one
 
-    /** Where [r] was left on this TV, in ms (0: at its start). */
-    fun placeOf(r: Recording): Long = places[r.id] ?: 0
+    /** Where [r] was left on this TV, in ms (0: at its start). Kept as counted from when it should
+     *  begin, so it stays right when its start is added from catch-up. */
+    fun placeOf(r: Recording): Long = ((places[r.id] ?: 0) - r.leadS * 1000).coerceAtLeast(0)
 
     /** Play [r] from where it was left. It uses no provider's stream, so this TV's is let go. */
     fun playRecording(r: Recording, fromStart: Boolean = false) {
@@ -2153,7 +2170,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val all = player.durationMs
         // Barely begun, or as good as over: next time from the start.
         if (at < 30_000 || (!player.recordingGrows && all > 0 && at > all - 60_000)) forgetPlace(r.id)
-        else { places[r.id] = at; savePlaces() }
+        else { places[r.id] = at + r.leadS * 1000; savePlaces() }
     }
 
     private fun forgetPlace(id: Int) { if (places.remove(id) != null) savePlaces() }

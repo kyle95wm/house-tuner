@@ -2,7 +2,8 @@
 
 Once a recording is over, what's missing from it is asked for from the channel's archive (or
 that of the same channel on another provider), cut into segments like the rest, and put in
-its place. The provider's clock may be a little out, so a join can repeat or miss a few
+its place. That's also how one asked for partway through a programme gets the programme's start
+(Recording.from_start). The provider's clock may be a little out, so a join can repeat or miss a few
 seconds. What can't be had stays listed as missing.
 
 It needs a stream, like anything else, and is the least important user of one: it only
@@ -51,6 +52,8 @@ SETTLE_S = 5 * 60
 # Tries that go wrong, and how long between them. No stream free doesn't count as one...
 TRIES = 3
 RETRY_S = 10 * 60
+# ...nor does one that got at least this much of what's missing.
+GOOD_S = 60.0
 # ...but it isn't waited for past this.
 GIVE_UP_S = 12 * 3600
 BLOCK = TS * 256
@@ -204,20 +207,32 @@ def _lease(channel_id: int, rec_id: int, title: str, gaps: list[list[int]]) -> t
         return lease, ask
 
 
+def _rest(gap: list[int], segs: list[Seg]) -> list[int] | None:
+    """What's left of [gap] once [segs] of it have come, in order: an archive's stream may end
+    or break off early. None: all of it is there (to within a segment)."""
+    if not segs:
+        return gap
+    got = segs[-1].end_ms
+    if gap[1] * 1000 - got <= max(recorder.GAP_S, recorder.SEGMENT_S) * 1000:
+        return None
+    return [-(-got // 1000), gap[1]]
+
+
 async def _from(channel_id: int, rec_id: int, title: str, gaps: list[list[int]], out: RecordingFile) -> list[list[int]] | None:
-    """Fetch what [channel_id]'s archive has of [gaps] into [out]. Returns the gaps it had, or
-    None when there was no stream for it."""
+    """Fetch what [channel_id]'s archive has of [gaps] into [out]. Returns what's still
+    missing, or None when there was no stream for it."""
     lease, ask = await anyio.to_thread.run_sync(_lease, channel_id, rec_id, title, gaps)
     if lease is None:
         return None
     device_id = lease.device_id
-    had = []
+    left = list(gaps)
     try:
         # As for any catch-up (api/streams.py): the hub doesn't count this connection.
         hub.drop_viewers(lambda lid: not slots.is_active(lid), "ended")
         others = sum(1 for x in slots.active(lease.source_id) if (x.catchup_title or not x.upstream_url) and x.id != lease.id)
         hub.make_room(lease.source_id, slots.capacity(lease.source_id, lease.max_streams) - others, keep=None)
         for url, asked_ms, gap in ask:
+            before = len(out.segs)
             task = _busy[lease.id] = asyncio.create_task(_fetch(lease, url, asked_ms, gap, out))
             try:
                 while not task.done():
@@ -227,7 +242,6 @@ async def _from(channel_id: int, rec_id: int, title: str, gaps: list[list[int]],
                     else:
                         task.cancel()
                 task.result()
-                had.append(gap)
             except asyncio.CancelledError:
                 if slots.is_active(lease.id):
                     raise  # the server is stopping
@@ -238,12 +252,15 @@ async def _from(channel_id: int, rec_id: int, title: str, gaps: list[list[int]],
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
                 _busy.pop(lease.id, None)
+            i = left.index(gap)
+            rest = _rest(gap, out.segs[before:])
+            left[i:i + 1] = [rest] if rest else []
     finally:
         if slots.is_active(lease.id):
             slots.release(lease.id, device_id)
         else:
             slots.heartbeat(lease.id, device_id)  # it has let go: whoever took it can start
-    return had
+    return left
 
 
 # ---- putting it in -------------------------------------------------------------------------
@@ -326,6 +343,27 @@ def _waiting() -> list[int]:
         return out
 
 
+def _archives(s, ch: SourceChannel | None, user_id: int | None) -> list[SourceChannel]:
+    """The channel, and the same one on other providers, where they keep past programmes."""
+    if ch is None:
+        return []
+    every = [ch] if ch.source.enabled else []
+    every += [c for c, _ in links.linked(s, ch, sources=source_ids_for(s, user_id))]
+    return [c for c in every if c.catchup_days > 0]
+
+
+def can_have(s, ch: SourceChannel, user_id: int | None, start: int, end: int) -> bool:
+    """Whether some provider's archive should have [start, end) of the channel, in a form that
+    can be put in a recording."""
+    for c in _archives(s, ch, user_id):
+        try:
+            if not is_hls_url(catchup_url(c.source, c, start, end, int(time.time()))):
+                return True
+        except CatchupError:
+            pass
+    return False
+
+
 def _plan(root: Path, rec_id: int) -> Plan | None:
     """What to look for, and where; None if there's nothing to do (which is then noted)."""
     with session_scope() as s:
@@ -341,11 +379,7 @@ def _plan(root: Path, rec_id: int) -> Plan | None:
         end = max([segs[-1].end_ms / 1000] + [g[1] for g in r.gaps])
         gaps = find_gaps(segs, r.start, end)
         ch = s.scalar(select(SourceChannel).where(SourceChannel.id == r.channel_id).options(selectinload(SourceChannel.source)))
-        every = []
-        if ch is not None:
-            every = [ch] if ch.source.enabled else []
-            every += [c for c, _ in links.linked(s, ch, sources=source_ids_for(s, r.user_id))]
-        channels = [c.id for c in every if c.catchup_days > 0]
+        channels = [c.id for c in _archives(s, ch, r.user_id)]
         if not gaps or not channels:
             r.gaps, r.filled = gaps, True
             return None
@@ -366,20 +400,22 @@ async def _fill(root: Path, rec_id: int) -> None:
     try:
         for channel_id in plan.channels:
             try:
-                had = await _from(channel_id, rec_id, plan.title, left, extra)
+                rest = await _from(channel_id, rec_id, plan.title, left, extra)
             except CantFill as e:
                 log.info("recording %s: %s", rec_id, e)
                 continue
             except Taken:
                 waiting = True
                 break
-            if had is None:
+            if rest is None:
                 waiting = True
                 continue
-            left = [g for g in left if g not in had]
+            left = rest
             if not left:
                 break
-        wrong = _tries.get(rec_id, (0, 0.0))[0] + (1 if left and not waiting else 0)
+        # One that got a good part of it before it broke off didn't go wrong: the rest is next.
+        some = sum(x.duration for x in extra.segs) >= GOOD_S
+        wrong = _tries.get(rec_id, (0, 0.0))[0] + (1 if left and not waiting and not some else 0)
         over = not left or wrong >= TRIES
         values: dict = {"filled": over}
         if extra.segs:

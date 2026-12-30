@@ -166,3 +166,13 @@ def test_changing_the_times_from_a_tv(admin, rec):  # noqa: F811
     d = web(sis)(channel_id=ch("Backup", "101"), programme_start=at).json()["recording"]
     r = admin.post(f"{URL}/{d['id']}/times", headers=living, json={"before_min": 0, "after_min": 0})
     assert r.status_code == 403 and "Sis asked for this one" in r.json()["detail"]["message"]
+
+
+def test_recording_from_the_start_from_a_tv(admin, rec):  # noqa: F811
+    living = tv(admin, 1, "Living Room")
+    now = int(time.time())
+    guide("Main", "101", (now - 1200, now + 1800, "On now"))
+    body = {"channel_id": ch("Main", "101"), "programme_start": now - 1200, "from_start": True}
+    r = admin.post(URL, headers=living, json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["recording"]["start"] == now - 1200 and r.json()["recording"]["late_s"] == 0

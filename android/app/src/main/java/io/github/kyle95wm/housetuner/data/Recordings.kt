@@ -22,6 +22,10 @@ data class Recording(
     @SerialName("programme_stop") val programmeStop: Long? = null,
     /** How much of the programme had gone when it was asked for. */
     @SerialName("late_s") val lateS: Long = 0,
+    /** How much is still to be added at its start, from catch-up. */
+    @SerialName("start_to_come_s") val startToComeS: Long = 0,
+    /** How much isn't there at its start, for whatever reason: a place in it moves by this once it is. */
+    @SerialName("lead_s") val leadS: Long = 0,
     /** How long and how big it is (so far). */
     val seconds: Long = 0,
     val size: Long = 0,
@@ -71,6 +75,8 @@ data class RecordRequest(
     /** With [programmeStart]: how many minutes before it to start, and after it to end. */
     @SerialName("before_min") val beforeMin: Int? = null,
     @SerialName("after_min") val afterMin: Int? = null,
+    /** A programme that has begun: its start too, which the server adds from catch-up afterwards. */
+    @SerialName("from_start") val fromStart: Boolean = false,
     /** Said yes to recording more at once than the provider sends. */
     val anyway: Boolean = false,
 )

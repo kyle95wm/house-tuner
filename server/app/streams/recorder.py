@@ -740,14 +740,17 @@ def book(
 
 def book_programme(
     s: Session, ch: SourceChannel, prog: store.Prog, *, user_id: int | None = None, asked_by: str = "",
-    before: int = PAD_BEFORE_S, after: int = PAD_AFTER_S,
+    before: int = PAD_BEFORE_S, after: int = PAD_AFTER_S, from_start: bool = False,
 ) -> Recording:
     """Record a programme from the guide, with a little either side ([before] and [after], in
     seconds). One that has begun is recorded from now on (what came before isn't a gap:
-    nobody had asked for it)."""
-    row = book(s, ch, start=max(int(time.time()), prog.start - before), end=prog.stop + after, title=prog.title,
+    nobody had asked for it), unless it's wanted [from_start]: then what came before is a gap
+    like any other, which fill.py gets from catch-up once the recording is over."""
+    now = int(time.time())
+    from_start = from_start and prog.start < now
+    row = book(s, ch, start=prog.start if from_start else max(now, prog.start - before), end=prog.stop + after, title=prog.title,
                user_id=user_id, asked_by=asked_by)
-    row.pad_before, row.pad_after = before, after
+    row.pad_before, row.pad_after, row.from_start = before, after, from_start
     row.subtitle, row.description = prog.subtitle[:300], prog.description
     row.programme_start, row.programme_stop = prog.start, prog.stop
     return row

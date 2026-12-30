@@ -22,7 +22,7 @@ from . import links, nas
 from .epg import store
 from .lineup import available, source_ids_for
 from .models import Device, Recording, Source, SourceChannel, User
-from .streams import recorder, recplay
+from .streams import fill, recorder, recplay
 from .streams.recorder import PAD_AFTER_S, PAD_BEFORE_S
 from .streams.slots import slots
 from .users import can
@@ -147,9 +147,10 @@ def _pad(minutes: int | None, usual: int, most: int) -> int:
 
 
 def book_programme(s: Session, who: Who, ch: SourceChannel, start: int, anyway: bool = False,
-                   before_min: int | None = None, after_min: int | None = None) -> Recording:
+                   before_min: int | None = None, after_min: int | None = None, from_start: bool = False) -> Recording:
     """Record the programme starting at [start], from [before_min] minutes before it to
-    [after_min] after; one that's on now, from now on."""
+    [after_min] after; one that's on now, from now on, or [from_start]: what has gone by is
+    then added from catch-up once it's over."""
     if not on():
         raise CantBook("This server doesn't record")
     now = int(time.time())
@@ -161,11 +162,14 @@ def book_programme(s: Session, who: Who, ch: SourceChannel, start: int, anyway: 
         raise CantBook("That programme has finished")
     if any(r.programme_start == prog.start for r in _booked(s, ch)):
         raise CantBook("It's being recorded already")
+    if from_start and prog.start < now and not fill.can_have(s, ch, account(who), prog.start, now):
+        raise CantBook("Its start can't be had from catch-up on this channel. It can be recorded from now on")
     before = _pad(before_min, PAD_BEFORE_S, MAX_BEFORE_MIN)
     after = _pad(after_min, PAD_AFTER_S, MAX_AFTER_MIN)
     if not anyway and (why := clash(s, ch, max(now, prog.start - before), prog.stop + after, account(who))):
         raise Clash(why)
-    return recorder.book_programme(s, ch, prog, user_id=account(who), asked_by=name(who), before=before, after=after)
+    return recorder.book_programme(s, ch, prog, user_id=account(who), asked_by=name(who), before=before, after=after,
+                                   from_start=from_start)
 
 
 def change_times(s: Session, who: Who, r: Recording, before_min: int, after_min: int, anyway: bool = False) -> None:
@@ -179,7 +183,7 @@ def change_times(s: Session, who: Who, r: Recording, before_min: int, after_min:
     after = _pad(after_min, PAD_AFTER_S, MAX_AFTER_MIN)
     start, end, before = r.start, r.programme_stop + after, r.pad_before
     # The recorder takes one on a few seconds before its start: too late to move that.
-    if r.state == "scheduled" and r.id not in recorder.jobs:
+    if r.state == "scheduled" and not r.from_start and r.id not in recorder.jobs:
         before = _pad(before_min, PAD_BEFORE_S, MAX_BEFORE_MIN)
         start = max(now, r.programme_start - before)
     if end <= max(now, start):
@@ -282,6 +286,12 @@ def info(r: Recording, who: Who, now: float | None = None) -> dict:
         d.update(seconds=int(sum(x.duration for x in segs)), size=segs[-1].offset + segs[-1].size if segs else 0,
                  missing=recorder.find_gaps(segs, r.start, segs[-1].end_ms / 1000) if segs else [],
                  problem=job.problem, playable=len(segs) > 1)
+    # Seconds not there at its beginning: a place in the file moves by this once they are.
+    d["lead_s"] = d["missing"][0][1] - r.start if d["missing"] and d["missing"][0][0] == r.start else 0
+    # Those are still to come from catch-up, as was asked: not missing (yet).
+    d["start_to_come_s"] = d["lead_s"] if r.from_start and (r.state == "recording" or d["filling"]) else 0
+    if d["start_to_come_s"]:
+        d["missing"] = d["missing"][1:]
     d["missing_s"] = sum(b - a for a, b in d["missing"])
     return d
 

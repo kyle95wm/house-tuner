@@ -412,6 +412,8 @@ The admin page's **Recordings** page lists everything, with what each one missed
   up to an hour early and 4 hours late.
 - It ends rather than leave less than 20 GB free on the disk (`RECORDINGS_KEEP_FREE_GB`).
 - Once one ends, the server looks for anything it missed in the provider's catch-up.
+- A programme that has already started can be recorded from its start on channels with catch-up:
+  the server adds the part you missed once the recording ends.
 - Channels that are encrypted, or send their sound separately from the picture, can't be recorded.
 - Leave the `.index` file next to each recording alone: it's needed to play it.
 - Recordings aren't part of the server's backup.

@@ -5,6 +5,7 @@
 <br><span class="muted small">{{ r.channel }}{% if r.asked_by %} · asked for by {{ r.asked_by }}{% endif %}</span>
 {% endmacro %}
 {% macro missing(r) %}
+{% if r.start_to_come_s %}<br><span class="muted small">The first {{ r.start_to_come_s|length_of }} comes from catch-up {{ 'once it ends' if r.state == 'recording' else 'soon' }}</span>{% endif %}
 {% if r.missing %}<details id="missing-{{ r.id }}"><summary class="warn-text">{{ r.missing_s|length_of }} missing</summary>
   <span class="small">{% for a, b in r.missing %}{{ (b - a)|length_of }} at {{ a|local_time }}{{ '<br>'|safe if not loop.last }}{% endfor %}</span></details>
   {% if r.filling %}<span class="muted small">Looking for it in catch-up</span>{% endif %}
