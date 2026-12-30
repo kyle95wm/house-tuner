@@ -2042,7 +2042,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 EventLog.add("Recording asked for: ${rec.title} on ${rec.channel}")
                 _messages.tryEmit(
                     if (rec.start > ServerClock.nowS() + 30) "${rec.title} will be recorded"
-                    else "Recording ${rec.title} until ${clock(rec.end)}" + if (r.fromStart) ". Its start is added after that" else ""
+                    else "Recording ${rec.title} until ${clock(rec.end)}" + if (r.fromStart) ", and its start is added after that" else ""
                 )
             }
             loadRecordings()

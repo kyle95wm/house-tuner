@@ -1401,7 +1401,7 @@
     }
     if (code !== 200) { ask("It can't be recorded", data.message || "The server isn't answering.", [], "OK"); return; }
     const r = data.recording;
-    status(r.start <= Date.now() / 1000 + 5 ? `Recording ${r.title} until ${hm(r.end)}.${what.from_start ? " Its start is added after that." : ""}` : `${r.title} will be recorded.`);
+    status(r.start <= Date.now() / 1000 + 5 ? `Recording ${r.title} until ${hm(r.end)}${what.from_start ? ", and its start is added after that" : ""}.` : `${r.title} will be recorded.`);
     await loadRecs();
     if (done) done();
   }
