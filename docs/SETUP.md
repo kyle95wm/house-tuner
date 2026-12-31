@@ -226,6 +226,8 @@ the server every 6 hours, and when the app comes to the front.
   - **Older TVs:** silent if [Shizuku](https://shizuku.rikka.app/) is running and has granted
     House Tuner permission; otherwise the TV shows the prompt.
 
+After an update installed from the app, the TV waits for **OK** before it plays anything.
+
 ### Using the remote
 
 | Key | Does |

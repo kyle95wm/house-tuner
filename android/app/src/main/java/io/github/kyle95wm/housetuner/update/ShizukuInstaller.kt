@@ -1,6 +1,7 @@
 package io.github.kyle95wm.housetuner.update
 
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -56,7 +57,8 @@ class ShizukuInstaller(private val packageName: String) {
         // So first allow the app to reopen itself (UpdatedReceiver does it afterwards).
         runCatching { newProcess(arrayOf("appops", "set", packageName, "SYSTEM_ALERT_WINDOW", "allow")).waitFor() }
         val cmd = "pm install -r -i $packageName -S ${apk.length()}" +
-            if (reopen) " && am start -n $packageName/.ui.MainActivity" else ""
+            if (reopen) " && am start -n $packageName/.ui.MainActivity" +
+                " --el ${UpdatedReceiver.EXTRA_UPDATED_AT} ${SystemClock.elapsedRealtime()}" else ""
         val p = newProcess(arrayOf("sh", "-c", cmd))
         p.outputStream.use { out -> apk.inputStream().use { it.copyTo(out) } }
         val output = p.inputStream.bufferedReader().readText() + p.errorStream.bufferedReader().readText()

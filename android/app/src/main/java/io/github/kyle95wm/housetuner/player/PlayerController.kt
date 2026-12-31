@@ -128,6 +128,10 @@ class PlayerController(
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
 
+    private val _running = MutableStateFlow(false)
+    /** The picture is moving: not paused, stopped, buffering or failed. */
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
     /** Called on errors the controller can't fix itself (the caller re-tunes or gives up). */
     var onFatalError: ((PlaybackException) -> Unit)? = null
 
@@ -144,6 +148,10 @@ class PlayerController(
     init {
         nightMode.bind(player)
         player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                _running.value = isPlaying
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 noteStall(playbackState)
                 _state.value = _state.value.copy(

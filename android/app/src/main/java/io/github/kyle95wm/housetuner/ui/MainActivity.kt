@@ -2,11 +2,13 @@ package io.github.kyle95wm.housetuner.ui
 
 import io.github.kyle95wm.housetuner.update.AppVisibility
 import io.github.kyle95wm.housetuner.update.UpdateJobService
+import io.github.kyle95wm.housetuner.update.UpdatedReceiver
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.Display
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -17,6 +19,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import io.github.kyle95wm.housetuner.data.EventLog
 import java.util.Locale
 
@@ -43,7 +49,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        vm.openedByUpdate = UpdatedReceiver.opened(intent)
+        // Awake only while something plays: paused, stopped or on an error, the TV goes to
+        // sleep on its own timer.
+        lifecycleScope.launch {
+            vm.keepScreenOn.collect { on ->
+                if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
         UpdateJobService.schedule(applicationContext) // update checks while the app is closed
         displayListener.onDisplayChanged(Display.DEFAULT_DISPLAY) // the starting mode
         displays.registerDisplayListener(displayListener, Handler(Looper.getMainLooper()))
@@ -80,8 +94,26 @@ class MainActivity : ComponentActivity() {
     }
 
     // Playback (and, from phase 4, the stream slot) only while the app is on screen.
+    // When the TV goes to sleep from its screensaver, Android brings the app back for a moment
+    // on the way: nobody opened it, so nothing starts until the TV is awake.
+    private val power by lazy { getSystemService(PowerManager::class.java) }
+    private var wakeJob: Job? = null
+    private var opened = false
+
     override fun onStart() {
         super.onStart()
+        if (power.isInteractive) {
+            onOpened()
+            return
+        }
+        wakeJob = lifecycleScope.launch {
+            while (!power.isInteractive) delay(100)
+            onOpened()
+        }
+    }
+
+    private fun onOpened() {
+        opened = true
         AppVisibility.onScreen = true
         IntroState.back()
         vm.onForeground()
@@ -123,9 +155,13 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
-        AppVisibility.onScreen = false
-        if (!isChangingConfigurations) IntroState.left()
-        vm.onBackground()
+        wakeJob?.cancel()
+        if (opened) {
+            opened = false
+            AppVisibility.onScreen = false
+            if (!isChangingConfigurations) IntroState.left()
+            vm.onBackground()
+        }
         super.onStop()
     }
 

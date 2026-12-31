@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -167,8 +168,20 @@ class InstallReceiver : BroadcastReceiver() {
     }
 }
 
-/** After an update, open the app again so the TV comes back to what it was playing. */
+/** After an update started on screen, open the app again. It waits for OK before playing. */
 class UpdatedReceiver : BroadcastReceiver() {
+    companion object {
+        /** On the intent that opens the app after an update: when ([SystemClock.elapsedRealtime]). */
+        const val EXTRA_UPDATED_AT = "updated_at"
+
+        /** Whether an update has just opened the app. Android can reuse the intent when somebody
+         *  comes back to the app much later, so an old one doesn't count. */
+        fun opened(intent: Intent): Boolean {
+            val at = intent.getLongExtra(EXTRA_UPDATED_AT, -1)
+            return at >= 0 && SystemClock.elapsedRealtime() - at in 0..5 * 60_000L
+        }
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         // Updated in the background (the TV in standby, or another app on screen): leave it.
@@ -180,6 +193,7 @@ class UpdatedReceiver : BroadcastReceiver() {
         val launch = context.packageManager.getLeanbackLaunchIntentForPackage(context.packageName)
             ?: context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: return
-        runCatching { context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(EXTRA_UPDATED_AT, SystemClock.elapsedRealtime())
+        runCatching { context.startActivity(launch) }
     }
 }

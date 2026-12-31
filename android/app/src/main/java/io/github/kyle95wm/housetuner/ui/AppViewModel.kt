@@ -14,11 +14,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -134,6 +137,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     val player = PlayerController(app, net.public, net.server) { prefs.token }
     /** The second picture (multi view), beside the main one. */
     val player2 = SecondPlayer(app, net.public, net.server) { prefs.token }
+    /** Something is playing, so the TV mustn't go to sleep. At any other time it may. */
+    val keepScreenOn: Flow<Boolean> =
+        combine(player.running, player2.running) { main, second -> main || second }.distinctUntilChanged()
     /** What's on now and next (TV guide), fetched as screens need it. */
     val nowNext = NowNextCache(api, viewModelScope)
     /** Guide grid programmes, loaded as the grid scrolls. */
@@ -383,13 +389,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- lifecycle -----------------------------------------------------------
 
+    /** The app was opened by its own update, not by a person: wait for OK before playing. */
+    var openedByUpdate = false
+
+    /** Play [ch] because the app opened, unless it was an update that opened it: nobody may be
+     *  there (the TV may even be off), so then only say so and wait for a button. */
+    private fun playOnOpening(ch: Channel, listKey: String?, why: String) {
+        if (!openedByUpdate) {
+            tune(ch, listKey, countZap = false, why = why)
+            return
+        }
+        openedByUpdate = false
+        EventLog.add("Opened after an update: waiting for a button before playing")
+        _current.value = ch
+        _listKey.value = listKey ?: _index.value?.defaultListFor(ch)?.key
+        _stopped.value = Stopped("House Tuner was updated")
+    }
+
     fun onForeground() {
         foreground = true
         startIdleWatch()
         refreshUpdateAbility()
         foregroundAt = SystemClock.elapsedRealtime()
         if (_screen.value == Screen.Main) {
-            (_current.value ?: startupChannel())?.let { tune(it, _listKey.value, countZap = false, why = "app opened") }
+            (_current.value ?: startupChannel())?.let { playOnOpening(it, _listKey.value, why = "app opened") }
             startPolling()
         }
         if (_screen.value == Screen.Main) checkForUpdate()
@@ -403,6 +426,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun onBackground() {
         EventLog.add("App left the screen")
         foreground = false
+        openedByUpdate = false // whoever opens it next wants to watch
         idleJob?.cancel()
         _idleWarning.value = null
         pollJob?.cancel()
@@ -606,9 +630,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         // opening isn't held up (nor stutters, below).
         withContext(Dispatchers.Default) { cache.load()?.let { LineupIndex(it) } }?.let { _index.value = it }
         _screen.value = Screen.Main
-        if (foreground && _index.value != null) startupChannel()?.let { tune(it, null, countZap = false, why = "start-up") }
+        if (foreground && _index.value != null) startupChannel()?.let { playOnOpening(it, null, why = "start-up") }
         refreshLineup()
-        if (foreground && _current.value == null) startupChannel()?.let { tune(it, null, countZap = false, why = "start-up") }
+        if (foreground && _current.value == null) startupChannel()?.let { playOnOpening(it, null, why = "start-up") }
         if (foreground) startPolling()
         checkForUpdate()
     }
@@ -652,7 +676,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             _second.value?.let { player2.setNightMode(nightModeFor(it.id)) }
             // Channels can appear after start-up (e.g. the first source was just added).
-            if (foreground && _current.value == null && _recPlaying.value == null) startupChannel()?.let { tune(it, null, countZap = false, why = "first channels arrived") }
+            if (foreground && _current.value == null && _recPlaying.value == null) startupChannel()?.let { playOnOpening(it, null, why = "first channels arrived") }
         } catch (e: ApiException) {
             if (e.code == 401) unpair() else _messages.tryEmit("Couldn't update the channel list (${e.message})")
         } catch (e: CancellationException) {

@@ -62,6 +62,10 @@ class SecondPlayer(
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
+    private val _running = MutableStateFlow(false)
+    /** The picture is moving: not stopped, buffering or failed. */
+    val running: StateFlow<Boolean> = _running.asStateFlow()
+
     /** It stopped playing for good (the caller says so and closes it). */
     var onFatalError: ((String) -> Unit)? = null
 
@@ -69,6 +73,10 @@ class SecondPlayer(
         nightMode.bind(player)
         setSound(false)
         player.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                _running.value = isPlaying
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 _state.value = _state.value.copy(buffering = playbackState == Player.STATE_BUFFERING)
                 if (playbackState == Player.STATE_ENDED) fail("The channel stopped")
