@@ -64,6 +64,9 @@ class MainActivity : ComponentActivity() {
         // To see the "Still watching?" warning without the wait (stop the app first):
         // adb shell am start -n io.github.kyle95wm.housetuner/.ui.MainActivity --ei try_idle_s 150
         intent.getIntExtra("try_idle_s", 0).takeIf { it > 0 }?.let { vm.idleStopMs = it * 1_000L }
+        // To see it stop after the TV goes off, without a TV: on for this long, then off:
+        // adb shell am start -n io.github.kyle95wm.housetuner/.ui.MainActivity --ei try_tv_off_s 30
+        vm.tvOff.pretendOnS = intent.getIntExtra("try_tv_off_s", 0)
         setContent {
             TunerTheme {
                 val screen by vm.screen.collectAsStateWithLifecycle()
